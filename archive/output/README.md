@@ -1,6 +1,6 @@
 # 归档结果索引（archive/output）
 
-本目录保存清理时从 `output/` 移出的已运行结果，按实验包分类，目录内容保持原样（移动而非改写，SHA256/交付校验文件未改动）。活动结果见 [`output/data/README.md`](../../output/data/README.md)。
+本目录保存清理时从 `output/` 移出的已运行结果，按实验包分类，目录内容保持原样（移动而非改写，SHA256/交付校验文件未改动）。活动结果索引见本地未跟踪文件 `output/data/README.md`。
 
 - 分类目录：`data/<类别>/<run_id 或 study_id>/` 与 `figure/<类别>/<run_id 或 study_id>/`，同一运行的数据与图件使用相同 ID。
 - 少数报告文件（`data_scale_pack/scm-capacity-budget-study-v2/{report.md,completion.json,analysis-v2/delivery-verification.json}`、`MoE_data_scale/rbd-scm-moe-expert-study-v1/study-report.json`、`MoE_learn/20261017T140800Z-…-ee7bbbd5/distance-holdout-summary/visual-qa.json`、`legacy_cleanup_index/…/保留结果索引.md`）内嵌了迁移前的绝对路径 `…/SwellEx/output/{data,figure}/…`，现应读作 `…/SwellEx/archive/output/{data,figure}/<类别>/…`。为保持完整性这些文件未被改写。
@@ -16,6 +16,5 @@
 | `MoE_data_scale/` | 残差 MoE 数据量 × 专家数矩阵（`RBD_SCM`，48 单元）及 SCM E4 单模型 | `rbd-scm-moe-expert-study-v1`、`20261016T140024Z-moe-before-SCM-complex_MoE_e4-3c362a7f` | 600 训练窗下 E1/E2/E4/E8 测试 MAE 115.9 / 116.6 / 117.7 / 128.2 m，增加专家数未一致降低误差；同为 600 训练窗时 MoE E1 RMSE 约 170 m，高于联合 complex CNN 的 116 m（训练协议不完全相同，仅作参照）。SCM E4 单模型 MAE/RMSE 104.5 / 145.7 m。 |
 | `MoE_learn/` | `RBD_SCM` 分阶段持续学习（8 组运行：`demo`、前后侧交错/按距离、近/中/远完整距离留出） | `20261017T080254Z-…-ecf6b0a3`、`…084146Z-…-78ff6b07`、`…090451Z-…-75703a08`、`…093401Z-…-ab9f102e`、`…134033Z-…-25551a7b`、`…140310Z-…-53ef18e0`、`…140452Z-…-5a6ca0f9`、`…140800Z-…-ee7bbbd5` | 引入少量 after 侧窗后测试 RMSE 由 152.1 降至 22.2 m（`ab9f102e`）；距离留出：中距 161.0、近距 502.7、远距 598.0 m，说明已知距离区间内插与外推差别明显。 |
 | `legacy_cleanup_index/` | 2026-10-17 清理时生成的正式结果索引、清理记录、诊断压缩包、源码归档与远端模型清单 | `cleanup-20261017-key-results` | 仅作溯源；其诊断包不作为正式实验结果。 |
-| `cleanup_validation/` | 本次整理后在 haiqin 上执行的 `validate --suite quick`：`…6bfb9022` FAIL（`models.*.registry` 仍断言 4 个模型，已修复）、`…9f29ed44` PASS；目录重构（去 `base_pack/` 层、合并 RBD/SCM 神经网络运行时）之后 `…596d8d5b` PASS（`python_quick` 含新增 `grnn.unit_tests`、`data_numerical` 全部通过） | `20261105T040120Z-base-full-all-all-6bfb9022`、`20261105T040345Z-base-full-all-all-9f29ed44`、`20261105T044546Z-base-full-all-all-596d8d5b` | 仅为工程验证，不含精度结果；未运行 smoke/experiment（需 GPU 长时训练）。 |
 
-`output/data` 活动区保留的 `base_pack` 两个运行（`8574007c`、`a7b8f27d`）不在此处。
+`output/{data,figure}/` 活动区保留的 `base_pack` 正式运行（含清理前基线 `8574007c`、`a7b8f27d` 及重构后新增实验）不在此处。

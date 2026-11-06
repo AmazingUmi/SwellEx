@@ -41,11 +41,11 @@ Shared CLI options: `--method`, `--data DATASET` (under `outputs/Datasets/` or p
 
 ## Predict Options, Resume, and Checkpoint Lookup
 
-`predict` accepts `--checkpoint PATH`, `--predictions-csv PATH`, `--plot-path PATH` (`.pdf`), `--no-plot`, and `--print-first N` (`10`).
+`predict` accepts `--input-data GLOB ...` (default `*_test.h5`), `--checkpoint PATH`, `--predictions-csv PATH`, `--plot-path PATH` (`.pdf`), `--no-plot`, and `--print-first N` (`10`); custom `--predictions-csv` and `--plot-path` filenames still receive a `_MMDD_HHMMSS` suffix.
 
 - **Automatic lookup**: `train` (without `--no-resume`) checks `<dataset>_last.pt` then latest-mtime `MMDD_HHMMSS` `last` file via `network_training/common/paths.py:latest_time_suffixed_path` (starting fresh if none exists); `predict` checks `<dataset>_best.pt` then latest-mtime `best` file. Explicit missing paths fail.
-- **Resume contract**: Restores weights, config, target statistics, loss settings, optimizer state, and history after verifying `input_signature`, `split_mode` (`random` / `blocked`), `val_gap_s`, split indices, and seed. Each `train` call starts a fresh cosine LR decay from `--lr` to `0` over `--epochs`.
+- **Resume contract**: Restores weights, config, target statistics, loss settings, optimizer state, and history after verifying `method`, `model_name`, `dataset_name`, `input_normalized_per_sample`, `input_signature`, `split_mode` (`random` / `blocked` / `periodic_blocked` or explicit validation paths), `val_gap_s`, split indices, and seed (for `random`). Each `train` call starts a fresh cosine LR decay from `--lr` to `0` over `--epochs`.
 
 ## Remote Artifacts and Local Delivery
 
-Under `outputs/networks_results/<METHOD>/<model>/`: `train_outputs/<dataset>_{best,last,history}_MMDD_HHMMSS.{pt,json}` and `test_outputs/<dataset>_predictions_MMDD_HHMMSS.csv` (`sample,source_segment_idx,window_center_s,pred_range_km,true_range_km,abs_error_km`). Automated `fetch` delivers CSVs/histories/logs to `output/data/<run_id>/` and PDFs to `output/figure/<run_id>/`.
+Under `outputs/networks_results/<METHOD>/<model>/`: `train_outputs/<dataset>_{best,last,history}_MMDD_HHMMSS.{pt,json}` and `test_outputs/<dataset>_predictions_MMDD_HHMMSS.csv` (`sample,source_segment_idx,window_center_s,pred_range_km,true_range_km,abs_error_km`, plus `<dataset>_range_prediction_MMDD_HHMMSS.pdf` unless `--no-plot`). Automated `fetch` delivers CSVs/histories/logs to `output/data/<run_id>/` and PDFs to `output/figure/<run_id>/`.

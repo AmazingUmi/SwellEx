@@ -13,7 +13,7 @@ Code is partitioned across three top-level packages under `scripts/` (enforced b
 | `scripts/network_training/{common,neural,grnn}/`, `catalog.py` | Pure HDF5 loaders, the single neural runtime (`neural/`: CLI, data, model registry, training, prediction), the standalone GRNN, shared paths/argument types (`common/`), and the stdlib-only model catalog; never imports `scipy`, `Origindata`, `generation_core`, or `remote_workflow` |
 | `scripts/remote_workflow/` | SSH snapshot/dispatch (`remote.py`), worker (`worker.py`), execution plan (`model_plan.py`), shared prediction CSV/metrics contract (`metrics_contract.py`), TOML `presets/`, runtime checks (`validation/`), and report plots (`visualization/`) |
 
-Only `base_pack` is active. Archived packs (ELM, joint-feature, data-scale, MoE) are kept as reference snapshots under [`archive/`](../../../archive/README.md) and are not importable from `scripts/`.
+Only `base_pack` is active; retired packs are preserved as non-importable reference snapshots under [`archive/`](../../../archive/README.md).
 
 ## Naming and Shared Logic
 
@@ -27,10 +27,10 @@ Use `snake_case` modules and canonical `scripts.data_processing.*`, `scripts.net
 
 ## Add or Change a Loader
 
-Extend `neural/data.py` (`seeded_split_bundle`, `blocked_split_bundle`, `explicit_split_bundle`) using `network_training/common/h5_utils.py` and `data_processing/input_contract.py`, preserving the `DatasetBundle` fields:
+Extend `neural/data.py` (`random_split_bundle`, `blocked_split_bundle`, `periodic_blocked_split_bundle`, `fixed_split_bundle`) using `network_training/common/h5_utils.py` and `data_processing/input_contract.py`, preserving the `DatasetBundle` fields:
 
 ```text
-train_dataset, val_dataset, train_idx, val_idx, train_labels,
+dataset, train_dataset, val_dataset, train_idx, val_idx, train_labels,
 input_shape, split_mode, source_paths, input_signature
 ```
 

@@ -7,12 +7,14 @@ Selected-model, smoke, and experiment runs automatically render PDFs on `haiqin`
 ```text
 output/data/<run_id>/
   report.json, request.json, manifest.json, environment.json, delivery-verification.json
+  generation_config.json, data_identity.json, {dispatch,preflight,launch}.json
   logs/                               commands and train/predict logs
+  reports/                            {datasets,metrics,visualization}.json
   reports/visualization/              metrics.csv, source-report.json, manifest.json
-  project/outputs/networks_results/   prediction CSVs and training history JSONs
+  project/outputs/networks_results/   prediction CSVs, neural history JSONs, and GRNN sigma JSONs
 output/figure/<run_id>/
   range-time.pdf, prediction-scatter.pdf, residuals-time.pdf, absolute-error-ecdf.pdf, error-metrics.pdf
-  models/<METHOD>/<model>/{training/history.pdf, test_outputs/prediction.pdf}
+  models/<METHOD>/<model>/{training/history.pdf, test_outputs/prediction.pdf}   (history.pdf for neural models only)
   grnn/<method-model>-sigma.pdf       (rendered when GRNN sigma search/CV is active)
 ```
 

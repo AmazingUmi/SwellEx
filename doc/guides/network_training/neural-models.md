@@ -4,10 +4,10 @@ The shared neural runtime (`scripts/network_training/neural/`) registers three t
 
 | Shell `--network` | Base registry name | Input normalization & structure |
 |---|---|---|
-| `complex_CNN` | `complex_cnn_range` | Loader real/imag norm on; 4 two-kernel complex conv blocks (`c,2c,4c,4c`, strides `(1,2),(2,2),(2,2),(1,2)`, `c=16`, separate real/imag BatchNorm + `ComplexModReLU`), magnitude adaptive avg pool, `Linear -> ReLU -> Dropout(0.15) -> Linear` |
-| `ResNet18` / `ResNet50` | `resnet18_range` / `resnet50_range` | Loader norm on; `torchvision` ResNet (`weights=None`) with `Conv2d(2,64,3,stride=(1,2),padding=1)`, `maxpool=Identity`, and dropout + scalar linear head |
+| `complex_CNN` | `complex_cnn_range` | Optional per-sample real/imag z-score (`correction=1`, floor `1e-6`); 4 two-kernel complex conv blocks (`c,2c,4c,4c`, strides `(1,2),(2,2),(2,2),(1,2)`, `c=16`, separate real/imag BatchNorm + `ComplexModReLU`), magnitude `AdaptiveAvgPool2d((1, 1))`, `Linear -> ReLU -> Dropout(0.15) -> Linear` |
+| `ResNet18` / `ResNet50` | `resnet18_range` / `resnet50_range` | Optional per-sample real/imag z-score; `torchvision` ResNet (`weights=None`) with `Conv2d(2,64,3,stride=(1,2),padding=1)`, `maxpool=Identity`, and `Dropout(0.15) -> Linear(in_features, 1)` |
 
-Complex convolution applies `(Wr + jWi)*(xr + jxi) = (Wr*xr - Wi*xi) + j(Wr*xi + Wi*xr)`. The magnitude-only `real_CNN`, scalable/MoE variants and joint-input models were retired to [`archive/`](../../../archive/README.md); `real_CNN` was worse than `complex_CNN` for every feature in the retained base and joint runs.
+Complex convolution applies `(Wr + jWi)*(xr + jxi) = (Wr*xr - Wi*xi) + j(Wr*xi + Wi*xr)`. Training (`neural/training.py`) optimizes `SmoothL1Loss` via AdamW with cosine LR decay and gradient norm clipping `clip_grad_norm_(max_norm=5.0)`. Retired models (`real_CNN`, scalable/MoE, joint-input) live under [`archive/`](../../../archive/README.md).
 
 ## Regression Output Contract
 

@@ -8,9 +8,9 @@ Module guides under `guides/` mirror the three functional layers under `scripts/
 
 ## Experiment Pack
 
-Only `base_pack` is active: generation (`scripts/data_processing/`), loaders and models (`scripts/network_training/`), and SSH workflow dispatch/plotting (`scripts/remote_workflow/`). Select it via `./scripts/run.sh base_pack ...`. Every artifact records pack identity; `status`, `fetch`, and checkpoint/reference loading reject cross-pack reuse.
+Only `base_pack` is active: generation (`scripts/data_processing/`), loaders and models (`scripts/network_training/`), and SSH workflow dispatch/plotting (`scripts/remote_workflow/`). Select it via `./scripts/run.sh base_pack ...`. Workflow run and dataset-cache manifests record `pack` identity (`status` and `fetch` reject cross-pack or pre-cleanup 13/15-model runs), while checkpoints and GRNN references enforce `method`, model, normalization, and `input_signature` contracts.
 
-| Pack | Feature selections | Networks | Smoke / full | Data processing | Network training | Remote workflow |
+| Pack | Feature selections | Networks | Per-method / total | Data processing | Network training | Remote workflow |
 |---|---|---|---|---|---|---|
 | `base_pack` | `RBD`, `SCM` | `complex_CNN`, `ResNet18`, `ResNet50`, `GRNN` | 4 / 8 | [HDF5 & splits](guides/data_processing/hdf5-datasets-and-splits.md) | [Neural](guides/network_training/neural-models.md), [GRNN](guides/network_training/grnn-method.md) | [Commands](guides/remote_workflow/run-and-validate.md), [defaults](guides/remote_workflow/workflow-config.md) |
 

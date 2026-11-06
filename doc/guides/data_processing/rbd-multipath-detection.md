@@ -15,7 +15,7 @@ Configure `[rbd.multipath_options]` in workflow TOML (see [workflow configuratio
 
 ## Selection, Aggregation, and `/rbd` Diagnostics
 
-`select_beam_peaks` scans local maxima above `max_power * 10**(peak_threshold_db/10)` in descending power order, enforces `min_separation_deg` and `sidelobe_reject_db`, caps at `max_num_peaks`, and falls back to the strongest angle if empty. Each accepted angle $k$ phase-rotates the unit-norm array spectrum and combines by normalized linear beam power:
+`select_beam_peaks` scans local maxima above `max_power * 10**(peak_threshold_db/10)` in descending power order, enforces `min_separation_deg` and `sidelobe_reject_db`, caps at `max_num_peaks`, and falls back to the strongest angle if empty. On non-zero non-DC frequency bins, each accepted angle $k$ phase-rotates the unit-norm array spectrum and combines by normalized linear beam power (`|‖g‖₂ - 1| <= 2e-6` for `best`, `‖g‖₂ <= 1 + 2e-6` for `multipath`; DC `0 Hz` or zero-norm bins remain zero):
 
 ```text
 component_k(:,f) = normalized_spectrum(:,f) * exp(-j * angle(beam(f,k)))

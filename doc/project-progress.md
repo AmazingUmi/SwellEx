@@ -6,7 +6,7 @@
 
 | 范围 | 已实现 |
 |---|---|
-| 数据生成（`data_processing`） | Python 生成 RBD、SCM HDF5；支持 `full_interleaved` 与 `range_overlap` 划分；支持窗内去均值 `signal_centering = "per_window"` / `"full_record"` 与窗函数 `"hann"` / `"boxcar"`，多快拍 Welch 平均参数完全由 TOML 驱动 |
+| 数据生成（`data_processing`） | Python 生成 RBD、SCM HDF5；支持 `full_interleaved` 与 `range_overlap` 划分；支持窗内去均值 `signal_centering = "per_window"` / `"full_record"`、窗函数 `"hann"` / `"boxcar"` 与多快拍 Welch 平均参数 |
 | `base_pack` | RBD、SCM 按需独立生成与训练；每路支持 `complex_CNN`、`ResNet18`、`ResNet50` 与独立 GRNN；神经网络验证集支持 `random`、`blocked` 与周期分块带隔离带 `periodic_blocked`（`val_gap_s`） |
 | 调度与交付（`remote_workflow`） | 统一 `run.sh base_pack` 入口、全参数 Schema 校验 TOML（支持 `--config <path.toml>` 独立配置隔离交付）、远端冻结 uv/CUDA、断线存活、`status`/`fetch` 与交付文件 SHA256 校验 |
 
@@ -14,29 +14,30 @@
 
 ## 保留的活动结果
 
-明细表见 [`output/data/README.md`](../output/data/README.md)。两个运行均为单种子 2026、单一 S5 录音，且在清理前按旧计划生成（报告含 ELM / `real_CNN` 行，此处只引用 RBD/SCM 部分）。
+本地活动结果索引位于未跟踪目录 `output/data/README.md`。前两项为清理前单种子（`2026`）全模型基线（报告含已退役的 ELM / `real_CNN` 行，下表仅引 RBD/SCM）；后两项来自重构后 92 组独立运行的多快拍 `SCM` 四阶段实验（3 种子 `{2026, 2027, 2028}`，`periodic_blocked` 隔离带 `val_gap_s = T_eff`，完整报告见 [`report/scm-multisnapshot-report.md`](report/scm-multisnapshot-report.md)）。
 
-| 划分 | 最优 | 其余要点 |
+| 实验与划分 | 最优表现 | 核心对比与边界 |
 |---|---|---|
-| `range_overlap` before→after（600/200 训练/验证，700 测试窗） | RBD `complex_cnn_range`：MAE 72.6、RMSE 98.7 m | SCM `scm_complex_cnn_range` 90.5 / 121.0 m；RBD/SCM GRNN 130.7 / 177.7 m MAE；所有模型偏差均为负（−67 到 −178 m），去偏后 RBD/SCM GRNN RMSE 约 76 / 83 m |
-| `full_interleaved` 4:1（900 测试窗） | SCM GRNN：MAE 4.7、RMSE 31.5 m | `complex_CNN` / `ResNet` 的 RMSE 为 317–854 m；测试窗与训练窗只差 1 s，GRNN 近乎邻窗查表 |
-| 多快拍 `SCM` 四阶段系统实验（92 组独立配置，3 种子 `{2026,2027,2028}`，`periodic_blocked` 15 s 隔离带，完整报告见 [`report/scm-multisnapshot-report.md`](report/scm-multisnapshot-report.md)） | 宽带 `mel-64`（零先验频点）：`before→after` `GRNN W15` MAE 82.5 / RMSE 102.6 m，`complex_CNN W15` MAE 100.6±4.6 / RMSE 131.4±8.2 m；`after→before` `complex_CNN W9` MAE 91.3±3.1 / RMSE 112.4±2.6 m | 窄带 `deep+shallow` 单快拍 `BestPrep`（`hann+per_window, normalize_input=false`）将 3 种子 RMSE 由 135.9±13.4 m 降至 123.1±8.5 m；多快拍在 CPA 近场（`r<1.15 km`）单调降错 24.1%（`56.4→42.8 m`），远场因高速径向位移跨波长模糊而反升；正反跨 CPA 偏差精确镜像翻转（负偏差 vs 正偏差），证实陆架水深斜坡失配为主因 |
+| `range_overlap` `before→after` 历史基线（600/200 随机验证，700 测试窗） | RBD `complex_cnn_range`：MAE 72.6 / RMSE 98.7 m | SCM `scm_complex_cnn_range` 90.5 / 121.0 m；RBD/SCM GRNN 130.7 / 177.7 m MAE（去偏 RMSE 约 76 / 83 m）；全模型呈负偏差（−67 至 −178 m） |
+| `full_interleaved` 4:1 历史基线（900 测试窗） | SCM GRNN：MAE 4.7 / RMSE 31.5 m | `complex_CNN` / `ResNet` RMSE 为 317–854 m；测试窗与训练窗仅差 1 s，GRNN 实质为邻窗近邻查表 |
+| 多快拍 `SCM` 窄带 `deep+shallow`（Stages 1–2 & 4） | `before→after` `S1 BestPrep`（`hann+per_window, normalize_input=false`）：MAE 92.2±7.5 / RMSE 123.1±8.5 m | 较旧默认 `P1`（135.9±13.4 m）降错 12.8 m；拉长 $T_{\text{eff}}$（`1→15 s`）使近 CPA（`r<1.15 km`）RMSE 降 24.1%（`56.4→42.8 m`），远场因跨越模态干涉拍长模糊升至 240.5 m；`after→before` 呈对称正偏差（+104 至 +111 m） |
+| 多快拍 `SCM` 宽带 `mel-64`（`1..750 Hz` 零导频先验，Stages 3–4） | `before→after`：`GRNN W15` MAE 82.5 / RMSE 102.6 m，`complex_CNN W15` MAE 100.6±4.6 / RMSE 131.4±8.2 m；`after→before`：`complex_CNN W9` MAE 91.3±3.1 / RMSE 112.4±2.6 m | 56/64 频点采样连续拖船噪声谱，免受 `±1 Hz` 导频跨格多普勒损失；`W9/W15` Welch 平滑压低秩-1 Wishart 相位起伏，双向跨 CPA 均显著优于单快拍（`150.3` / `145.4 m`） |
 
 ## 对特征与网络的已验证观察（来自保留及归档结果）
 
-- 同侧随机验证集（MAE 约 14–72 m）存在邻窗时间泄漏；改用 `periodic_blocked`（5 周期块 + `15 s` 隔离带）可在覆盖全距离段的同时阻断多快拍共享快拍泄漏。
-- 单位迹归一化 `SCM`（`scm_normalize = "trace"`）不宜再开启 `normalize_input = true`：实部（含非零对角线）与虚部不等比例缩放会扭曲互谱相角；配合 `hann + per_window` 可在消除测试集均值泄漏与抑制 `3 Hz` 导频旁瓣串扰的同时稳定降低测试误差。
-- 多快拍 Welch 平均的效果取决于频域体制与径向运动速度：高信噪比 `1 Hz` 窄带导频在高速远场受合成孔径相位模糊限制，仅在低径向速度 CPA 近场获益；宽带 `mel-64`（无需导频频点先验且免疫 `±1 Hz` 级多普勒漂移）经 `9–15 s` 多快拍平滑后在正反双向跨 CPA 泛化中均大幅降错。
-- before→after（深水向浅水）一致呈负偏差，after→before（浅水向深水）一致翻转呈正偏差，符合波导不变量下水深斜坡引起的干涉条纹伸缩规律。
-- 联合输入（归档的 `joint_feature_pack`）单种子下未优于单路 RBD；残差 MoE（归档）在同为 600 训练窗时未优于联合 complex CNN。因此活动范围只保留基础的 RBD/SCM 与三类神经网络加 GRNN。
-- `complex_CNN` 末端的 `AdaptiveAvgPool2d((1, 1))` 过度压缩阵元对与频率轴（多快拍 `mel-64` 上 `GRNN` 在 `before→after` 达 `82.5 m` MAE，优于当前 `complex_CNN` 的 `100.6 m`），保留频率分辨率与物理阵元滞后结构是后续结构改进的首要方向（见 [`report/next-stage-roadmap.md`](report/next-stage-roadmap.md)）。
+- 同侧随机验证集（MAE 约 14–72 m）存在邻窗重叠泄漏；`periodic_blocked`（5 周期块 + 双侧 `val_gap_s >= T_eff` 隔离带）兼顾全距离覆盖与零采样点泄漏（注：92 组实验中 `val_gap_s = T_eff` 使训练窗数由 `640` 递减至 `500`，后续跨尺度对比宜统一固定 `val_gap_s = 15.0`）。
+- [`scm_feature`](../scripts/data_processing/feature_math.py#L162-L163) 已按单快拍 $\ell_2$ 范数构造单位迹协方差矩阵，不宜再开启 `normalize_input = true`（实部含正对角元而虚部均值为零，分通道标准化会扭曲互谱相角）；配合 `hann + per_window` 可同时抑制 `3 Hz` 邻频旁瓣串扰并消除整段均值泄漏。
+- 多快拍平均取决于信噪比饱和度与径向运动位移：高信噪比窄带导频仅在低径向速度近 CPA 区获益，高速远场受简正波干涉拍长尺度的孔径模糊限制；连续谱主导的 `mel-64` 单快拍受秩-1 Wishart 起伏限制，经 `9–15 s` 平滑后双向泛化大幅改善。
+- 跨 CPA 评测中 `before→after` 一致呈负偏差、`after→before` 精确翻转为正偏差，源于 CPA 两侧方位反转下的非对称三维陆架水深斜坡/声速梯度与微小阵倾失配。
+- 归档实验表明：简单拼接联合特征（`joint_feature_pack`）单种子下未优于单路 RBD，残差 MoE 在同为 600 训练窗时未优于联合 `complex_CNN`，故活动范围聚焦单路 RBD/SCM。
+- 多快拍 `mel-64` 下 `GRNN`（使用全部 `800` 个连续参考窗）在 `before→after` 达到 `82.5 m` MAE，结合源码诊断表明 [`ComplexRangeCNN`](../scripts/network_training/neural/models/complex_cnn.py#L75-L100) 的 `231` 维列优先展平与末端 `AdaptiveAvgPool2d((1, 1))` 构成主要表征瓶颈（演进方案见 [`report/next-stage-roadmap.md`](report/next-stage-roadmap.md)）。
 
 ## 未完成工作与解释边界
 
 | 项目 | 当前状态与边界 |
 |---|---|
-| 多种子与同源配对比较 | `SCM + complex_CNN` 四阶段共 92 组独立运行已完成 3 种子验证；`RBD` 与 `ResNet18/50` 在新预处理（`BestPrep` + `periodic_blocked`）下的多种子对照尚待补充 |
-| 验证集与选模 | 已实现并验证 `periodic_blocked`（带 `val_gap_s` 隔离带）；同侧验证集可反映局部非重叠泛化，但跨侧水深斜坡引起的系统性偏差仍需物理先验或跨环境特征对齐解决 |
-| 双向与跨航段/跨海域泛化 | 已完成 S5 录音内 `before→after` 与 `after→before` 双向泛化验证；跨事件（如 S59 或其他海域/深度）独立航迹泛化尚未测试 |
-| 预处理与标签边界 | `per_window` 去均值已在 `scm_multisnapshot` 全系列预设中启用（默认 `presets/*.toml` 仍保留历史对照设定，可按需升级）；`range_overlap` 仍依赖两侧真值距离求交集 |
-| 清理与模块化后验证 | `haiqin` 上 `validate --suite quick` 及 92 组 GPU 端到端独立实验（数据生成、契约检查、训练、预测、出图、交付校验）均已 PASS |
+| 多种子与同样本量跨尺度配对 | `SCM` 四阶段共 92 组运行已完成 3 种子验证；固定恒定 `val_gap_s = 15.0` 下的 `RBD` 与 `ResNet18/50` 正反双向多种子基线尚待补齐 |
+| 验证集与跨侧偏置 | `periodic_blocked` 解决了同侧邻窗泄漏与边缘距离截断，但单侧训练无法消除跨 CPA 地形斜坡引起的系统偏差，需结合物理增广或多水深仿真预训练 |
+| 跨事件与跨海域泛化 | 已完成 S5 录音内 `before↔after` 双向验证；跨事件（`Origindata/` 尚缺 S59 声学波形 `.mat`）或跨海域独立航迹尚未测试 |
+| 预设与标签边界 | `BestPrep` 已在 `presets/scm_multisnapshot/` 中全面启用（顶层 `presets/{full,train_before,train_after}.toml` 仍保留历史对照默认值）；`range_overlap` 仍依赖两侧真值距离求交集 |
+| 模块化重构后验证 | `haiqin` 上 `validate --suite quick` 及 92 组 GPU 端到端独立实验均已 PASS |

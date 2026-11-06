@@ -6,22 +6,21 @@
 
 GRNN 保留实部和虚部通道，按 `[real_imag, element|pair, frequency]` 展平：RBD 实值维度为 $2EF$，SCM（含对角线上三角 `i<=j`）为 $E(E+1)F$。
 
-生成阶段（`data_processing` 中 `feature_math.py:scm_feature`）对每个频点 $f$ 和 $N_s$ 个快拍的阵列声压向量 $x_s(f)\in\mathbb C^M$ 先做逐快拍范数归一化再求外积平均：
+生成阶段（`data_processing` 中 `feature_math.py:scm_feature`）对每个频点 $f$ 和 $N_s$ 个快拍的阵列声压向量 $x_s(f)\in\mathbb C^E$ 按范数下限 $\epsilon_n$（`scm.norm_floor`，默认 $10^{-12}$）做逐快拍 $\ell_2$ 归一化再求外积平均：
 
 ```math
 \tilde x_s(f)=\frac{x_s(f)}{\max(\|x_s(f)\|_2,\epsilon_n)},
 \qquad
-C_f=\frac1{N_s}\sum_{s=1}^{N_s}\tilde x_s(f)\tilde x_s(f)^H,
-\qquad \epsilon_n=10^{-12}.
+C_f=\frac1{N_s}\sum_{s=1}^{N_s}\tilde x_s(f)\tilde x_s(f)^H.
 ```
 
-当各快拍范数不低于 $\epsilon_n$ 时，$C_f$ 为 Hermitian 半正定且 $\operatorname{trace}(C_f)=1$；低功率或零快拍会使迹小于 1。SCM 按 1-based 列序保存上三角条目（含对角线实虚部）。
+当各快拍范数不低于 $\epsilon_n$ 时，$C_f$ 为 Hermitian 半正定且 $\operatorname{trace}(C_f)=1$（低功率或零快拍使迹小于 1）。
 
 ## 预处理与核回归稳定计算
 
 除生成阶段归一化外，支持两个默认关闭的可选变换（统计量随 reference 保存并在预测时复用）：
-- `per_sample_channel_norm`：展平前在单样本内分别对实、虚通道做 z-score（标准差下限 `1e-6`）。
-- `standardize_input`：在参考集（或 CV 折内训练集）上对展平后的每个坐标做总体标准差 z-score（下限 `1e-12`）。
+- `per_sample_channel_norm`：展平前在单样本内分别对实、虚通道做总体标准差（`ddof=0`）z-score（标准差下限 `1e-6`）。
+- `standardize_input`：在参考集（或 CV 折内训练集）上对展平后的每个坐标做总体标准差（`ddof=0`）z-score（下限 `1e-12`）。
 
 `GrnnRegressor` 保存参考特征 $z_i\in\mathbb R^D$ 与 km 标签 $r_i$（无目标归一化）。对查询 $z$ 采用最小距离平移避免高维或小 $\sigma$ 下指数全下溢：
 
@@ -37,4 +36,4 @@ d_i^2=\|z-z_i\|_2^2,\qquad
 
 选择优先级为：(1) 显式 `--val-data` 最小化验证集 MAPE；(2) `cv_folds > 1` 最小化各折平均 MAPE（折内独立拟合坐标标准化，距离矩阵在候选 $\sigma$ 间复用）；(3) 固定 `spread`（默认 `0.01`）。选定后用全部参考样本重建最终 reference（验证集不并入）。
 
-默认 CV 按固定种子随机分折，未按时间或航段隔离相邻窗口，因此随机 CV 分数仅用于带宽选择，不能单独证明跨时段或跨航迹泛化。Reference 产物同时绑定 pack、方法名、预处理与物理轴 `input_signature`。
+默认 CV 按固定种子随机分折，未按时间或航段隔离相邻窗口，因此随机 CV 分数仅用于带宽选择，不能单独证明跨时段或跨航迹泛化。Reference `.pt` 产物绑定 `artifact_type`、`model_name`、`method`、预处理统计量与物理轴 `input_signature`（实验包 `pack` 身份由上层工作流 manifest 记录与校验）。

@@ -13,10 +13,11 @@ notebooks and results; see `archive/README.md`). They are not importable from
 `scripts/`; do not reintroduce them without moving them back deliberately.
 The public entry requires `./scripts/run.sh base_pack ...`.
 PACK alone starts its configured experiment and follows progress; disconnection does
-not stop a launched worker. Select with `--preset`, `--method`, and `--network`;
-use `--help` without launching work. Keep shell argument rules in
+not stop a launched worker. Select with `--preset` (or `--config PATH`), `--method`,
+and `--network`; use `--help` without launching work. Keep shell argument rules in
 `scripts/remote_workflow/pack_cli.py`; TOML presets live in
-`scripts/remote_workflow/presets/{full,train_before,train_after}.toml`.
+`scripts/remote_workflow/presets/{full,train_before,train_after}.toml` (with study
+configs under `presets/scm_multisnapshot/`).
 
 Edit code/configuration/docs locally. Run data generation, numerical tests,
 training, prediction, and plotting on SSH host `haiqin`. Use the frozen uv
@@ -36,14 +37,13 @@ inside a sandbox, recheck outside it before changing drivers/packages.
 ## Architecture Contracts
 
 - Code roots are `scripts/data_processing/`, `scripts/network_training/`, and
-  `scripts/remote_workflow/`; modules sit directly in them (there is no
-  per-pack directory layer; `base_pack` is only the pack/run identity). Use
-  canonical `scripts.data_processing.*`, `scripts.network_training.*`, and
-  `scripts.remote_workflow.*` imports; do not add compatibility aliases for
-  removed roots or paths, and preserve strict layer isolation
-  (`data_processing` never imports PyTorch/matplotlib/training/workflow;
-  `network_training` consumes HDF5 only and never imports `scipy`/`Origindata`/`remote_workflow`).
-  `network_training/` holds `neural/` (the single RBD/SCM runtime), `grnn/`,
+  `scripts/remote_workflow/`; modules sit directly in them (`base_pack` is only
+  the pack/run identity). Use canonical `scripts.data_processing.*`,
+  `scripts.network_training.*`, and `scripts.remote_workflow.*` imports without
+  compatibility aliases, and preserve strict layer isolation (`data_processing`
+  never imports PyTorch/matplotlib/training/workflow; `network_training` consumes
+  HDF5 only and never imports `scipy`/`Origindata`/`remote_workflow`).
+- `network_training/` holds `neural/` (the single RBD/SCM runtime), `grnn/`,
   `common/` (paths, HDF5 helpers, argument types shared by both) and the
   stdlib-only `catalog.py`. Reuse `common/h5_utils.py` for HDF5 paths and splits;
   feature `METHODS` and axis identities come from `data_processing/input_contract.py`.
@@ -60,14 +60,17 @@ inside a sandbox, recheck outside it before changing drivers/packages.
   `neural/models/`. RBD config uses `input_elements` plus `input_freq_bins`; SCM
   uses `input_pairs` plus `input_freq_bins`. Models return normalized `[batch,1]`.
   Keep GRNN outside trainable model registries.
-- Keep pack identity in run/artifact metadata. Never silently reuse a
-  checkpoint/reference or fetch a run for another pack. Runs recorded before the
-  cleanup (15-model plan with ELM and `real_CNN`) are historical evidence only and
-  are rejected by the active plan validation.
-- Preserve `DatasetBundle`: `train_dataset`, `val_dataset`, `train_idx`,
-  `val_idx`, `train_labels`, `input_shape`, `split_mode`, `source_paths`.
-  Its `input_signature` compares frequency, element/depth, and pair axes.
-  Current checkpoints/references require this contract; reject missing fields.
+- Keep `pack` identity in workflow run and dataset-cache JSON manifests; never
+  silently fetch a run or reuse cached datasets across packs. Neural checkpoints
+  and GRNN references enforce `method`, `model_name`/`artifact_type`,
+  normalization flags, and `input_signature`. Runs recorded before the cleanup
+  (13/15-model plan with ELM and `real_CNN`) are historical evidence only and are
+  rejected by active plan validation.
+- Preserve `DatasetBundle`: `dataset`, `train_dataset`, `val_dataset`,
+  `train_idx`, `val_idx`, `train_labels`, `input_shape`, `split_mode`,
+  `source_paths`, `input_signature` (comparing frequency, element/depth, and pair
+  axes). Current checkpoints/references require matching `input_signature`;
+  reject missing fields.
 - Generation configuration is defined in `generation_config.py`; reject
   unknown/invalid fields. Adaptive frequencies fit valid training windows only.
 - Timestamped network exports use `MMDD_HHMMSS`. Resolve latest matching
