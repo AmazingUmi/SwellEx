@@ -31,7 +31,7 @@ Shared CLI options: `--method`, `--data DATASET` (under `outputs/Datasets/` or p
 | Option | Default | Meaning |
 |---|---|---|
 | `--train-data GLOB ...` / `--val-data GLOB ...` | `*_train.h5` / auto | Validation order: `--val-data` → `*_val.h5` → `--val-split-mode` holdout (`--val-fraction`, default `0.25`) |
-| `--val-split-mode` / `--val-gap-s` | `random` / `0.0` | `random` seeded holdout or `blocked` chronological trailing holdout with temporal buffer `>= val_gap_s` (s) |
+| `--val-split-mode` / `--val-gap-s` | `random` / `0.0` | `random` seeded holdout, `blocked` chronological trailing holdout, or `periodic_blocked` multi-segment interior holdout (retaining track endpoints) with temporal buffer `>= val_gap_s` (s) |
 | `--epochs N` / `--seed N` | `100` / `2026` | Fresh or additional resume epochs; split seed (`0..2**32-1`) |
 | `--lr` / `--weight-decay` | `3e-4` / `1e-4` | AdamW hyperparameters |
 | `--base-channels` / `--dropout` | `16` / `0.15` | Fresh CNN width; fresh dropout in `[0, 1)` |

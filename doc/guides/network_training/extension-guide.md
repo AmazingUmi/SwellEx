@@ -1,10 +1,10 @@
 # Python Extension Guide
 
-Read the [documentation index](../README.md#experiment-pack) and [HDF5 contract](../data_processing/hdf5-datasets-and-splits.md) before modifying loaders or models.
+Read the [documentation index](../../README.md#experiment-pack) and [HDF5 contract](../data_processing/hdf5-datasets-and-splits.md) before modifying loaders or models.
 
 ## Directory Map and Layer Isolation
 
-Code is partitioned across three top-level packages under `scripts/` (enforced by [`test_layer_isolation.py`](../../scripts/remote_workflow/tests/test_layer_isolation.py)):
+Code is partitioned across three top-level packages under `scripts/` (enforced by [`test_layer_isolation.py`](../../../scripts/remote_workflow/tests/test_layer_isolation.py)):
 
 | Path | Responsibility & isolation boundary |
 |---|---|
@@ -13,7 +13,7 @@ Code is partitioned across three top-level packages under `scripts/` (enforced b
 | `scripts/network_training/{common,neural,grnn}/`, `catalog.py` | Pure HDF5 loaders, the single neural runtime (`neural/`: CLI, data, model registry, training, prediction), the standalone GRNN, shared paths/argument types (`common/`), and the stdlib-only model catalog; never imports `scipy`, `Origindata`, `generation_core`, or `remote_workflow` |
 | `scripts/remote_workflow/` | SSH snapshot/dispatch (`remote.py`), worker (`worker.py`), execution plan (`model_plan.py`), shared prediction CSV/metrics contract (`metrics_contract.py`), TOML `presets/`, runtime checks (`validation/`), and report plots (`visualization/`) |
 
-Only `base_pack` is active. Archived packs (ELM, joint-feature, data-scale, MoE) are kept as reference snapshots under [`archive/`](../../archive/README.md) and are not importable from `scripts/`.
+Only `base_pack` is active. Archived packs (ELM, joint-feature, data-scale, MoE) are kept as reference snapshots under [`archive/`](../../../archive/README.md) and are not importable from `scripts/`.
 
 ## Naming and Shared Logic
 

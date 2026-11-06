@@ -31,5 +31,5 @@
 
 1. 以 Git `a9fd89f`（整理前基线）为准取回旧布局，或把 `source/scripts/<layer>/<pack>/` 复制回 `scripts/<layer>/<pack>/`，再把其中的 `scripts.*.base_pack.*`、`...common.*` 导入改为现在的平铺模块（`scripts.data_processing.*`、`scripts.network_training.{common,neural,grnn}.*`、`scripts.remote_workflow.*`）。
 2. 把包重新加入 `remote_workflow/packs.py`；如需 ELM，则从 `source/scripts/network_training/base_pack/elm/` 与 `source/scripts/data_processing/common/elm_feature.py` 还原，并恢复 `data_processing/input_contract.py` 中的 `METHODS`/`FEATURE_AXIS`。
-3. 把 `source/doc/` 中对应文档移回 `doc/`，必要时把结果从 `output/` 移回 `../output/`。
+3. 把 `source/doc/` 中对应文档移回 `doc/guides/` 对应模块目录，必要时把结果从 `output/` 移回 `../output/`。
 4. 在 haiqin 上运行 `./scripts/run.sh <pack> validate --suite quick` 验证。

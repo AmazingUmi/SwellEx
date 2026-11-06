@@ -21,7 +21,7 @@ use `--help` without launching work. Keep shell argument rules in
 Edit code/configuration/docs locally. Run data generation, numerical tests,
 training, prediction, and plotting on SSH host `haiqin`. Use the frozen uv
 environment; keep `scripts/data_processing/matlab_reference/` static and do
-not execute MATLAB. Follow [remote validation](doc/remote_workflow/run-and-validate.md)
+not execute MATLAB. Follow [remote validation](doc/guides/remote_workflow/run-and-validate.md)
 for environment setup and command scope. From the local project root:
 
 ```bash
@@ -88,9 +88,9 @@ request; write detailed Chinese commit messages. Push only when requested.
 
 Before changing sensitive areas, read:
 
-- [HDF5 datasets and splits](doc/data_processing/hdf5-datasets-and-splits.md):
+- [HDF5 datasets and splits](doc/guides/data_processing/hdf5-datasets-and-splits.md):
   generation, windows, frequency selection, and stored fields.
-- [Python extension guide](doc/network_training/extension-guide.md):
+- [Python extension guide](doc/guides/network_training/extension-guide.md):
   loaders, model registration, and interface constraints.
 - [Workflow guides](doc/README.md#remote-workflow): execution and result contracts.
 - [Project progress](doc/project-progress.md): verified scope and gaps.

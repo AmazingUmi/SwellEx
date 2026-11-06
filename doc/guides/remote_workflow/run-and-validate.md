@@ -21,7 +21,7 @@ Pass only `base_pack` and `RUN_ID` to `status`/`fetch` (plus `--config PATH` onl
 
 | Parameter | Default | Values and purpose |
 |---|---|---|
-| `PACK` | Required | `base_pack` (the only active pack; ELM, joint-feature, data-scale and MoE packs are archived, see [archive](../../archive/README.md)) |
+| `PACK` | Required | `base_pack` (the only active pack; ELM, joint-feature, data-scale and MoE packs are archived, see [archive](../../../archive/README.md)) |
 | `--preset` | `full` | `full`, `train_before`, or `train_after` (`scripts/remote_workflow/presets/<preset>.toml`) |
 | `--method` | `experiment.methods` | `1..N` unique values from `RBD`, `SCM` (generates and validates only selected methods on demand) |
 | `--network` | `experiment.networks` | `1..N` unique values from `complex_CNN`, `ResNet18`, `ResNet50`, `GRNN` |

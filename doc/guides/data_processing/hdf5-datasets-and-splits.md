@@ -30,7 +30,7 @@ Loaders drop invalid/nonfinite labels, reject nonfinite `/X`, and compare `input
 | `RBD` | `[S, E, F, 2]` | `[batch, 2, E, F]` | Bartlett Green estimate over `rbd.{angle_min_deg,angle_max_deg,num_angles}` (`best` strongest beam or `multipath` weighted peaks; unit-norm spectrum columns within `2e-6`, diagnostics in `/rbd`; see [RBD multipath](rbd-multipath-detection.md)) |
 | `SCM` | `[S, P, F, 2]` | `[batch, 2, P, F]` | Upper-triangle + diagonal (`i<=j`, $P=E(E+1)/2$) averaged unit-snapshot outer products over `[scm]` (`num_snapshots_per_segment`, `snapshot_overlap_count`, `norm_floor`; see [GRNN note](../network_training/grnn-method.md)) |
 
-Channel order on the complex axis is `(real, imag)`; SCM pairs are stored 1-based in column-major order. ELM and concatenated multi-route inputs are archived (see [archive](../../archive/README.md)).
+Channel order on the complex axis is `(real, imag)`; SCM pairs are stored 1-based in column-major order. ELM and concatenated multi-route inputs are archived (see [archive](../../../archive/README.md)).
 
 ## Windows, Frequencies, and Splits
 

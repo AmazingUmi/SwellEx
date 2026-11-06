@@ -16,7 +16,7 @@ output/figure/<run_id>/
   grnn/<method-model>-sigma.pdf       (rendered when GRNN sigma search/CV is active)
 ```
 
-Runs from archived packs (ELM, joint-feature, data-scale, MoE) are filed under `archive/output/{data,figure}/<category>/`; see [archive index](../../archive/README.md).
+Runs from archived packs (ELM, joint-feature, data-scale, MoE) are filed under `archive/output/{data,figure}/<category>/`; see [archive index](../../../archive/README.md).
 
 ## Choose a Figure
 
