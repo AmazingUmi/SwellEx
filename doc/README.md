@@ -3,7 +3,7 @@
 Module guides under `guides/` mirror the three functional layers under `scripts/` (`data_processing/`, `network_training/`, `remote_workflow/`). Quick-start commands live in the root [README](../README.md) and [remote validation](guides/remote_workflow/run-and-validate.md); decoupled Colab/local notebooks live in [01_data_processing_cpu.ipynb](../notebooks/01_data_processing_cpu.ipynb) and [02_network_training_gpu.ipynb](../notebooks/02_network_training_gpu.ipynb).
 
 - **Verified results & scientific boundaries**: [project-progress.md](project-progress.md)
-- **Reference literature**: [papers.xlsx](papers.xlsx)
+- **Reference literature**: [papers_reference/README.md](papers_reference/README.md) ([papers.xlsx](papers_reference/papers.xlsx))
 
 ## Experiment Pack
 
