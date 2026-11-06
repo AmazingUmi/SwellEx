@@ -184,7 +184,7 @@ def validate_config(config: dict) -> dict:
         raise ValueError("Invalid training.loss_space")
     if not isinstance(t["normalize_input"], bool):
         raise ValueError("training.normalize_input must be boolean")
-    if not isinstance(t["val_split_mode"], str) or t["val_split_mode"] not in {"random", "blocked"}:
+    if not isinstance(t["val_split_mode"], str) or t["val_split_mode"] not in {"random", "blocked", "periodic_blocked"}:
         raise ValueError("Invalid training.val_split_mode")
 
     g = config["grnn"]

@@ -21,7 +21,11 @@ from torch.utils.data import DataLoader, TensorDataset
 
 from scripts.network_training.neural.bindings import MethodBindings
 from scripts.network_training.neural.checkpoints import validate_checkpoint
-from scripts.network_training.common.h5_utils import blocked_split_indices, split_indices
+from scripts.network_training.common.h5_utils import (
+    blocked_split_indices,
+    periodic_blocked_split_indices,
+    split_indices,
+)
 from scripts.data_processing.input_contract import read_input_signature
 from scripts.network_training.neural.training import train
 from scripts.network_training.neural.training_utils import run_epoch
@@ -295,6 +299,31 @@ class NetworkContractTests(unittest.TestCase):
             with self.subTest(bad_gap=bad_gap), self.assertRaises(ValueError):
                 blocked_split_indices([0.0, 10.0, 20.0, 30.0], val_fraction=0.25, val_gap_s=bad_gap)
 
+    def test_periodic_blocked_split_preserves_endpoints_and_bidirectional_gap(self):
+        # 25 windows at 1.0 s step: 5 blocks of 5 windows, centered val item per block ([2, 7, 12, 17, 22]).
+        centers = [float(i) for i in range(25)]
+        train_idx, val_idx = periodic_blocked_split_indices(centers, val_fraction=0.2, val_gap_s=2.0)
+        self.assertEqual(val_idx, [2, 7, 12, 17, 22])
+        # Gap of 2.0 s drops immediate neighbors (distance 1.0 s) on BOTH sides of each validation window,
+        # while retaining endpoints 0 and 24 and exact 2.0 s neighbors (0, 4, 5, 9, 10, 14, 15, 19, 20, 24).
+        self.assertEqual(train_idx, [0, 4, 5, 9, 10, 14, 15, 19, 20, 24])
+        self.assertIn(0, train_idx)
+        self.assertIn(24, train_idx)
+        for t_i in train_idx:
+            for v_i in val_idx:
+                self.assertGreaterEqual(abs(centers[t_i] - centers[v_i]), 2.0 - 1.0e-9)
+
+        # Out-of-order timestamps and small-sample fallback.
+        small_train, small_val = periodic_blocked_split_indices([20.0, 0.0, 10.0], val_fraction=1 / 3, val_gap_s=0.0)
+        self.assertEqual(small_train, [1, 0])
+        self.assertEqual(small_val, [2])
+
+        for bad_blocks in (0, -2, True, False, 1.5):
+            with self.subTest(bad_blocks=bad_blocks), self.assertRaises(ValueError):
+                periodic_blocked_split_indices([0.0, 1.0, 2.0, 3.0], val_fraction=0.25, num_blocks=bad_blocks)
+        with self.assertRaisesRegex(ValueError, "empty train or validation partition"):
+            periodic_blocked_split_indices(centers, val_fraction=0.2, val_gap_s=10.0)
+
     def test_blocked_split_bundle_cli_and_resume_gap_contract(self):
         from scripts.network_training.neural.cli import build_parser
         from scripts.network_training.neural.data import RbdRangeH5Dataset, blocked_split_bundle
@@ -312,6 +341,12 @@ class NetworkContractTests(unittest.TestCase):
         ])
         self.assertEqual(blocked_args.val_split_mode, "blocked")
         self.assertEqual(blocked_args.val_gap_s, 15.0)
+        pblocked_args = parser.parse_args([
+            "train", "--method", "SCM", "--model", models_for("SCM")[0], "--data", "test",
+            "--val-split-mode", "periodic_blocked", "--val-gap-s", "5.0",
+        ])
+        self.assertEqual(pblocked_args.val_split_mode, "periodic_blocked")
+        self.assertEqual(pblocked_args.val_gap_s, 5.0)
 
         for bad_cli in (
             ["--val-split-mode", "unknown"],

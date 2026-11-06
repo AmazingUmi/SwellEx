@@ -207,6 +207,12 @@ def shared_check():
     require(not set(b_train) & set(b_val) and b_train and b_val, "blocked split overlap or empty")
     require(max(blocked_times[i] for i in b_train) + 2.0 <= min(blocked_times[i] for i in b_val) + 1e-9,
             "blocked split did not enforce temporal gap")
+    pb_times = [float(i) for i in range(25)]
+    pb_train, pb_val = h5_utils.periodic_blocked_split_indices(pb_times, 0.2, 2.0)
+    require(not set(pb_train) & set(pb_val) and pb_train and pb_val, "periodic blocked split overlap or empty")
+    require(0 in pb_train and 24 in pb_train, "periodic blocked split lost track endpoints")
+    require(all(abs(pb_times[i] - pb_times[v]) >= 2.0 - 1e-9 for i in pb_train for v in pb_val),
+            "periodic blocked split did not enforce bidirectional temporal gap")
     labels = type("Labels", (), {"labels": [2.0, 4.0, 7.0]})()
     require(torch.equal(h5_utils.subset_labels(labels, [2, 0]), torch.tensor([[7.0], [2.0]])), "subset labels/order mismatch")
     require(target_stats(torch.full((3, 1), 5.0)) == (5.0, 1.0), "constant target scale must remain usable")
@@ -333,6 +339,13 @@ def loader_check(method):
             require(blocked.split_mode == "blocked_validation", "blocked bundle metadata changed")
         finally:
             blocked.dataset.close()
+        pblocked = module.periodic_blocked_split_bundle(cls, [constant], normalize_input=False, val_fraction=0.25, val_gap_s=1.0, split_mode="periodic_blocked_validation")
+        try:
+            require(not set(pblocked.train_idx) & set(pblocked.val_idx), "periodic blocked bundle split overlaps")
+            require(0 in pblocked.train_idx and (len(pblocked.dataset) - 1) in pblocked.train_idx, "periodic blocked bundle lost endpoints")
+            require(pblocked.split_mode == "periodic_blocked_validation", "periodic blocked bundle metadata changed")
+        finally:
+            pblocked.dataset.close()
         fixed = module.fixed_split_bundle(cls, [constant], [constant], normalize_input=False, split_mode="fixed_validation")
         try:
             require(len(fixed.train_dataset) == 5 and len(fixed.val_dataset) == 5, "fixed bundle ignores valid filtering")

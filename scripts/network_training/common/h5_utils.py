@@ -128,6 +128,67 @@ def blocked_split_indices(
     return train_idx, val_idx
 
 
+def periodic_blocked_split_indices(
+    window_center_s: Sequence[float],
+    val_fraction: float,
+    val_gap_s: float = 0.0,
+    num_blocks: int = 5,
+) -> tuple[list[int], list[int]]:
+    if isinstance(val_fraction, bool) or not math.isfinite(val_fraction) or not 0.0 < val_fraction < 1.0:
+        raise ValueError("val_fraction must be finite and strictly between 0 and 1.")
+    if isinstance(val_gap_s, bool) or not math.isfinite(val_gap_s) or val_gap_s < 0.0:
+        raise ValueError("val_gap_s must be finite and nonnegative.")
+    if isinstance(num_blocks, bool) or not isinstance(num_blocks, int) or num_blocks < 1:
+        raise ValueError("num_blocks must be a positive integer.")
+    count = len(window_center_s)
+    if count < 2:
+        raise ValueError("Periodic blocked training/validation split requires at least two valid samples.")
+    times: list[float] = []
+    for value in window_center_s:
+        if isinstance(value, bool):
+            raise ValueError("window_center_s values must be finite.")
+        moment = float(value)
+        if not math.isfinite(moment):
+            raise ValueError("window_center_s values must be finite.")
+        times.append(moment)
+
+    ordered = sorted(range(count), key=lambda idx: (times[idx], idx))
+    val_total = min(max(1, int(round(count * val_fraction))), count - 1)
+    train_budget = count - val_total
+    blocks = min(num_blocks, val_total, max(1, train_budget // 2))
+
+    val_idx: list[int] = []
+    val_intervals: list[tuple[float, float]] = []
+    cursor = 0
+    for block_idx in range(blocks):
+        chunk_len = (count // blocks) + (1 if block_idx < count % blocks else 0)
+        val_len = (val_total // blocks) + (1 if block_idx < val_total % blocks else 0)
+        chunk = ordered[cursor : cursor + chunk_len]
+        cursor += chunk_len
+        start_offset = (chunk_len - val_len) // 2 if chunk_len - val_len >= 2 else 1
+        block_val = chunk[start_offset : start_offset + val_len]
+        val_idx.extend(block_val)
+        val_intervals.append((times[block_val[0]], times[block_val[-1]]))
+
+    val_positions = set(val_idx)
+    if val_gap_s > 0.0:
+        min_gap = val_gap_s - 1.0e-9
+        train_idx = [
+            idx
+            for idx in ordered
+            if idx not in val_positions
+            and all(times[idx] <= low - min_gap or times[idx] >= high + min_gap for low, high in val_intervals)
+        ]
+    else:
+        train_idx = [idx for idx in ordered if idx not in val_positions]
+    if not train_idx or not val_idx:
+        raise ValueError(
+            "Periodic blocked validation split left an empty train or validation partition "
+            "(reduce val_fraction or val_gap_s)."
+        )
+    return train_idx, val_idx
+
+
 def subset_labels(dataset: HasLabels, indices: list[int]) -> torch.Tensor:
     values = [dataset.labels[i] for i in indices]
     return torch.tensor(values, dtype=torch.float32).view(-1, 1)

@@ -132,7 +132,7 @@ class ConfigurationTests(unittest.TestCase):
         )
         cfg["scm"].update(num_snapshots_per_segment=5, snapshot_overlap_count=2, norm_floor=1e-10)
         cfg["training"].update(
-            val_split_mode="blocked",
+            val_split_mode="periodic_blocked",
             val_gap_s=15.0,
             normalize_input=False,
             predict_batch_size=32,

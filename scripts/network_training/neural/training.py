@@ -40,8 +40,8 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> None:
     if isinstance(raw_val_gap_s, bool):
         raise ValueError("val_gap_s must be finite and nonnegative.")
     val_gap_s = float(raw_val_gap_s)
-    if val_split_mode not in {"random", "blocked"}:
-        raise ValueError("val_split_mode must be 'random' or 'blocked'.")
+    if val_split_mode not in {"random", "blocked", "periodic_blocked"}:
+        raise ValueError("val_split_mode must be 'random', 'blocked', or 'periodic_blocked'.")
     if not math.isfinite(val_gap_s) or val_gap_s < 0.0:
         raise ValueError("val_gap_s must be finite and nonnegative.")
     for key in ("lr", "weight_decay", "dropout", "huber_beta"):
@@ -98,13 +98,27 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> None:
                 seed=args.seed,
                 split_mode=split_mode,
             )
-        else:
+        elif val_split_mode == "blocked":
             split_mode = (
                 "dataset_train_blocked_split"
                 if args.train_data is None
                 else "explicit_train_data_blocked_split"
             )
             data_bundle = bindings.data.blocked_split_bundle(
+                bindings.dataset_class,
+                train_paths,
+                normalize_input=input_normalized,
+                val_fraction=args.val_fraction,
+                val_gap_s=val_gap_s,
+                split_mode=split_mode,
+            )
+        else:
+            split_mode = (
+                "dataset_train_periodic_blocked_split"
+                if args.train_data is None
+                else "explicit_train_data_periodic_blocked_split"
+            )
+            data_bundle = bindings.data.periodic_blocked_split_bundle(
                 bindings.dataset_class,
                 train_paths,
                 normalize_input=input_normalized,

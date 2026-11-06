@@ -124,7 +124,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     train_parser.add_argument(
         "--val-split-mode",
-        choices=["random", "blocked"],
+        choices=["random", "blocked", "periodic_blocked"],
         default="random",
         help="How to split validation samples from training HDF5 when --val-data is not given.",
     )
@@ -132,7 +132,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--val-gap-s",
         type=nonnegative_float,
         default=0.0,
-        help="Minimum window-center gap (seconds) between train and validation in blocked split mode.",
+        help="Minimum window-center gap (seconds) between train and validation in blocked/periodic_blocked split mode.",
     )
     train_parser.add_argument("--seed", type=seed_int, default=2026)
     train_parser.add_argument("--num-workers", type=nonnegative_int, default=0)
