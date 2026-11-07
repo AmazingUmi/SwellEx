@@ -16,6 +16,8 @@ if str(PROJECT) not in sys.path:
     sys.path.insert(0, str(PROJECT))
 
 from scripts.network_training.grnn.bindings import model_name
+from scripts.network_training.mfp.bindings import is_mfp
+from scripts.remote_workflow.config import mfp_config
 from scripts.remote_workflow.metrics_contract import (
     compute_prediction_metrics,
     parse_prediction_file,
@@ -151,6 +153,7 @@ def run_records(run: Path, sources: dict) -> list[dict]:
     for metric in metrics:
         method, model = metric["method"], metric["model"]
         grnn = is_grnn(method, model)
+        mfp = is_mfp(method, model)
         model_dir = run / "project/outputs/networks_results" / method / model
         csv_path = Path(metric["path"]) if local else one_file(model_dir / "test_outputs", "*predictions*.csv")
         comp_cfg = {
@@ -158,6 +161,8 @@ def run_records(run: Path, sources: dict) -> list[dict]:
             "grnn": config["grnn"],
             "seed": config["validation"]["seed"],
         }
+        if mfp:
+            comp_cfg["mfp"] = mfp_config(config)
         method_key = method.lower()
         if method_key in config:
             comp_cfg[method_key] = config[method_key]
@@ -211,6 +216,16 @@ def run_records(run: Path, sources: dict) -> list[dict]:
                               cv_selection="minimum_training_random_k_fold_mean_mape_pct",
                               cv_folds=cv_folds, cv_candidates=len(search),
                               cv_selected=selected, cv_search=remember(search_path, sources))
+        elif mfp:
+            mfp_summary_path = one_file(model_dir / "reference_outputs", "*mfp_summary*.json")
+            mfp_summary = read_json(mfp_summary_path, sources)
+            record.update(
+                epochs=None,
+                reference_samples=None,
+                sigma=None,
+                mfp_summary=mfp_summary,
+                mfp_summary_file=remember(mfp_summary_path, sources),
+            )
         else:
             history_path = one_file(model_dir / "train_outputs", "*history*.json")
             history = read_json(history_path, sources)
@@ -258,7 +273,7 @@ def merge(input_dir: Path) -> tuple[dict, dict]:
     for record in ordered:
         key = (record["analysis_split"], record["train_side"], record["method"], record["model"], record["csv"]["sha256"],
                record["raw_input_identity_sha256"], json.dumps(record["grnn_computation_config"], sort_keys=True))
-        if is_grnn(record["method"], record["model"]) and key in keys:
+        if (is_grnn(record["method"], record["model"]) or is_mfp(record["method"], record["model"])) and key in keys:
             duplicates.append({"duplicate": record, "canonical_run_id": keys[key],
                                "reason": "same_inputs_and_config_identical_csv_recomputation_consistency",
                                "independent_repeat": False})

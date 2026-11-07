@@ -11,7 +11,12 @@ from scripts.data_processing.fixtures import write_fixture
 from scripts.data_processing.reporting import require
 from scripts.network_training.common.paths import PROJECT_ROOT as ROOT
 from scripts.remote_workflow.processes import run_process
-from scripts.remote_workflow.model_plan import METHODS, entry_script, resolve_selection
+from scripts.remote_workflow.model_plan import (
+    METHODS,
+    architecture_family,
+    entry_script,
+    resolve_selection,
+)
 
 NETWORK_TRAINING = "scripts.network_training"
 
@@ -26,6 +31,10 @@ def model_module():
 
 def grnn_module(name):
     return importlib.import_module(f"{NETWORK_TRAINING}.grnn.{name}")
+
+
+def mfp_module(name):
+    return importlib.import_module(f"{NETWORK_TRAINING}.mfp.{name}")
 
 
 def _python_sources(root):
@@ -51,7 +60,7 @@ def imports_check():
         "scripts.remote_workflow.config",
         "scripts.remote_workflow.metrics_contract",
     ]
-    for package in ("common", "neural", "grnn"):
+    for package in ("common", "neural", "grnn", "mfp"):
         for path in _python_sources(ROOT / "scripts" / "network_training" / package):
             if "tests" in path.parts:
                 continue
@@ -67,10 +76,20 @@ def imports_check():
     return {"modules": len(set(names))}
 
 
-def cli_check(method, *, grnn=False):
-    selection = resolve_selection(method, "GRNN" if grnn else "complex_CNN")
+def cli_check(method, *, grnn=False, mfp=False):
+    if mfp:
+        selection = resolve_selection(method, "Bartlett_MFP")
+        commands = ([], ["build"], ["predict"])
+        parser_module = mfp_module("cli")
+    elif grnn:
+        selection = resolve_selection(method, "GRNN")
+        commands = ([], ["build"], ["predict"])
+        parser_module = grnn_module("cli")
+    else:
+        selection = resolve_selection(method, "complex_CNN")
+        commands = ([], ["train"], ["predict"])
+        parser_module = importlib.import_module(f"{NETWORK_TRAINING}.neural.cli")
     entry = ROOT / entry_script(selection)
-    commands = ([], ["build" if grnn else "train"], ["predict"])
     results = []
     for command in commands:
         proc = run_process([sys.executable, str(entry), *command, "--help"], cwd=ROOT,
@@ -78,9 +97,13 @@ def cli_check(method, *, grnn=False):
         require(proc.returncode == 0 and "usage:" in proc.stdout.lower(),
                 f"{entry} {' '.join(command)} --help: exit={proc.returncode}\n{proc.stdout}\n{proc.stderr}")
         results.append({"arguments": [*command, "--help"], "exit_code": proc.returncode})
-    parser_module = grnn_module("cli") if grnn else importlib.import_module(f"{NETWORK_TRAINING}.neural.cli")
     parser = parser_module.build_parser()
-    if not grnn:
+    if mfp:
+        for command, processor in (("build", "bartlett"), ("predict", "lfdmfp")):
+            parsed = parser.parse_args([command, "--method", method, "--processor", processor, "--data", "fixture"])
+            parser_module.validate_arguments(parsed, parser)
+            require(parsed.method == method and parsed.output_dir.name == method, "MFP CLI lost explicit feature method")
+    elif not grnn:
         models = model_module().models_for(method)
         parsed = parser.parse_args(["train", "--method", method, "--model", models[0], "--data", "fixture"])
         require(parsed.method == method and parsed.output_dir.name == method, "neural CLI lost explicit feature method")
@@ -124,16 +147,19 @@ def package_tests_check(relative):
 def workflow_registry_check():
     from scripts.remote_workflow.model_plan import ARCHITECTURES
 
-    neural = [name for name in ARCHITECTURES if name != "GRNN"]
+    neural = [name for name in ARCHITECTURES if architecture_family(name) == "neural"]
+    non_neural = [name for name in ARCHITECTURES if architecture_family(name) != "neural"]
     selections = []
     for method in METHODS:
         registry = model_module().models_for(method)
         mapped = [resolve_selection(method, name) for name in neural]
         require({row["model"] for row in mapped} == set(registry),
                 f"{method} public architecture mapping differs from its actual model registry")
-        require(not any(name.endswith("_grnn_range") for name in registry), "GRNN must remain outside trainable registries")
+        require(not any(name.endswith("_grnn_range") or "mfp" in name for name in registry),
+                "GRNN and MFP must remain outside trainable registries")
         selections.extend(mapped)
-    selections.extend(resolve_selection(method, "GRNN") for method in METHODS)
+    for arch in non_neural:
+        selections.extend(resolve_selection(method, arch) for method in METHODS)
     return {"selections": selections, "count": len(selections)}
 
 
@@ -164,10 +190,35 @@ def model_check(method, name, device):
     loss = torch.nn.functional.mse_loss(prediction, torch.tensor([[0.4], [-0.6]], device=device))
     loss.backward()
     require(x.grad is not None and bool(torch.isfinite(x.grad).all()), "input gradients missing/nonfinite")
+    has_aux = hasattr(model, "forward_with_aux") and hasattr(model, "auxiliary_loss")
     gradients = [(n, p.grad) for n, p in model.named_parameters() if p.requires_grad]
-    require(gradients and all(g is not None and bool(torch.isfinite(g).all()) for _, g in gradients),
-            "parameter gradients missing/nonfinite: " + ", ".join(n for n, g in gradients if g is None or not bool(torch.isfinite(g).all())))
-    require(any(bool((g != 0).any()) for _, g in gradients), "all parameter gradients zero")
+    require(gradients, "model has no trainable parameters")
+    if not has_aux:
+        require(all(g is not None and bool(torch.isfinite(g).all()) for _, g in gradients),
+                "parameter gradients missing/nonfinite: " + ", ".join(n for n, g in gradients if g is None or not bool(torch.isfinite(g).all())))
+    else:
+        present = [(n, g) for n, g in gradients if g is not None]
+        require(present and all(bool(torch.isfinite(g).all()) for _, g in present),
+                "inference-branch gradients nonfinite")
+    require(any(bool((g != 0).any()) for _, g in gradients if g is not None), "all parameter gradients zero")
+    require(not any(k.startswith("_last") for k in model.__dict__), "model cached batch state on instance")
+    if has_aux:
+        model.zero_grad(set_to_none=True)
+        x4 = torch.randn(4, *shape, device=device, requires_grad=True)
+        pred_aux, aux = model.forward_with_aux(x4)
+        require(tuple(pred_aux.shape) == (4, 1) and bool(torch.isfinite(pred_aux).all()), "invalid forward_with_aux output")
+        require(isinstance(aux, dict), "forward_with_aux must return an aux dict")
+        y4_norm = torch.tensor([[-0.9], [-0.2], [0.3], [1.1]], device=device)
+        y4_km = torch.tensor([[0.9], [1.2], [1.5], [1.9]], device=device)
+        aux_loss = model.auxiliary_loss(aux, y4_norm, y4_km)
+        require(bool(torch.isfinite(aux_loss).all()), "nonfinite auxiliary_loss")
+        total_loss = torch.nn.functional.mse_loss(pred_aux, y4_norm) + aux_loss
+        total_loss.backward()
+        require(x4.grad is not None and bool(torch.isfinite(x4.grad).all()), "aux input gradients missing/nonfinite")
+        aux_gradients = [(n, p.grad) for n, p in model.named_parameters() if p.requires_grad]
+        require(all(g is not None and bool(torch.isfinite(g).all()) for _, g in aux_gradients),
+                "aux parameter gradients missing/nonfinite: " + ", ".join(n for n, g in aux_gradients if g is None or not bool(torch.isfinite(g).all())))
+        require(not any(k.startswith("_last") for k in model.__dict__), "forward_with_aux cached batch state on instance")
     model.eval()
     with torch.no_grad():
         evaluated = model(x.detach())
@@ -188,6 +239,8 @@ def shared_check():
     require(paths.PROJECT_ROOT == ROOT, "common project root points outside the checkout root")
     require(grnn_module("paths").default_output_dir("RBD") == ROOT / "outputs" / "networks_results" / "RBD",
             "GRNN output root points outside the checkout root")
+    require(mfp_module("paths").default_output_dir("RBD") == ROOT / "outputs" / "networks_results" / "RBD",
+            "MFP output root points outside the checkout root")
     for count in (2, 7, 41):
         train, val = h5_utils.split_indices(count, 0.25, 2026)
         require(not set(train) & set(val), f"split overlaps for n={count}")
@@ -421,6 +474,7 @@ def quick(report, device):
     for method in METHODS:
         report.check(f"cli.{method}", lambda m=method: cli_check(m))
         report.check(f"cli.GRNN.{method}", lambda m=method: cli_check(m, grnn=True))
+        report.check(f"cli.MFP.{method}", lambda m=method: cli_check(m, mfp=True))
     usable = report.check("runtime.device", lambda: device_check(device))
     report.check("shared.paths_and_splits", shared_check)
     report.check("workflow.unit_tests", lambda: package_tests_check("scripts/remote_workflow/tests"))
@@ -428,12 +482,13 @@ def quick(report, device):
     report.check("visualization.unit_tests", visualization_tests_check)
     report.check("network.contract_tests", lambda: package_tests_check("scripts/network_training/neural/tests"))
     report.check("grnn.unit_tests", lambda: package_tests_check("scripts/network_training/grnn/tests"))
+    report.check("mfp.unit_tests", lambda: package_tests_check("scripts/network_training/mfp/tests"))
     report.check("generation.identity_tests", lambda: package_tests_check("scripts/data_processing/tests"))
     for method in METHODS:
         report.check(f"loader.{method}", lambda m=method: loader_check(m))
         try:
             names = model_module().models_for(method)
-            require(len(names) == 4, f"{method} registry must contain four current models")
+            require(len(names) == 8, f"{method} registry must contain eight current models")
         except Exception as exc:
             report.check(f"models.{method}.registry", lambda: (_ for _ in ()).throw(exc))
             continue

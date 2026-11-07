@@ -21,8 +21,8 @@ One entry, `scripts/network_training/neural/main.py {train,predict}`, with a req
 
 | `--method` | `--model` choices (registry names in `scripts/network_training/catalog.py`) | Default `--output-dir` |
 |---|---|---|
-| `RBD` | `complex_cnn_range`, `complex_freq_resnet_range`, `resnet18_range`, `resnet50_range` | `outputs/networks_results/RBD` |
-| `SCM` | `scm_complex_cnn_range`, `scm_complex_freq_resnet_range`, `scm_resnet18_range`, `scm_resnet50_range` | `outputs/networks_results/SCM` |
+| `RBD` | `complex_cnn_range`, `complex_freq_resnet_range`, `resnet18_range`, `resnet50_range`, `niu_classifier_range`, `complex_freq_resnet_ld_range`, `aca_res_conformer_range`, `mtcl_net_range` | `outputs/networks_results/RBD` |
+| `SCM` | `scm_complex_cnn_range`, `scm_complex_freq_resnet_range`, `scm_resnet18_range`, `scm_resnet50_range`, `scm_niu_classifier_range`, `scm_complex_freq_resnet_ld_range`, `scm_aca_res_conformer_range`, `scm_mtcl_net_range` | `outputs/networks_results/SCM` |
 
 Shared CLI options: `--method`, `--data DATASET` (under `outputs/Datasets/` or path; `predict` reads `*_test.h5`), `--model MODEL`, `--device` (default CUDA if available), `--output-dir`, `--batch-size` (CLI default `16` train / `32` predict; workflow TOML `64`), and `--num-workers` (`0`).
 
@@ -36,7 +36,7 @@ Shared CLI options: `--method`, `--data DATASET` (under `outputs/Datasets/` or p
 | `--lr` / `--weight-decay` | `3e-4` / `1e-4` | AdamW hyperparameters |
 | `--base-channels` / `--dropout` | `16` / `0.15` | Fresh CNN width; fresh dropout in `[0, 1)` |
 | `--loss-space` / `--huber-beta` | `normalized` / `0.5` | `normalized` or `km` SmoothL1 (workflow TOML uses `km`); MAE/RMSE always reported in km |
-| `--no-input-norm` | Off | Disable per-sample real/imag normalization (`complex_FreqResNet` always sets `input_normalized_per_sample = False`) |
+| `--no-input-norm` | Off | Disable per-sample real/imag normalization (architectures declaring `DATASET_INPUT_NORM = False`—`complex_FreqResNet`, `niu_Classifier`, `complex_FreqResNet_LD`, `aca_ResConformer`, `mtcl_Net`—always enforce `input_normalized_per_sample = False`) |
 | `--no-resume` / `--resume-checkpoint PATH` | Off / auto | Start fresh or resume a specific checkpoint (mutually exclusive) |
 
 ## Predict Options, Resume, and Checkpoint Lookup
@@ -49,3 +49,20 @@ Shared CLI options: `--method`, `--data DATASET` (under `outputs/Datasets/` or p
 ## Remote Artifacts and Local Delivery
 
 Under `outputs/networks_results/<METHOD>/<model>/`: `train_outputs/<dataset>_{best,last,history}_MMDD_HHMMSS.{pt,json}` and `test_outputs/<dataset>_predictions_MMDD_HHMMSS.csv` (`sample,source_segment_idx,window_center_s,pred_range_km,true_range_km,abs_error_km`, plus `<dataset>_range_prediction_MMDD_HHMMSS.pdf` unless `--no-plot`). Automated `fetch` delivers CSVs/histories/logs to `output/data/<run_id>/` and PDFs to `output/figure/<run_id>/`.
+
+## Physics-Based MFP CLI (`Bartlett_MFP` and `LFDMFP`)
+
+Normal-mode matched-field evaluators share the same HDF5 `input_signature` and timestamped prediction CSV/PDF export contracts via `scripts/network_training/mfp/main.py {build,predict}`:
+
+```bash
+MFP_OUTPUT='outputs/manual_results/scm-lfdmfp'
+"$SWELLEX_PYTHON" -B scripts/network_training/mfp/main.py build \
+  --method SCM --processor lfdmfp --data '<scm_dataset_name>' \
+  --env-file simulation/kraken/input_kraken.env --device cuda --output-dir "$MFP_OUTPUT"
+
+"$SWELLEX_PYTHON" -B scripts/network_training/mfp/main.py predict \
+  --method SCM --processor lfdmfp --data '<scm_dataset_name>' \
+  --device cuda --output-dir "$MFP_OUTPUT"
+```
+
+`build` accepts `--processor {bartlett,lfdmfp}`, `--env-file` (`simulation/kraken/input_kraken.env`), `--range-{min,max,step}-km` (`0.50` / `2.50` / `0.005`), `--depth-{min,max,step}-m` (`4.0` / `100.0` / `2.0`), `--lfd-max-delta-freq-hz` (`25.0`), and `--points-per-wavelength` (`20.0`), writing `reference_outputs/<dataset>_reference_MMDD_HHMMSS.pt` and `<dataset>_mfp_summary_MMDD_HHMMSS.json` under `outputs/networks_results/<METHOD>/{rbd,scm}_{bartlett_mfp,lfdmfp}_range/`.

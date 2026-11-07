@@ -6,8 +6,8 @@ Run from the **local project root**. `scripts/run.sh` invokes standard-library `
 
 | Task | Command |
 |---|---|
-| Run all 10 `base_pack` models (`train_before`) | `./scripts/run.sh base_pack --preset train_before` |
-| Run selected methods / networks | `./scripts/run.sh base_pack --preset train_before --method SCM --network complex_CNN complex_FreqResNet` |
+| Run all 22 `base_pack` models (`train_before`) | `./scripts/run.sh base_pack --preset train_before` |
+| Run selected methods / networks | `./scripts/run.sh base_pack --preset train_before --method SCM --network complex_FreqResNet_LD mtcl_Net` |
 | Check status / fetch results of a run | `./scripts/run.sh base_pack status --run 'RUN_ID'` / `./scripts/run.sh base_pack fetch --run 'RUN_ID'` |
 | Inspect syntax without launching work | `./scripts/run.sh base_pack --help` |
 
@@ -24,8 +24,8 @@ Pass only `base_pack` and `RUN_ID` to `status`/`fetch` (plus `--config PATH` onl
 | `PACK` | Required | `base_pack` (the only active pack; see [archive](../../../archive/README.md)) |
 | `--preset` | `full` | `full`, `train_before`, or `train_after` (`scripts/remote_workflow/presets/<preset>.toml`) |
 | `--method` | `experiment.methods` | `1..N` unique values from `RBD`, `SCM` (generates and validates only selected methods on demand) |
-| `--network` | `experiment.networks` | `1..N` unique values from `complex_CNN`, `complex_FreqResNet`, `ResNet18`, `ResNet50`, `GRNN` |
-| `--config PATH` | Preset TOML | Complete custom or study TOML (e.g., `scripts/remote_workflow/presets/scm_multisnapshot/...`, mutually exclusive with `--preset`; unknown/missing fields fail); see [configuration defaults](workflow-config.md) |
+| `--network` | `experiment.networks` | `1..N` unique values from `complex_CNN`, `complex_FreqResNet`, `ResNet18`, `ResNet50`, `niu_Classifier`, `complex_FreqResNet_LD`, `aca_ResConformer`, `mtcl_Net`, `GRNN`, `Bartlett_MFP`, `LFDMFP` |
+| `--config PATH` | Preset TOML | Complete custom or study TOML (e.g., `scripts/remote_workflow/presets/{scm_multisnapshot,complex_freq_resnet,academic_baselines}/...`, mutually exclusive with `--preset`; unknown/missing fields fail); see [configuration defaults](workflow-config.md) |
 | `--no-cache` | Off | Force fresh HDF5 generation instead of reusing verified cached datasets |
 
 For a fast pipeline smoke test, copy `presets/full.toml`, set `dataset.segment_end_s = 59.0` and `training.epochs = 1`, and pass `--config` to `validate` (`range_overlap` requires spanning closest approach, so `0–59 s` is invalid there).
@@ -40,7 +40,7 @@ UTC_timestamp-pack-split-method-network-8hex
 20261013T120000Z-base-after-all-GRNN-a1b2c3d4
 ```
 
-Runs recorded before the cleanup (15-model plan with ELM and `real_CNN`, or other pack tags) are historical evidence: active `status`/`fetch`/visualization validate against the current 10-model plan and reject them.
+Runs recorded before the cleanup (15-model plan with ELM and `real_CNN`, or other pack tags) are historical evidence: active `status`/`fetch`/visualization validate against the active 22-model `base_pack` catalog (and `selected` subsets recorded in `report.json`) and reject unregistered legacy models.
 
 | Status | Exit code | Meaning |
 |---|---:|---|
@@ -60,5 +60,5 @@ Runs recorded before the cleanup (15-model plan with ELM and `real_CNN`, or othe
 ## Results and Offline Comparison
 
 - `output/data/<run_id>/`: `report.json`, `request.json`, `manifest.json`, `logs/`, CSVs/histories, and `delivery-verification.json` (archived studies live under `archive/output/`).
-- `output/figure/<run_id>/`: Rendered PDFs (see [result visualization](result-visualization.md)). Raw HDF5, neural checkpoints, and GRNN references stay on `haiqin`.
-- Merge saved local `base_pack` run summaries offline without SSH via `python3 -B -m scripts.remote_workflow.compare_results [--input-dir output/data] [--output-dir output/data/comparison]` (`compare_results` enforces the active 10-model catalog, so pass an `--input-dir` excluding pre-cleanup 13/15-model runs `8574007c` and `a7b8f27d`).
+- `output/figure/<run_id>/`: Rendered PDFs (see [result visualization](result-visualization.md)). Raw HDF5, neural checkpoints, GRNN references, and MFP references stay on `haiqin`.
+- Merge saved local `base_pack` run summaries offline without SSH via `python3 -B -m scripts.remote_workflow.compare_results [--input-dir output/data] [--output-dir output/data/comparison]` (`compare_results` enforces the active 22-model catalog, so pass an `--input-dir` excluding pre-cleanup 13/15-model runs `8574007c` and `a7b8f27d`).

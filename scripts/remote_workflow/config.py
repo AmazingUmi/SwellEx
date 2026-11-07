@@ -92,6 +92,23 @@ FIELDS = {
     },
 }
 
+MFP_DEFAULTS = {
+    "env_file": "simulation/kraken/input_kraken.env",
+    "range_min_km": 0.50,
+    "range_max_km": 2.50,
+    "range_step_km": 0.005,
+    "depth_min_m": 4.0,
+    "depth_max_m": 100.0,
+    "depth_step_m": 2.0,
+    "lfd_max_delta_freq_hz": 25.0,
+    "points_per_wavelength": 20.0,
+    "batch_size": 64,
+}
+
+
+def mfp_config(config: dict) -> dict:
+    return {**MFP_DEFAULTS, **config.get("mfp", {})}
+
 
 def positive(value: object, name: str, *, integer: bool = False, zero: bool = False) -> None:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
@@ -103,7 +120,10 @@ def positive(value: object, name: str, *, integer: bool = False, zero: bool = Fa
 
 
 def validate_config(config: dict) -> dict:
-    if not isinstance(config, dict) or set(config) != {"schema_version", *FIELDS}:
+    if not isinstance(config, dict):
+        raise ValueError("Configuration must contain schema_version and exactly the documented tables")
+    expected_top = {"schema_version", *FIELDS} | ({"mfp"} if "mfp" in config else set())
+    if set(config) != expected_top:
         raise ValueError("Configuration must contain schema_version and exactly the documented tables")
     if type(config["schema_version"]) is not int or config["schema_version"] != 1:
         raise ValueError("schema_version must be 1")
@@ -205,6 +225,39 @@ def validate_config(config: dict) -> dict:
         positive(g[key], f"grnn.{key}", integer=True)
     for key in ("max_reference_samples", "max_validation_samples", "max_predict_samples"):
         positive(g[key], f"grnn.{key}", integer=True, zero=True)
+
+    if "mfp" in config:
+        raw_m = config["mfp"]
+        if not isinstance(raw_m, dict) or not set(raw_m).issubset(set(MFP_DEFAULTS)):
+            raise ValueError(f"[mfp] fields must be a subset of {sorted(MFP_DEFAULTS)}")
+        m = mfp_config(config)
+        env_rel = m["env_file"]
+        if (
+            not isinstance(env_rel, str)
+            or not env_rel
+            or PurePosixPath(env_rel).is_absolute()
+            or ".." in PurePosixPath(env_rel).parts
+            or not re.fullmatch(r"[A-Za-z0-9_./-]+", env_rel)
+        ):
+            raise ValueError("mfp.env_file must be a clean relative POSIX path")
+        for key in (
+            "range_min_km",
+            "range_max_km",
+            "range_step_km",
+            "depth_min_m",
+            "depth_max_m",
+            "depth_step_m",
+            "lfd_max_delta_freq_hz",
+            "points_per_wavelength",
+        ):
+            positive(m[key], f"mfp.{key}")
+        if m["range_max_km"] < m["range_min_km"]:
+            raise ValueError("mfp.range_max_km must be >= mfp.range_min_km")
+        if m["depth_max_m"] < m["depth_min_m"]:
+            raise ValueError("mfp.depth_max_m must be >= mfp.depth_min_m")
+        if m["points_per_wavelength"] < 8.0:
+            raise ValueError("mfp.points_per_wavelength must be >= 8.0")
+        positive(m["batch_size"], "mfp.batch_size", integer=True)
     return config
 
 

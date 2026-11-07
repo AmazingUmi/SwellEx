@@ -173,6 +173,48 @@ class ConfigurationTests(unittest.TestCase):
         scm_only["rbd"]["frequency_estimation"] = "selected"
         self.assertEqual(config.validate_config(copy.deepcopy(scm_only)), scm_only)
 
+    def test_optional_mfp_table_and_all_repository_presets_validate(self):
+        cfg = valid_config()
+        self.assertNotIn("mfp", cfg)
+        defaults = config.mfp_config(cfg)
+        self.assertEqual(defaults["env_file"], "simulation/kraken/input_kraken.env")
+        self.assertEqual(defaults["lfd_max_delta_freq_hz"], 25.0)
+
+        with_mfp = valid_config()
+        with_mfp["mfp"] = {
+            "env_file": "simulation/kraken/input_kraken.env",
+            "range_min_km": 0.6,
+            "range_max_km": 2.2,
+            "range_step_km": 0.01,
+            "depth_min_m": 6.0,
+            "depth_max_m": 80.0,
+            "depth_step_m": 2.0,
+            "lfd_max_delta_freq_hz": 20.0,
+            "points_per_wavelength": 16.0,
+            "batch_size": 32,
+        }
+        self.assertEqual(config.validate_config(copy.deepcopy(with_mfp)), with_mfp)
+        self.assertEqual(config.mfp_config(with_mfp)["range_min_km"], 0.6)
+
+        for bad_mfp in (
+            {"unknown": 1},
+            {"env_file": "../escape.env"},
+            {"range_min_km": 2.0, "range_max_km": 1.0},
+            {"points_per_wavelength": 4.0},
+            {"batch_size": 0},
+        ):
+            with self.subTest(bad_mfp=bad_mfp):
+                broken = valid_config()
+                broken["mfp"] = bad_mfp
+                with self.assertRaises(ValueError):
+                    config.validate_config(broken)
+
+        presets = sorted((WORKFLOW / "presets").rglob("*.toml"))
+        self.assertGreaterEqual(len(presets), 120)
+        for preset_path in presets:
+            with self.subTest(preset=preset_path.relative_to(WORKFLOW).as_posix()):
+                config.load_config(preset_path)
+
 
 class SnapshotTests(unittest.TestCase):
     def setUp(self):

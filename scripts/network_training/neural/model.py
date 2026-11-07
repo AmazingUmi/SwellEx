@@ -6,29 +6,51 @@ Registry names follow `scripts.network_training.catalog`: RBD is unprefixed
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Iterator, Mapping
-from dataclasses import asdict, fields
+from dataclasses import asdict, dataclass, fields
 import importlib
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from scripts.network_training.catalog import NEURAL_MODELS, neural_model_name
 from .models.configs import (
+    RbdAcaResConformerConfig,
     RbdCnnConfig,
     RbdFreqResNetConfig,
+    RbdFreqResNetLdConfig,
+    RbdMtclNetConfig,
+    RbdNiuClassifierConfig,
     RbdResNetConfig,
+    ScmAcaResConformerConfig,
     ScmCnnConfig,
     ScmFreqResNetConfig,
+    ScmFreqResNetLdConfig,
+    ScmMtclNetConfig,
+    ScmNiuClassifierConfig,
     ScmResNetConfig,
 )
 
 if TYPE_CHECKING:
     from torch import nn
 
-_MODEL_SPECS: dict[str, tuple[str, str]] = {
-    "complex_CNN": (".models.complex_cnn", "ComplexRangeCNN"),
-    "complex_FreqResNet": (".models.complex_freq_resnet", "ComplexFreqResNet"),
-    "ResNet18": (".models.resnet", "ResNet18Range"),
-    "ResNet50": (".models.resnet", "ResNet50Range"),
+
+@dataclass(frozen=True)
+class _ModelSpec:
+    module_name: str
+    class_name: str
+    fallback_input_norm: bool
+
+
+_MODEL_SPECS: dict[str, _ModelSpec] = {
+    "complex_CNN": _ModelSpec(".models.complex_cnn", "ComplexRangeCNN", True),
+    "complex_FreqResNet": _ModelSpec(".models.complex_freq_resnet", "ComplexFreqResNet", False),
+    "ResNet18": _ModelSpec(".models.resnet", "ResNet18Range", True),
+    "ResNet50": _ModelSpec(".models.resnet", "ResNet50Range", True),
+    "niu_Classifier": _ModelSpec(".models.niu_classifier", "NiuClassifierRange", False),
+    "complex_FreqResNet_LD": _ModelSpec(".models.complex_freq_resnet_ld", "ComplexFreqResNetLD", False),
+    "aca_ResConformer": _ModelSpec(".models.aca_res_conformer", "AcaResConformer", False),
+    "mtcl_Net": _ModelSpec(".models.mtcl_net", "MtclNet", False),
 }
 _CONFIG_CLASSES: dict[str, dict[str, type]] = {
     "RBD": {
@@ -36,14 +58,47 @@ _CONFIG_CLASSES: dict[str, dict[str, type]] = {
         "complex_FreqResNet": RbdFreqResNetConfig,
         "ResNet18": RbdResNetConfig,
         "ResNet50": RbdResNetConfig,
+        "niu_Classifier": RbdNiuClassifierConfig,
+        "complex_FreqResNet_LD": RbdFreqResNetLdConfig,
+        "aca_ResConformer": RbdAcaResConformerConfig,
+        "mtcl_Net": RbdMtclNetConfig,
     },
     "SCM": {
         "complex_CNN": ScmCnnConfig,
         "complex_FreqResNet": ScmFreqResNetConfig,
         "ResNet18": ScmResNetConfig,
         "ResNet50": ScmResNetConfig,
+        "niu_Classifier": ScmNiuClassifierConfig,
+        "complex_FreqResNet_LD": ScmFreqResNetLdConfig,
+        "aca_ResConformer": ScmAcaResConformerConfig,
+        "mtcl_Net": ScmMtclNetConfig,
     },
 }
+
+
+def _read_declared_dataset_input_norm(spec: _ModelSpec) -> bool:
+    """Resolve class `DATASET_INPUT_NORM` attribute statically without importing torch/torchvision."""
+    rel_parts = spec.module_name.lstrip(".").split(".")
+    source_path = Path(__file__).resolve().parent.joinpath(*rel_parts).with_suffix(".py")
+    tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == spec.class_name:
+            for stmt in node.body:
+                if isinstance(stmt, ast.Assign):
+                    for target in stmt.targets:
+                        if isinstance(target, ast.Name) and target.id == "DATASET_INPUT_NORM":
+                            val = ast.literal_eval(stmt.value)
+                            if type(val) is not bool:
+                                raise TypeError(f"{spec.class_name}.DATASET_INPUT_NORM must be bool")
+                            return val
+                elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                    if stmt.target.id == "DATASET_INPUT_NORM" and stmt.value is not None:
+                        val = ast.literal_eval(stmt.value)
+                        if type(val) is not bool:
+                            raise TypeError(f"{spec.class_name}.DATASET_INPUT_NORM must be bool")
+                        return val
+            return spec.fallback_input_norm
+    raise ValueError(f"Class {spec.class_name} not found in {source_path}")
 
 
 class _LazyModelRegistry(Mapping[str, tuple[type, type]]):
@@ -52,25 +107,36 @@ class _LazyModelRegistry(Mapping[str, tuple[type, type]]):
     def __init__(
         self,
         entries: dict[str, tuple[type, str]],
-        specs: dict[str, tuple[str, str]],
+        specs: dict[str, _ModelSpec],
     ) -> None:
         self._entries = dict(entries)
         self._specs = dict(specs)
         self._class_cache: dict[str, type] = {}
+        self._arch_input_norm: dict[str, bool] = {
+            arch: _read_declared_dataset_input_norm(spec)
+            for arch, spec in self._specs.items()
+        }
 
     def _resolve_model_class(self, architecture: str) -> type:
         cached = self._class_cache.get(architecture)
         if cached is not None:
             return cached
-        module_name, class_name = self._specs[architecture]
-        module = importlib.import_module(module_name, package=__package__)
-        model_cls = getattr(module, class_name)
+        spec = self._specs[architecture]
+        module = importlib.import_module(spec.module_name, package=__package__)
+        model_cls = getattr(module, spec.class_name)
+        runtime_flag = getattr(model_cls, "DATASET_INPUT_NORM", spec.fallback_input_norm)
+        if type(runtime_flag) is not bool or runtime_flag is not self._arch_input_norm[architecture]:
+            raise RuntimeError(f"Inconsistent DATASET_INPUT_NORM declaration on {spec.class_name}")
         self._class_cache[architecture] = model_cls
         return model_cls
 
     def config_class(self, model_name: str) -> type:
         config_cls, _ = self._entries[model_name]
         return config_cls
+
+    def uses_dataset_input_norm(self, model_name: str) -> bool:
+        _, architecture = self._entries[model_name]
+        return self._arch_input_norm[architecture]
 
     def __getitem__(self, model_name: str) -> tuple[type, type]:
         config_cls, architecture = self._entries[model_name]
@@ -99,10 +165,11 @@ MODEL_REGISTRY = _LazyModelRegistry(
 )
 MODEL_METHOD = {
     neural_model_name(method, architecture): method
-    for method in _CONFIG_CLASSES for architecture in NEURAL_MODELS
+    for method in _CONFIG_CLASSES
+    for architecture in NEURAL_MODELS
 }
 MODEL_DATASET_INPUT_NORM = {
-    name: not name.endswith("complex_freq_resnet_range")
+    name: MODEL_REGISTRY.uses_dataset_input_norm(name)
     for name in MODEL_REGISTRY
 }
 

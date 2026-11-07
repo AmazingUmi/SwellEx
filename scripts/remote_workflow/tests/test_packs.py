@@ -6,6 +6,7 @@ import io
 from importlib import import_module
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -110,10 +111,13 @@ class PackRoutingTests(unittest.TestCase):
                 subset_toml = Path(tmp) / 'subset.toml'
                 text = remote.DEFAULT_CONFIG.read_text()
                 text = text.replace('methods = ["RBD", "SCM"]', 'methods = ["SCM"]')
-                text = text.replace(
-                    'networks = ["complex_CNN", "complex_FreqResNet", "ResNet18", "ResNet50", "GRNN"]',
+                text, replaced = re.subn(
+                    r'networks\s*=\s*\[[^\]]*\]',
                     'networks = ["complex_CNN", "GRNN"]',
+                    text,
+                    count=1,
                 )
+                self.assertEqual(replaced, 1)
                 subset_toml.write_text(text)
                 with patch.object(remote, 'dispatch', return_value=0) as dispatch:
                     self.assertEqual(main([pack.name, '--config', str(subset_toml)]), 0)
@@ -168,7 +172,7 @@ class RunIdentityTests(unittest.TestCase):
                 '20261013T120000Z-base-full-SCM-GRNN+complex_CNN-12345678',
                 '20261013T120000Z-base-full-SCM-GRNN+GRNN-12345678',
                 '20261013T120000Z-base-full-RBD+SCM-all-12345678',
-                '20261013T120000Z-base-full-all-complex_CNN+complex_FreqResNet+ResNet18+ResNet50+GRNN-12345678',
+                f'20261013T120000Z-base-full-all-{"+".join(pack.networks)}-12345678',
             ):
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
                     parse_run_id(bad, pack.name)

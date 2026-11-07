@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 from scripts.remote_workflow.visualization.results import (LEGACY_TASKS_SHA256, TASKS_SOURCE, ModelResult,
                                           PREDICTION_FIELDS, load_run, read_predictions, summarize)
 from scripts.remote_workflow.visualization.plot_results import main, prediction_grid_layout, render_run
-from scripts.remote_workflow.model_plan import model_plan
+from scripts.remote_workflow.model_plan import architecture_family, model_plan
 
 
 def csv_bytes(rows):
@@ -35,8 +35,8 @@ class PredictionGridTests(unittest.TestCase):
     def test_full_plan_keeps_each_feature_in_one_row(self):
         models = self.models(model_plan("experiment"))
         self.assertEqual(prediction_grid_layout(models), [
-            [0, 1, 2, 3, 8],
-            [4, 5, 6, 7, 9],
+            [0, 1, 2, 3, 4, 5, 6, 7, 16, 18, 19],
+            [8, 9, 10, 11, 12, 13, 14, 15, 17, 20, 21],
         ])
 
     def test_smoke_plan_has_a_grnn_for_each_feature(self):
@@ -87,7 +87,8 @@ class ResultsTests(unittest.TestCase):
             prediction.write_bytes(csv_bytes(self.rows))
             self.csv_paths.append(prediction)
             metric = {"method": method, "model": model, **summarize(read_predictions(csv_bytes(self.rows)))}
-            if item["architecture"] != "GRNN":
+            family = architecture_family(item["architecture"])
+            if family == "neural":
                 metric["epochs"] = 1
                 history_path = directory/"train_outputs/example_history_1008_120000.json"
                 history_path.parent.mkdir(exist_ok=True)
@@ -95,13 +96,18 @@ class ResultsTests(unittest.TestCase):
                 if method == "RBD":
                     self.history_path = history_path
                 phase = f"evaluate_{method}_{model}"
-            else:
+            elif family == "grnn":
                 search = directory/"reference_outputs/example_sigma_search_1008_120000.json"
                 search.parent.mkdir(exist_ok=True)
                 search.write_text(json.dumps([
                     {"sigma": 0.1, "mean_mae_km": 0.2, "mean_rmse_km": 0.3, "mean_mape_pct": 2.0},
                     {"sigma": 1.0, "mean_mae_km": 0.4, "mean_rmse_km": 0.5, "mean_mape_pct": 4.0},
                 ]))
+                phase = f"evaluate_{method}_{model}"
+            else:
+                summary_path = directory/"reference_outputs/example_mfp_summary_1008_120000.json"
+                summary_path.parent.mkdir(exist_ok=True)
+                summary_path.write_text(json.dumps({"architecture": item["architecture"], "method": method}))
                 phase = f"evaluate_{method}_{model}"
             self.report["metrics"].append(metric)
             self.report["checks"].append({"name": phase, "status": "PASS"})
@@ -153,6 +159,30 @@ class ResultsTests(unittest.TestCase):
         manifest = json.loads((output/"manifest.json").read_text())
         self.assertEqual(len(manifest["models"]), 1)
         self.assertEqual(manifest["purpose"], self.report["purpose"])
+
+    def test_selected_mfp_run_acceptance_and_render(self):
+        selection = {"method": "SCM", "network": "LFDMFP"}
+        plan = model_plan("selected", selection)
+        self.report.update(
+            suite="selected",
+            purpose="configured_model_selection_without_accuracy_acceptance_threshold",
+            selection=selection,
+            model_plan=plan,
+        )
+        self.populate_plan(plan)
+        self.save_report()
+        data = load_run(self.run)
+        self.assertEqual([model.name for model in data.models], ["SCM/scm_lfdmfp_range"])
+        self.assertEqual(data.models[0].history, [])
+        self.assertEqual(data.models[0].sigma_search, [])
+        output = self.root/"selected-mfp"
+        result = render_run(self.run, output, dpi=72)
+        self.assertEqual(len(result["figures"]), 6)
+        self.assertTrue((output/"models/SCM/scm_lfdmfp_range/test_outputs/prediction.pdf").is_file())
+        self.assertFalse((output/"grnn").exists())
+        self.assertFalse((output/"training").exists())
+        manifest = json.loads((output/"manifest.json").read_text())
+        self.assertEqual(len(manifest["models"]), 1)
 
     def test_network_filter_accepts_all_methods_and_rejects_partial_or_duplicate_metrics(self):
         selection = {"method": None, "network": "GRNN"}
@@ -237,13 +267,13 @@ class ResultsTests(unittest.TestCase):
         return planned
 
     def test_complete_current_and_historical_suite_plans(self):
-        for suite, expected in (("smoke", 4), ("experiment", 10)):
+        for suite, expected in (("smoke", 4), ("experiment", 22)):
             self.report.update(suite=suite, model_plan=model_plan(suite))
             self.populate_plan(model_plan(suite))
             self.save_report()
             self.assertEqual(len(load_run(self.run).models), expected)
             self.assertEqual(sum(bool(model.sigma_search) for model in load_run(self.run).models), 2)
-        for suite, expected in (("smoke", 3), ("experiment", 9)):
+        for suite, expected in (("smoke", 3), ("experiment", 21)):
             self.use_historical_plan(suite)
             self.assertEqual(len(load_run(self.run).models), expected)
             self.report["metrics"].pop()
@@ -442,13 +472,13 @@ class ResultsTests(unittest.TestCase):
         for item in model_plan("smoke"):
             folder = output/"models"/item["method"]/item["model"]
             self.assertTrue((folder/"test_outputs/prediction.pdf").is_file())
-            if item["architecture"] != "GRNN":
+            if architecture_family(item["architecture"]) == "neural":
                 self.assertTrue((folder/"training/history.pdf").is_file())
             else:
                 stem = f"{item['method']}-{item['model']}".replace("_", "-")
                 self.assertTrue((output/f"grnn/{stem}-sigma.pdf").is_file())
                 self.assertFalse((folder/"training/history.pdf").exists())
-        self.assertEqual(len(manifest["renderer_sources"]), 7)
+        self.assertEqual(len(manifest["renderer_sources"]), 8)
         self.assertTrue((output/"metrics.csv").read_text().startswith("method,model,samples,"))
         with self.assertRaisesRegex(ValueError, "already exists"): render_run(self.run, output)
 

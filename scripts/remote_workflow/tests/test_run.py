@@ -18,7 +18,7 @@ from unittest import mock
 WORKFLOW = Path(__file__).resolve().parents[1]
 PROJECT = WORKFLOW.parents[1]
 sys.path.insert(0, str(PROJECT))
-from scripts.network_training.catalog import NEURAL_MODELS
+from scripts.network_training.catalog import MFP_MODELS, NEURAL_MODELS
 from scripts.remote_workflow import config, model_plan as tasks, remote
 
 RUN_ID = "20261008T120000Z-base-full-SCM-ResNet18-01234567"
@@ -33,7 +33,7 @@ class PlanTests(unittest.TestCase):
         # The runtime registry itself is compared in the remote quick validation (workflow.model_registry).
         selections = []
         for method in tasks.METHODS:
-            for architecture in tasks.ARCHITECTURES[:-1]:
+            for architecture in NEURAL_MODELS:
                 with self.subTest(method=method, architecture=architecture):
                     item = tasks.resolve_selection(method, architecture)
                     self.assertEqual(set(item), {"method", "architecture", "model"})
@@ -48,7 +48,13 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(tasks.entry_script(grnn), "scripts/network_training/grnn/main.py")
             self.assertEqual(tasks.validate_selection(grnn), grnn)
             selections.append(grnn)
-        self.assertEqual(len({item["model"] for item in selections}), 10)
+            for architecture in MFP_MODELS:
+                mfp = tasks.resolve_selection(method, architecture)
+                self.assertEqual(mfp["model"], f"{method.lower()}_{architecture.lower()}_range")
+                self.assertEqual(tasks.entry_script(mfp), "scripts/network_training/mfp/main.py")
+                self.assertEqual(tasks.validate_selection(mfp), mfp)
+                selections.append(mfp)
+        self.assertEqual(len({item["model"] for item in selections}), 22)
 
     def test_noncanonical_and_malformed_selections_rejected(self):
         for method, architecture in (("rbd", "complex_CNN"), ("RBD", "complex_cnn"), ("RBD", "ResNet34"), (None, "ResNet18"), ("SCM", [])):
@@ -64,9 +70,9 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(tasks.model_plan("quick"), [])
         self.assertEqual(tasks.model_plan("smoke"), [tasks.resolve_selection(method, "complex_CNN") for method in tasks.METHODS] + [tasks.resolve_selection(method, "GRNN") for method in tasks.METHODS])
         experiment = tasks.model_plan("experiment")
-        self.assertEqual(len(experiment), 10)
-        self.assertEqual(experiment[-1], tasks.resolve_selection("SCM", "GRNN"))
-        self.assertEqual(len({item["model"] for item in experiment}), 10)
+        self.assertEqual(len(experiment), 22)
+        self.assertEqual(experiment[-1], tasks.resolve_selection("SCM", "LFDMFP"))
+        self.assertEqual(len({item["model"] for item in experiment}), 22)
         for suite, selection in (("unknown", None), ("selected", None), ("smoke", experiment[0]), ("quick", experiment[0]), ("experiment", experiment[0])):
             with self.subTest(suite=suite), self.assertRaises(ValueError):
                 tasks.model_plan(suite, selection)
@@ -79,7 +85,12 @@ class PlanTests(unittest.TestCase):
         for suite in ("smoke", "experiment"):
             evaluations = {f"evaluate_{item['method']}_{item['model']}" for item in tasks.model_plan(suite)}
             self.assertEqual(tasks.expected_phases(suite), quick | data | evaluations | {"checkpoint_resume"})
-        for method, architecture, evaluation in (("SCM", "ResNet50", "evaluate_SCM_scm_resnet50_range"), ("RBD", "GRNN", "evaluate_RBD_rbd_grnn_range"), ("SCM", "GRNN", "evaluate_SCM_scm_grnn_range")):
+        for method, architecture, evaluation in (
+            ("SCM", "ResNet50", "evaluate_SCM_scm_resnet50_range"),
+            ("RBD", "GRNN", "evaluate_RBD_rbd_grnn_range"),
+            ("SCM", "GRNN", "evaluate_SCM_scm_grnn_range"),
+            ("SCM", "LFDMFP", "evaluate_SCM_scm_lfdmfp_range"),
+        ):
             self.assertEqual(tasks.expected_phases("selected", {"method": method, "network": architecture}), base | data | {evaluation})
 
     def test_list_selection_format_canonical_ordering_and_validation(self):

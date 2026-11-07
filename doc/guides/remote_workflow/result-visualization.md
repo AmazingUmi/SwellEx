@@ -11,7 +11,7 @@ output/data/<run_id>/
   logs/                               commands and train/predict logs
   reports/                            {datasets,metrics,visualization}.json
   reports/visualization/              metrics.csv, source-report.json, manifest.json
-  project/outputs/networks_results/   prediction CSVs, neural history JSONs, and GRNN sigma JSONs
+  project/outputs/networks_results/   prediction CSVs, neural history JSONs, GRNN sigma JSONs, and MFP summary JSONs
 output/figure/<run_id>/
   range-time.pdf, prediction-scatter.pdf, residuals-time.pdf, absolute-error-ecdf.pdf, error-metrics.pdf
   models/<METHOD>/<model>/{training/history.pdf, test_outputs/prediction.pdf}   (history.pdf for neural models only)
@@ -29,7 +29,7 @@ Runs from archived packs (ELM, joint-feature, data-scale, MoE) are filed under `
 | `absolute-error-ecdf.pdf` / `error-metrics.pdf` | Empirical CDF of absolute errors; MAE, RMSE, and max error bars (km) |
 | `models/.../history.pdf` / `grnn/...-sigma.pdf` | Neural epoch loss/MAE/RMSE curves; GRNN CV/validation MAPE vs sigma |
 
-`base_pack` grids arrange RBD/SCM rows by architecture columns (`complex_CNN`, `complex_FreqResNet`, `ResNet18`, `ResNet50`, `GRNN`).
+`base_pack` grids arrange RBD/SCM rows by canonical architecture columns (`complex_CNN`, `complex_FreqResNet`, `ResNet18`, `ResNet50`, `niu_Classifier`, `complex_FreqResNet_LD`, `aca_ResConformer`, `mtcl_Net`, `GRNN`, `Bartlett_MFP`, `LFDMFP`, filtered to the run's active selection).
 
 ## Render Manually on haiqin
 

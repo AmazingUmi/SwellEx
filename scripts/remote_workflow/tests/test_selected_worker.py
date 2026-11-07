@@ -98,10 +98,11 @@ class SelectedWorkerTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(instance, "datasets", side_effect=datasets))
             neural = stack.enter_context(mock.patch.object(instance, "train_predict", side_effect=metric))
             grnn = stack.enter_context(mock.patch.object(instance, "grnn", side_effect=lambda method: metric(method, tasks.resolve_selection(method, "GRNN")["model"])))
+            mfp = stack.enter_context(mock.patch.object(instance, "mfp", side_effect=lambda method, arch: metric(method, tasks.resolve_selection(method, arch)["model"])))
             resume = stack.enter_context(mock.patch.object(instance, "checkpoint_resume"))
             visualization = stack.enter_context(mock.patch.object(instance, "visualize", return_value={"status": "PASS"}))
             code = instance.execute()
-        return code, {"environment": environment, "quick": quick, "identity": identity, "neural": neural, "grnn": grnn, "resume": resume, "visualization": visualization}
+        return code, {"environment": environment, "quick": quick, "identity": identity, "neural": neural, "grnn": grnn, "mfp": mfp, "resume": resume, "visualization": visualization}
 
     def test_selected_neural_execute_runs_exactly_requested_model(self):
         instance = self.instance()
@@ -109,6 +110,7 @@ class SelectedWorkerTests(unittest.TestCase):
         self.assertEqual(code, 0)
         calls["neural"].assert_called_once_with("SCM", "scm_resnet18_range")
         calls["grnn"].assert_not_called()
+        calls["mfp"].assert_not_called()
         calls["resume"].assert_not_called()
         calls["quick"].assert_not_called()
         calls["identity"].assert_called_once()
@@ -129,7 +131,7 @@ class SelectedWorkerTests(unittest.TestCase):
                 code, calls = self.execute_mocked(instance)
                 self.assertEqual(code, 0)
                 calls["grnn"].assert_called_once_with(method)
-                for name in ("neural", "resume", "quick"):
+                for name in ("neural", "mfp", "resume", "quick"):
                     calls[name].assert_not_called()
                 phases = {row["name"] for row in instance.report["checks"]}
                 self.assertEqual({name for name in phases if name.startswith("evaluate_")},
@@ -137,14 +139,37 @@ class SelectedWorkerTests(unittest.TestCase):
                 self.assertEqual(instance.report["model_plan"], tasks.model_plan("selected", self.request["selection"]))
                 self.assertEqual(instance.report["not_run"], [])
 
+    def test_selected_mfp_execute_has_no_neural_training_or_resume(self):
+        for method in tasks.METHODS:
+            for arch in ("Bartlett_MFP", "LFDMFP"):
+                with self.subTest(method=method, arch=arch):
+                    self.select(method, arch)
+                    instance = self.instance()
+                    code, calls = self.execute_mocked(instance)
+                    self.assertEqual(code, 0)
+                    calls["mfp"].assert_called_once_with(method, arch)
+                    for name in ("neural", "grnn", "resume", "quick"):
+                        calls[name].assert_not_called()
+                    model = tasks.resolve_selection(method, arch)["model"]
+                    phases = {row["name"] for row in instance.report["checks"]}
+                    self.assertEqual({name for name in phases if name.startswith("evaluate_")},
+                                     {f"evaluate_{method}_{model}"})
+                    self.assertEqual(instance.report["model_plan"], tasks.model_plan("selected", self.request["selection"]))
+                    self.assertEqual(instance.report["not_run"], [])
+
     def test_independent_filters_execute_the_complete_selected_plan(self):
-        for method, network, neural_count, grnn_count in (("SCM", None, 4, 1), (None, "GRNN", 0, 2)):
+        for method, network, neural_count, grnn_count, mfp_count in (
+            ("SCM", None, 8, 1, 2),
+            (None, "GRNN", 0, 2, 0),
+            (None, "Bartlett_MFP", 0, 0, 2),
+        ):
             self.select(method, network)
             instance = self.instance()
             code, calls = self.execute_mocked(instance)
             self.assertEqual(code, 0)
             self.assertEqual(calls["neural"].call_count, neural_count)
             self.assertEqual(calls["grnn"].call_count, grnn_count)
+            self.assertEqual(calls["mfp"].call_count, mfp_count)
             calls["resume"].assert_not_called()
             self.assertEqual(instance.report["model_plan"], tasks.model_plan("selected", self.request["selection"]))
 
@@ -155,7 +180,11 @@ class SelectedWorkerTests(unittest.TestCase):
             self.instance().setup()
 
     def test_existing_suites_preserve_validation_and_model_scope(self):
-        for suite, neural_count, grnn_count, resume_count in (("quick", 0, 0, 0), ("smoke", 2, 2, 1), ("experiment", 8, 2, 1)):
+        for suite, neural_count, grnn_count, mfp_count, resume_count in (
+            ("quick", 0, 0, 0, 0),
+            ("smoke", 2, 2, 0, 1),
+            ("experiment", 16, 2, 4, 1),
+        ):
             with self.subTest(suite=suite):
                 self.select(suite=suite)
                 instance = self.instance()
@@ -164,6 +193,7 @@ class SelectedWorkerTests(unittest.TestCase):
                 self.assertEqual([call.args[0] for call in calls["quick"].call_args_list], ["python_quick", "data_numerical"])
                 self.assertEqual(calls["neural"].call_count, neural_count)
                 self.assertEqual(calls["grnn"].call_count, grnn_count)
+                self.assertEqual(calls["mfp"].call_count, mfp_count)
                 self.assertEqual(calls["grnn"].call_args_list,
                                  [] if suite == "quick" else [mock.call(method) for method in tasks.METHODS])
                 self.assertEqual(calls["resume"].call_count, resume_count)
@@ -171,6 +201,8 @@ class SelectedWorkerTests(unittest.TestCase):
                     self.assertEqual(calls["neural"].call_args_list, [mock.call("RBD", "complex_cnn_range"), mock.call("SCM", "scm_complex_cnn_range")])
                 if suite == "experiment":
                     self.assertIn(mock.call("SCM", "scm_resnet50_range"), calls["neural"].call_args_list)
+                    self.assertIn(mock.call("SCM", "scm_mtcl_net_range"), calls["neural"].call_args_list)
+                    self.assertIn(mock.call("SCM", "LFDMFP"), calls["mfp"].call_args_list)
                 self.assertNotIn("selection", instance.report)
                 self.assertEqual(instance.report["model_plan"], tasks.model_plan(suite))
                 self.assertEqual(instance.report["not_run"], [])
@@ -225,7 +257,12 @@ class SelectedWorkerTests(unittest.TestCase):
             self.instance().setup()
 
     def test_selected_failure_only_lists_selected_dependent_work(self):
-        for method, architecture, evaluation in (("SCM", "ResNet18", "evaluate_SCM_scm_resnet18_range"), ("RBD", "GRNN", "evaluate_RBD_rbd_grnn_range"), ("SCM", "GRNN", "evaluate_SCM_scm_grnn_range")):
+        for method, architecture, evaluation in (
+            ("SCM", "ResNet18", "evaluate_SCM_scm_resnet18_range"),
+            ("RBD", "GRNN", "evaluate_RBD_rbd_grnn_range"),
+            ("SCM", "GRNN", "evaluate_SCM_scm_grnn_range"),
+            ("SCM", "LFDMFP", "evaluate_SCM_scm_lfdmfp_range"),
+        ):
             with self.subTest(architecture=architecture):
                 self.select(method, architecture)
                 instance = self.instance()
@@ -234,7 +271,7 @@ class SelectedWorkerTests(unittest.TestCase):
                 self.assertEqual(set(instance.report["not_run"]), {"original_data_identity", "data_generation", "dataset_contract", evaluation, "visualization", "source_unchanged_after_validation"})
                 self.assertEqual(instance.report["checks"][-1]["status"], "FAIL")
                 self.assertEqual(json.loads((self.run / "export/data/report.json").read_text()), instance.report)
-                for name in ("quick", "identity", "neural", "grnn", "resume", "visualization"):
+                for name in ("quick", "identity", "neural", "grnn", "mfp", "resume", "visualization"):
                     calls[name].assert_not_called()
 
     def test_failed_setup_keeps_conservative_snapshot_expectation(self):
@@ -326,6 +363,44 @@ class SelectedWorkerTests(unittest.TestCase):
                 self.assertEqual((result["method"], result["model"]), (method, model))
                 self.assertEqual(result["reference"], str(reference))
                 self.assertEqual(result["mae_km"], 0.25)
+
+    def test_mfp_commands_only_build_and_predict_explicit_reference(self):
+        for method in tasks.METHODS:
+            for arch, processor in (("Bartlett_MFP", "bartlett"), ("LFDMFP", "lfdmfp")):
+                with self.subTest(method=method, arch=arch):
+                    self.select(method, arch)
+                    instance = self.prepare_operation()
+                    model = tasks.resolve_selection(method, arch)["model"]
+                    output = self.project / "outputs/networks_results" / method / model
+                    reference = output / "reference_outputs/fixture_reference_1008_120000.pt"
+                    summary = output / "reference_outputs/fixture_mfp_summary_1008_120000.json"
+
+                    def command(name, argv, timeout):
+                        if name == f"mfp_{method}_{model}_build":
+                            reference.parent.mkdir(parents=True, exist_ok=True)
+                            reference.write_bytes(b"mfp reference fixture")
+                            summary.write_text('{"status":"ok"}')
+                        else:
+                            self.predictions(output / "test_outputs")
+
+                    with mock.patch.object(instance, "command", side_effect=command) as commands, mock.patch.object(instance, "test_rows", return_value=[(5, 4.5, 2.0)]):
+                        result = instance.mfp(method, arch)
+                    self.assertEqual([call.args[0] for call in commands.call_args_list],
+                                     [f"mfp_{method}_{model}_build", f"mfp_{method}_{model}_predict"])
+                    build, predict = [call.args[1] for call in commands.call_args_list]
+                    self.assertEqual(build[3], "build")
+                    self.assertEqual(predict[3], "predict")
+                    for argv in (build, predict):
+                        self.assertNotIn("--epochs", argv)
+                        self.assertNotIn("train", argv)
+                        self.assertEqual(argv[argv.index("--method") + 1], method)
+                        self.assertEqual(argv[argv.index("--processor") + 1], processor)
+                        self.assertEqual(argv[argv.index("--data") + 1], instance.dataset_dirs[method])
+                    self.assertEqual(predict[predict.index("--reference") + 1], str(reference))
+                    self.assertIn("--no-plot", predict)
+                    self.assertEqual((result["method"], result["model"]), (method, model))
+                    self.assertEqual(result["reference"], str(reference))
+                    self.assertEqual(result["mae_km"], 0.25)
 
     def test_list_selection_forwarding_and_independent_per_method_windows(self):
         self.config["training"].update(

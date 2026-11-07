@@ -83,7 +83,12 @@ def run_epoch(
         y_norm = (y_km - y_mean) / y_std
 
         with torch.set_grad_enabled(training):
-            pred_norm = model(x)
+            use_aux = hasattr(model, "forward_with_aux") and hasattr(model, "auxiliary_loss")
+            if use_aux:
+                pred_norm, aux = model.forward_with_aux(x)
+            else:
+                pred_norm = model(x)
+                aux = None
             if pred_norm.shape != y_km.shape or not bool(torch.isfinite(pred_norm).all()):
                 raise ValueError("Model must return finite normalized predictions shaped [batch,1].")
             pred_km = pred_norm * y_std + y_mean
@@ -93,6 +98,12 @@ def run_epoch(
                 loss = criterion(pred_km, y_km)
             else:
                 raise ValueError(f"Unsupported loss_space: {loss_space}")
+
+            if use_aux:
+                aux_loss = model.auxiliary_loss(aux, y_norm, y_km)
+                if not bool(torch.isfinite(aux_loss)):
+                    raise ValueError("Model auxiliary_loss is nonfinite.")
+                loss = loss + aux_loss
 
             if not bool(torch.isfinite(loss)):
                 raise ValueError("Epoch loss is nonfinite.")

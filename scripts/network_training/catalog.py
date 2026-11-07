@@ -1,37 +1,86 @@
-"""Stdlib-only model catalog: feature methods x network families -> model names and entry scripts."""
+"""Stdlib-only model catalog: feature methods x architecture families -> model names and entry scripts."""
 from __future__ import annotations
 
 from scripts.data_processing.input_contract import METHODS
-from scripts.network_training.grnn.bindings import model_name, validate_method
+from scripts.network_training.grnn.bindings import model_name as grnn_model_name, validate_method
+from scripts.network_training.mfp.bindings import (
+    MFP_ARCHITECTURES as MFP_MODELS,
+    is_mfp,
+    model_name as mfp_model_name,
+)
 
-ARCHITECTURES = ("complex_CNN", "complex_FreqResNet", "ResNet18", "ResNet50", "GRNN")
 NEURAL_MODELS = {
     "complex_CNN": "complex_cnn_range",
     "complex_FreqResNet": "complex_freq_resnet_range",
     "ResNet18": "resnet18_range",
     "ResNet50": "resnet50_range",
+    "niu_Classifier": "niu_classifier_range",
+    "complex_FreqResNet_LD": "complex_freq_resnet_ld_range",
+    "aca_ResConformer": "aca_res_conformer_range",
+    "mtcl_Net": "mtcl_net_range",
 }
+ARCHITECTURES = (
+    *NEURAL_MODELS.keys(),
+    "GRNN",
+    *MFP_MODELS,
+)
 # Neural registry names: RBD is unprefixed, SCM carries `scm_` (checkpoint/artifact contract).
 MODEL_PREFIX = {"RBD": "", "SCM": "scm_"}
 NEURAL_ENTRY = "scripts/network_training/neural/main.py"
 GRNN_ENTRY = "scripts/network_training/grnn/main.py"
+MFP_ENTRY = "scripts/network_training/mfp/main.py"
+
+ENTRY_BY_FAMILY = {
+    "neural": NEURAL_ENTRY,
+    "grnn": GRNN_ENTRY,
+    "mfp": MFP_ENTRY,
+}
+FAMILY_BY_ARCHITECTURE = {
+    **{arch: "neural" for arch in NEURAL_MODELS},
+    "GRNN": "grnn",
+    **{arch: "mfp" for arch in MFP_MODELS},
+}
+
+
+def architecture_family(architecture: str) -> str:
+    if not isinstance(architecture, str) or architecture not in FAMILY_BY_ARCHITECTURE:
+        raise ValueError(f"ARCH must be one of {', '.join(ARCHITECTURES)}")
+    return FAMILY_BY_ARCHITECTURE[architecture]
 
 
 def neural_model_name(method: str, architecture: str) -> str:
+    if architecture not in NEURAL_MODELS:
+        raise ValueError(f"Neural architecture must be one of {', '.join(NEURAL_MODELS)}")
     return MODEL_PREFIX[validate_method(method)] + NEURAL_MODELS[architecture]
+
+
+def model_family(method: str, model: str) -> str:
+    validate_method(method)
+    if model == grnn_model_name(method):
+        return "grnn"
+    if is_mfp(method, model):
+        return "mfp"
+    for arch in NEURAL_MODELS:
+        if model == neural_model_name(method, arch):
+            return "neural"
+    raise ValueError(f"Unknown {method} model: {model}")
 
 
 def entry_script(selection: dict) -> str:
     """Resolve an already canonical model selection to its sole CLI entry."""
     selected = validate_selection(selection)
-    return GRNN_ENTRY if selected["architecture"] == "GRNN" else NEURAL_ENTRY
+    return ENTRY_BY_FAMILY[architecture_family(selected["architecture"])]
 
 
 def resolve_selection(method: str, architecture: str) -> dict:
     validate_method(method)
-    if not isinstance(architecture, str) or architecture not in ARCHITECTURES:
-        raise ValueError(f"ARCH must be one of {', '.join(ARCHITECTURES)}")
-    model = model_name(method) if architecture == "GRNN" else neural_model_name(method, architecture)
+    family = architecture_family(architecture)
+    if family == "grnn":
+        model = grnn_model_name(method)
+    elif family == "mfp":
+        model = mfp_model_name(method, architecture)
+    else:
+        model = neural_model_name(method, architecture)
     return {"method": method, "architecture": architecture, "model": model}
 
 

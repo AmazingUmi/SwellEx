@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 
 from scripts.network_training.grnn.bindings import METHODS, model_name
+from scripts.network_training.mfp.bindings import is_mfp
 from scripts.remote_workflow.metrics_contract import (
     ERROR_TOLERANCE,
     PREDICTION_FIELDS,
@@ -233,6 +234,7 @@ def load_run(run_dir: Path, models: list[str] | None = None, *, require_pass=Tru
     for row, name in zip(metrics, names):
         method, model = row["method"], row["model"]
         grnn = is_grnn(method, model)
+        mfp = is_mfp(method, model)
         phase = "evaluate_grnn" if historical and grnn else f"evaluate_{method}_{model}"
         if phase not in completed:
             raise ValueError(f"Model evaluation has not passed: {phase}")
@@ -246,6 +248,10 @@ def load_run(run_dir: Path, models: list[str] | None = None, *, require_pass=Tru
             search = _unique(directory/"reference_outputs", "*_sigma_search_*.json", optional=True)
             if search:
                 sigma_search = read_sigma_search(_read(search, run_dir, sources))
+        elif mfp:
+            mfp_summary = _unique(directory/"reference_outputs", "*_mfp_summary_*.json", optional=True)
+            if mfp_summary:
+                _json(_read(mfp_summary, run_dir, sources))
         else:
             epochs = row.get("epochs")
             if type(epochs) is not int or epochs < 1:

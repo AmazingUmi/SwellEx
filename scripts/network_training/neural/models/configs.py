@@ -48,3 +48,67 @@ class ScmResNetConfig:
     input_pairs: int
     input_freq_bins: int
     dropout: float = 0.15
+
+
+@dataclass
+class RbdNiuClassifierConfig:
+    input_elements: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+
+
+@dataclass
+class ScmNiuClassifierConfig:
+    input_pairs: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+
+
+@dataclass
+class RbdFreqResNetLdConfig:
+    input_elements: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+
+
+@dataclass
+class ScmFreqResNetLdConfig:
+    input_pairs: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+
+
+@dataclass
+class RbdAcaResConformerConfig:
+    input_elements: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+
+
+@dataclass
+class ScmAcaResConformerConfig:
+    input_pairs: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+
+
+@dataclass
+class RbdMtclNetConfig:
+    input_elements: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+
+
+@dataclass
+class ScmMtclNetConfig:
+    input_pairs: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15

@@ -6,8 +6,10 @@ Workspace instructions for agents working in SwellEx.
 
 Range regression on SwellEx-96 VLA data. Python generates RBD/SCM HDF5 features;
 the single active pack `base_pack` trains `complex_CNN` (historical control),
-`complex_FreqResNet`, `ResNet18`, and `ResNet50` regressors and a standalone GRNN
-per feature. GRNN uses `build`/`predict`, with no epochs or optimizer. ELM,
+`complex_FreqResNet`, `complex_FreqResNet_LD`, `niu_Classifier`,
+`aca_ResConformer`, `mtcl_Net`, `ResNet18`, and `ResNet50` regressors plus
+standalone `GRNN` and physics-based `Bartlett_MFP` / `LFDMFP` evaluators per
+feature. `GRNN` and `MFP` use `build`/`predict`, with no epochs or optimizer. ELM,
 `real_CNN`, `joint_feature_pack`, `data_scale_pack`, `MoE_data_scale` and
 `MoE_learn` are retired under `archive/` (code, docs, notebooks and results; see
 `archive/README.md`). They are not importable from
@@ -18,7 +20,7 @@ not stop a launched worker. Select with `--preset` (or `--config PATH`), `--meth
 and `--network`; use `--help` without launching work. Keep shell argument rules in
 `scripts/remote_workflow/pack_cli.py`; TOML presets live in
 `scripts/remote_workflow/presets/{full,train_before,train_after}.toml` (with study
-configs under `presets/scm_multisnapshot/`).
+configs under `presets/{scm_multisnapshot,complex_freq_resnet,academic_baselines}/`).
 
 Edit code/configuration/docs locally. Run data generation, numerical tests,
 training, prediction, and plotting on SSH host `haiqin`. Use the frozen uv
@@ -45,11 +47,13 @@ inside a sandbox, recheck outside it before changing drivers/packages.
   never imports PyTorch/matplotlib/training/workflow; `network_training` consumes
   HDF5 only and never imports `scipy`/`Origindata`/`remote_workflow`).
 - `network_training/` holds `neural/` (the single RBD/SCM runtime), `grnn/`,
-  `common/` (paths, HDF5 helpers, argument types shared by both) and the
+  `mfp/` (generic `.env` normal-mode replica & Bartlett/LFDMFP evaluators),
+  `common/` (paths, HDF5 helpers, argument types shared across families) and the
   stdlib-only `catalog.py`. Reuse `common/h5_utils.py` for HDF5 paths and splits;
   feature `METHODS` and axis identities come from `data_processing/input_contract.py`.
 - The neural entry is `network_training/neural/main.py {train,predict} --method RBD|SCM`;
-  the GRNN entry is `network_training/grnn/main.py {build,predict} --method RBD|SCM`.
+  the GRNN entry is `network_training/grnn/main.py {build,predict} --method RBD|SCM`;
+  the MFP entry is `network_training/mfp/main.py {build,predict} --method RBD|SCM --processor bartlett|lfdmfp`.
   Public shell method names and output directories remain uppercase. Use
   `MethodBindings` (`neural/bindings.py`) for shared train/predict dependencies;
   RBD and SCM differ only by dataset class and model config dataclass.
@@ -58,12 +62,14 @@ inside a sandbox, recheck outside it before changing drivers/packages.
   1-based in column-major order.
 - `neural/model.py:MODEL_REGISTRY` maps registry names (`catalog.neural_model_name`:
   RBD unprefixed, SCM `scm_`) to config and model classes; architectures live in
-  `neural/models/`. RBD config uses `input_elements` plus `input_freq_bins`; SCM
-  uses `input_pairs` plus `input_freq_bins`. Models return normalized `[batch,1]`.
-  Keep GRNN outside trainable model registries.
+  `neural/models/` and declare class attribute `DATASET_INPUT_NORM: bool` (inspected
+  statically via `ast`). RBD config uses `input_elements` plus `input_freq_bins`; SCM
+  uses `input_pairs` plus `input_freq_bins`. Models return normalized `[batch,1]`
+  (with optional stateless `forward_with_aux` / `auxiliary_loss` hooks).
+  Keep GRNN and MFP outside trainable model registries.
 - Keep `pack` identity in workflow run and dataset-cache JSON manifests; never
-  silently fetch a run or reuse cached datasets across packs. Neural checkpoints
-  and GRNN references enforce `method`, `model_name`/`artifact_type`,
+  silently fetch a run or reuse cached datasets across packs. Neural checkpoints,
+  GRNN references, and MFP references enforce `method`, `model_name`/`artifact_type`,
   normalization flags, and `input_signature`. Runs recorded before the cleanup
   (13/15-model plan with ELM and `real_CNN`) are historical evidence only and are
   rejected by active plan validation.

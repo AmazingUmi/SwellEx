@@ -4,7 +4,19 @@ schema_version = 1
 [experiment]
 # Default feature routes and network architectures when CLI --method/--network are omitted.
 methods = ["RBD", "SCM"]
-networks = ["complex_CNN", "complex_FreqResNet", "ResNet18", "ResNet50", "GRNN"]
+networks = [
+    "complex_CNN",
+    "complex_FreqResNet",
+    "ResNet18",
+    "ResNet50",
+    "niu_Classifier",
+    "complex_FreqResNet_LD",
+    "aca_ResConformer",
+    "mtcl_Net",
+    "GRNN",
+    "Bartlett_MFP",
+    "LFDMFP",
+]
 
 [remote]
 host = "haiqin"

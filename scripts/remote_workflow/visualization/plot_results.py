@@ -249,7 +249,8 @@ def render_run(run_dir: Path, output_dir: Path, dpi=300,
                      ROOT/"scripts/network_training/common/prediction_utils.py",
                      ROOT/"scripts/remote_workflow/model_plan.py",
                      ROOT/"scripts/network_training/catalog.py",
-                     ROOT/"scripts/network_training/grnn/bindings.py")
+                     ROOT/"scripts/network_training/grnn/bindings.py",
+                     ROOT/"scripts/network_training/mfp/bindings.py")
     ]
     manifest["delivery_roots"] = {"figure": f"output/figure/{data.report['run_id']}",
                                   "data": f"output/data/{data.report['run_id']}/reports/visualization"}

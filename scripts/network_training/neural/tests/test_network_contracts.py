@@ -152,9 +152,12 @@ class NetworkContractTests(unittest.TestCase):
         from scripts.network_training.neural.prediction import predict
         from scripts.network_training.common.prediction_utils import save_prediction_plot
         from scripts.network_training.neural.model import models_for
-        for method in ("neural", "grnn"):
-            module = importlib.import_module(f"scripts.network_training.{method}.cli")
-            required = [] if method == "grnn" else ["--method", "RBD", "--model", models_for("RBD")[0]]
+        for family, required in (
+            ("neural", ["--method", "RBD", "--model", models_for("RBD")[0]]),
+            ("grnn", []),
+            ("mfp", ["--method", "RBD", "--processor", "bartlett"]),
+        ):
+            module = importlib.import_module(f"scripts.network_training.{family}.cli")
             with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
                 module.build_parser().parse_args(["predict", "--data", "test", *required, "--plot-path", "plot.png"])
         with self.assertRaisesRegex(ValueError, ".pdf"):
@@ -456,33 +459,61 @@ from scripts.network_training.neural.model import (
 from scripts.network_training.neural.cli import build_parser
 
 expected = [
+    "aca_res_conformer_range",
     "complex_cnn_range",
+    "complex_freq_resnet_ld_range",
     "complex_freq_resnet_range",
+    "mtcl_net_range",
+    "niu_classifier_range",
     "resnet18_range",
     "resnet50_range",
+    "scm_aca_res_conformer_range",
     "scm_complex_cnn_range",
+    "scm_complex_freq_resnet_ld_range",
     "scm_complex_freq_resnet_range",
+    "scm_mtcl_net_range",
+    "scm_niu_classifier_range",
     "scm_resnet18_range",
     "scm_resnet50_range",
 ]
 assert sorted(MODEL_REGISTRY) == expected
-assert len(MODEL_REGISTRY) == 8
+assert len(MODEL_REGISTRY) == 16
 assert "resnet18_range" in MODEL_REGISTRY
 assert "complex_freq_resnet_range" in MODEL_REGISTRY
+assert "scm_mtcl_net_range" in MODEL_REGISTRY
 assert "unknown_model" not in MODEL_REGISTRY
 assert list(MODEL_REGISTRY.keys()) == list(MODEL_REGISTRY)
-assert len(models_for("RBD")) == 4 and len(models_for("SCM")) == 4
-assert model_uses_dataset_input_norm("complex_cnn_range") is True
-assert model_uses_dataset_input_norm("scm_complex_cnn_range") is True
-assert model_uses_dataset_input_norm("resnet18_range") is True
-assert model_uses_dataset_input_norm("complex_freq_resnet_range") is False
-assert model_uses_dataset_input_norm("scm_complex_freq_resnet_range") is False
+assert len(models_for("RBD")) == 8 and len(models_for("SCM")) == 8
+for norm_true in ("complex_cnn_range", "scm_complex_cnn_range", "resnet18_range", "scm_resnet50_range"):
+    assert model_uses_dataset_input_norm(norm_true) is True
+for norm_false in (
+    "complex_freq_resnet_range",
+    "scm_complex_freq_resnet_range",
+    "niu_classifier_range",
+    "scm_niu_classifier_range",
+    "complex_freq_resnet_ld_range",
+    "scm_complex_freq_resnet_ld_range",
+    "aca_res_conformer_range",
+    "scm_aca_res_conformer_range",
+    "mtcl_net_range",
+    "scm_mtcl_net_range",
+):
+    assert model_uses_dataset_input_norm(norm_false) is False
 build_model_config("resnet18_range", (2, 21, 23))
 build_model_config("scm_complex_freq_resnet_range", (2, 231, 23), base_channels=1)
+build_model_config("scm_aca_res_conformer_range", (2, 231, 64), base_channels=16)
+build_model_config("scm_mtcl_net_range", (2, 231, 64), base_channels=16)
 build_parser()
-assert "scripts.network_training.neural.models.resnet" not in sys.modules
-assert "scripts.network_training.neural.models.complex_cnn" not in sys.modules
-assert "scripts.network_training.neural.models.complex_freq_resnet" not in sys.modules
+for deferred in (
+    "resnet",
+    "complex_cnn",
+    "complex_freq_resnet",
+    "niu_classifier",
+    "complex_freq_resnet_ld",
+    "aca_res_conformer",
+    "mtcl_net",
+):
+    assert f"scripts.network_training.neural.models.{deferred}" not in sys.modules
 
 cfr_cfg, cfr_cls = MODEL_REGISTRY["scm_complex_freq_resnet_range"]
 assert cfr_cls.__name__ == "ComplexFreqResNet"
@@ -520,6 +551,37 @@ assert "scripts.network_training.neural.models.resnet" in sys.modules
 """
         proc = subprocess.run([sys.executable, "-B", "-c", code], cwd=project_root, capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_stateless_auxiliary_loss_and_academic_baseline_budgets(self):
+        from scripts.network_training.neural.model import build_model, build_model_config
+
+        for freq_bins in (22, 64):
+            cfg = build_model_config("scm_aca_res_conformer_range", (2, 231, freq_bins), base_channels=16)
+            aca = build_model("scm_aca_res_conformer_range", cfg)
+            param_count = sum(p.numel() for p in aca.parameters())
+            self.assertGreaterEqual(param_count, 120_000)
+            self.assertLessEqual(param_count, 220_000)
+
+        for model_name in ("scm_niu_classifier_range", "scm_complex_freq_resnet_ld_range", "scm_mtcl_net_range"):
+            cfg = build_model_config(model_name, (2, 6, 8), base_channels=4, dropout=0.0)
+            model = build_model(model_name, cfg)
+            for batch_size in (2, 4):
+                x = torch.randn(batch_size, 2, 6, 8)
+                y = torch.linspace(1.0, 2.0, batch_size).unsqueeze(1)
+                loader = DataLoader(TensorDataset(x, y), batch_size=batch_size, shuffle=False)
+                opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+                stats = run_epoch(
+                    model,
+                    loader,
+                    nn.SmoothL1Loss(beta=0.5),
+                    torch.device("cpu"),
+                    1.5,
+                    0.35,
+                    optimizer=opt,
+                    loss_space="km",
+                )
+                self.assertTrue(all(np.isfinite(v) for v in stats.values()))
+                self.assertFalse(any(k.startswith("_last") for k in model.__dict__))
 
 
 if __name__ == "__main__":

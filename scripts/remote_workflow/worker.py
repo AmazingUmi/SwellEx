@@ -20,9 +20,11 @@ import time
 PROJECT = Path(__file__).resolve().parents[2]
 if str(PROJECT) not in sys.path:
     sys.path.insert(0, str(PROJECT))
+from scripts.network_training.mfp.bindings import processor_from_architecture
 from scripts.remote_workflow.config import (
     generation_methods,
     generation_payload,
+    mfp_config,
     validate_config,
 )
 from scripts.remote_workflow.metrics_contract import (
@@ -32,6 +34,7 @@ from scripts.remote_workflow.metrics_contract import (
 from scripts.remote_workflow.model_plan import (
     METHODS,
     SUITES,
+    architecture_family,
     entry_script,
     expected_phases,
     model_plan,
@@ -689,6 +692,91 @@ class Worker:
             expected_test = expected_test[: g["max_predict_samples"]]
         return {"method": method, "model": model, "reference": str(references[0]), **prediction_metrics(csvs[0], expected_test)}
 
+    def mfp(self, method: str, architecture: str) -> dict:
+        m_cfg, v = mfp_config(self.config), self.config["validation"]
+        selection = resolve_selection(method, architecture)
+        model = selection["model"]
+        processor = processor_from_architecture(architecture)
+        data = self.dataset_dirs[method]
+        output = self.project / "outputs/networks_results" / method
+        entry = str(self.project / entry_script(selection))
+        env_file = self.project / m_cfg["env_file"]
+        build_name, predict_name = f"mfp_{method}_{model}_build", f"mfp_{method}_{model}_predict"
+        build_args = [
+            self.python,
+            "-B",
+            entry,
+            "build",
+            "--method",
+            method,
+            "--processor",
+            processor,
+            "--data",
+            data,
+            "--env-file",
+            str(env_file),
+            "--output-dir",
+            str(output),
+            "--range-min-km",
+            str(m_cfg["range_min_km"]),
+            "--range-max-km",
+            str(m_cfg["range_max_km"]),
+            "--range-step-km",
+            str(m_cfg["range_step_km"]),
+            "--depth-min-m",
+            str(m_cfg["depth_min_m"]),
+            "--depth-max-m",
+            str(m_cfg["depth_max_m"]),
+            "--depth-step-m",
+            str(m_cfg["depth_step_m"]),
+            "--lfd-max-delta-freq-hz",
+            str(m_cfg["lfd_max_delta_freq_hz"]),
+            "--points-per-wavelength",
+            str(m_cfg["points_per_wavelength"]),
+            "--device",
+            v["device"],
+        ]
+        self.phase(build_name, lambda: self.command(build_name, build_args, v["training_timeout_s"]))
+        references = list((output / model / "reference_outputs").glob("*_reference_*.pt"))
+        if len(references) != 1:
+            raise ValueError(f"Expected one MFP reference artifact for {method}/{model}")
+        summaries = list((output / model / "reference_outputs").glob("*_mfp_summary_*.json"))
+        if len(summaries) != 1:
+            raise ValueError(f"Expected one MFP summary JSON for {method}/{model}")
+        predict_args = [
+            self.python,
+            "-B",
+            entry,
+            "predict",
+            "--method",
+            method,
+            "--processor",
+            processor,
+            "--data",
+            data,
+            "--output-dir",
+            str(output),
+            "--reference",
+            str(references[0]),
+            "--batch-size",
+            str(m_cfg["batch_size"]),
+            "--device",
+            v["device"],
+            "--print-first",
+            "0",
+            "--no-plot",
+        ]
+        self.phase(predict_name, lambda: self.command(predict_name, predict_args, v["training_timeout_s"]))
+        csvs = list((output / model / "test_outputs").glob("*_predictions_*.csv"))
+        if len(csvs) != 1:
+            raise ValueError(f"Expected one MFP prediction CSV for {method}/{model}")
+        return {
+            "method": method,
+            "model": model,
+            "reference": str(references[0]),
+            **prediction_metrics(csvs[0], self.test_rows(data)),
+        }
+
     def test_rows(self, dataset_dir: str) -> list[tuple[int, float, float]]:
         import h5py
         import numpy as np
@@ -715,7 +803,7 @@ class Worker:
     def checkpoint_resume(self) -> None:
         # Isolated second output verifies actual optimizer/scheduler/checkpoint restore.
         plan = model_plan(self.request["suite"], self.request.get("selection"))
-        job = next((item for item in plan if item["architecture"] != "GRNN"), None)
+        job = next((item for item in plan if architecture_family(item["architecture"]) == "neural"), None)
         if job is None:
             raise ValueError("Checkpoint resume requires at least one neural model in the execution plan")
         method, model = job["method"], job["model"]
@@ -858,9 +946,12 @@ class Worker:
                 metrics = []
                 plan = model_plan(suite, selection)
                 for job in plan:
-                    method, model = job["method"], job["model"]
-                    if job["architecture"] == "GRNN":
+                    method, model, arch = job["method"], job["model"], job["architecture"]
+                    family = architecture_family(arch)
+                    if family == "grnn":
                         metrics.append(self.phase(f"evaluate_{method}_{model}", lambda m=method: self.grnn(m)))
+                    elif family == "mfp":
+                        metrics.append(self.phase(f"evaluate_{method}_{model}", lambda m=method, a=arch: self.mfp(m, a)))
                     else:
                         metrics.append(self.phase(f"evaluate_{method}_{model}", lambda m=method, n=model: self.train_predict(m, n)))
                 indices_by_method: dict[str, list[int]] = {}
@@ -868,7 +959,7 @@ class Worker:
                     expected_indices = indices_by_method.setdefault(row["method"], row["source_segment_indices"])
                     if row["source_segment_indices"] != expected_indices:
                         raise ValueError(f"{row['method']} models did not evaluate the same test source windows")
-                if suite in {"smoke", "experiment"} and any(item["architecture"] != "GRNN" for item in plan):
+                if suite in {"smoke", "experiment"} and any(architecture_family(item["architecture"]) == "neural" for item in plan):
                     self.phase("checkpoint_resume", self.checkpoint_resume)
                 self.report["metrics"] = metrics
                 self.save()
