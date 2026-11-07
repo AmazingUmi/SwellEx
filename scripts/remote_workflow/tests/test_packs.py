@@ -111,7 +111,7 @@ class PackRoutingTests(unittest.TestCase):
                 text = remote.DEFAULT_CONFIG.read_text()
                 text = text.replace('methods = ["RBD", "SCM"]', 'methods = ["SCM"]')
                 text = text.replace(
-                    'networks = ["complex_CNN", "ResNet18", "ResNet50", "GRNN"]',
+                    'networks = ["complex_CNN", "complex_FreqResNet", "ResNet18", "ResNet50", "GRNN"]',
                     'networks = ["complex_CNN", "GRNN"]',
                 )
                 subset_toml.write_text(text)
@@ -168,7 +168,7 @@ class RunIdentityTests(unittest.TestCase):
                 '20261013T120000Z-base-full-SCM-GRNN+complex_CNN-12345678',
                 '20261013T120000Z-base-full-SCM-GRNN+GRNN-12345678',
                 '20261013T120000Z-base-full-RBD+SCM-all-12345678',
-                '20261013T120000Z-base-full-all-complex_CNN+ResNet18+ResNet50+GRNN-12345678',
+                '20261013T120000Z-base-full-all-complex_CNN+complex_FreqResNet+ResNet18+ResNet50+GRNN-12345678',
             ):
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
                     parse_run_id(bad, pack.name)

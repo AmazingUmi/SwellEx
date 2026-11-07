@@ -5,11 +5,12 @@ Workspace instructions for agents working in SwellEx.
 ## Scope and Execution
 
 Range regression on SwellEx-96 VLA data. Python generates RBD/SCM HDF5 features;
-the single active pack `base_pack` trains `complex_CNN`/`ResNet18`/`ResNet50`
-regressors and a standalone GRNN per feature. GRNN uses `build`/`predict`, with no
-epochs or optimizer. ELM, `real_CNN`, `joint_feature_pack`, `data_scale_pack`,
-`MoE_data_scale` and `MoE_learn` are retired under `archive/` (code, docs,
-notebooks and results; see `archive/README.md`). They are not importable from
+the single active pack `base_pack` trains `complex_CNN` (historical control),
+`complex_FreqResNet`, `ResNet18`, and `ResNet50` regressors and a standalone GRNN
+per feature. GRNN uses `build`/`predict`, with no epochs or optimizer. ELM,
+`real_CNN`, `joint_feature_pack`, `data_scale_pack`, `MoE_data_scale` and
+`MoE_learn` are retired under `archive/` (code, docs, notebooks and results; see
+`archive/README.md`). They are not importable from
 `scripts/`; do not reintroduce them without moving them back deliberately.
 The public entry requires `./scripts/run.sh base_pack ...`.
 PACK alone starts its configured experiment and follows progress; disconnection does

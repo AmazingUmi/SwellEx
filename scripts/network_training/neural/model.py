@@ -12,19 +12,37 @@ import importlib
 from typing import TYPE_CHECKING, Any
 
 from scripts.network_training.catalog import NEURAL_MODELS, neural_model_name
-from .models.configs import RbdCnnConfig, RbdResNetConfig, ScmCnnConfig, ScmResNetConfig
+from .models.configs import (
+    RbdCnnConfig,
+    RbdFreqResNetConfig,
+    RbdResNetConfig,
+    ScmCnnConfig,
+    ScmFreqResNetConfig,
+    ScmResNetConfig,
+)
 
 if TYPE_CHECKING:
     from torch import nn
 
 _MODEL_SPECS: dict[str, tuple[str, str]] = {
     "complex_CNN": (".models.complex_cnn", "ComplexRangeCNN"),
+    "complex_FreqResNet": (".models.complex_freq_resnet", "ComplexFreqResNet"),
     "ResNet18": (".models.resnet", "ResNet18Range"),
     "ResNet50": (".models.resnet", "ResNet50Range"),
 }
 _CONFIG_CLASSES: dict[str, dict[str, type]] = {
-    "RBD": {"complex_CNN": RbdCnnConfig, "ResNet18": RbdResNetConfig, "ResNet50": RbdResNetConfig},
-    "SCM": {"complex_CNN": ScmCnnConfig, "ResNet18": ScmResNetConfig, "ResNet50": ScmResNetConfig},
+    "RBD": {
+        "complex_CNN": RbdCnnConfig,
+        "complex_FreqResNet": RbdFreqResNetConfig,
+        "ResNet18": RbdResNetConfig,
+        "ResNet50": RbdResNetConfig,
+    },
+    "SCM": {
+        "complex_CNN": ScmCnnConfig,
+        "complex_FreqResNet": ScmFreqResNetConfig,
+        "ResNet18": ScmResNetConfig,
+        "ResNet50": ScmResNetConfig,
+    },
 }
 
 
@@ -83,7 +101,10 @@ MODEL_METHOD = {
     neural_model_name(method, architecture): method
     for method in _CONFIG_CLASSES for architecture in NEURAL_MODELS
 }
-MODEL_DATASET_INPUT_NORM = {name: True for name in MODEL_REGISTRY}
+MODEL_DATASET_INPUT_NORM = {
+    name: not name.endswith("complex_freq_resnet_range")
+    for name in MODEL_REGISTRY
+}
 
 
 def models_for(method: str) -> list[str]:

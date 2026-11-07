@@ -4,9 +4,10 @@ from __future__ import annotations
 from scripts.data_processing.input_contract import METHODS
 from scripts.network_training.grnn.bindings import model_name, validate_method
 
-ARCHITECTURES = ("complex_CNN", "ResNet18", "ResNet50", "GRNN")
+ARCHITECTURES = ("complex_CNN", "complex_FreqResNet", "ResNet18", "ResNet50", "GRNN")
 NEURAL_MODELS = {
     "complex_CNN": "complex_cnn_range",
+    "complex_FreqResNet": "complex_freq_resnet_range",
     "ResNet18": "resnet18_range",
     "ResNet50": "resnet50_range",
 }

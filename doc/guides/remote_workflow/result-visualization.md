@@ -29,7 +29,7 @@ Runs from archived packs (ELM, joint-feature, data-scale, MoE) are filed under `
 | `absolute-error-ecdf.pdf` / `error-metrics.pdf` | Empirical CDF of absolute errors; MAE, RMSE, and max error bars (km) |
 | `models/.../history.pdf` / `grnn/...-sigma.pdf` | Neural epoch loss/MAE/RMSE curves; GRNN CV/validation MAPE vs sigma |
 
-`base_pack` grids arrange RBD/SCM rows by architecture columns (`complex_CNN`, `ResNet18`, `ResNet50`, `GRNN`).
+`base_pack` grids arrange RBD/SCM rows by architecture columns (`complex_CNN`, `complex_FreqResNet`, `ResNet18`, `ResNet50`, `GRNN`).
 
 ## Render Manually on haiqin
 

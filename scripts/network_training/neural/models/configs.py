@@ -21,6 +21,22 @@ class ScmCnnConfig:
 
 
 @dataclass
+class RbdFreqResNetConfig:
+    input_elements: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+
+
+@dataclass
+class ScmFreqResNetConfig:
+    input_pairs: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+
+
+@dataclass
 class RbdResNetConfig:
     input_elements: int
     input_freq_bins: int

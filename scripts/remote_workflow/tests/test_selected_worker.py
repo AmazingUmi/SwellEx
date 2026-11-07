@@ -138,7 +138,7 @@ class SelectedWorkerTests(unittest.TestCase):
                 self.assertEqual(instance.report["not_run"], [])
 
     def test_independent_filters_execute_the_complete_selected_plan(self):
-        for method, network, neural_count, grnn_count in (("SCM", None, 3, 1), (None, "GRNN", 0, 2)):
+        for method, network, neural_count, grnn_count in (("SCM", None, 4, 1), (None, "GRNN", 0, 2)):
             self.select(method, network)
             instance = self.instance()
             code, calls = self.execute_mocked(instance)
@@ -155,7 +155,7 @@ class SelectedWorkerTests(unittest.TestCase):
             self.instance().setup()
 
     def test_existing_suites_preserve_validation_and_model_scope(self):
-        for suite, neural_count, grnn_count, resume_count in (("quick", 0, 0, 0), ("smoke", 2, 2, 1), ("experiment", 6, 2, 1)):
+        for suite, neural_count, grnn_count, resume_count in (("quick", 0, 0, 0), ("smoke", 2, 2, 1), ("experiment", 8, 2, 1)):
             with self.subTest(suite=suite):
                 self.select(suite=suite)
                 instance = self.instance()

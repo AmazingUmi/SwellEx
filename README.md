@@ -1,6 +1,6 @@
 # SwellEx Range Regression
 
-Predict source range (km) from SwellEx-96 VLA recordings using RBD and SCM complex features with `complex_CNN`, `ResNet18`, `ResNet50`, and standalone `GRNN` regressors.
+Predict source range (km) from SwellEx-96 VLA recordings using RBD and SCM complex features with `complex_CNN` (historical control), `complex_FreqResNet` (dual-stream multi-scale complex residual network), `ResNet18`, `ResNet50`, and standalone `GRNN` regressors.
 
 ## Quick Start
 
@@ -8,13 +8,13 @@ Run from the **local project root**; generation, training, prediction, and plott
 
 | Task | Command |
 |---|---|
-| Run all 8 base models (`train_before`) | `./scripts/run.sh base_pack --preset train_before` |
-| Run selected methods / networks | `./scripts/run.sh base_pack --preset train_before --method SCM --network complex_CNN ResNet18` |
+| Run all 10 base models (`train_before`) | `./scripts/run.sh base_pack --preset train_before` |
+| Run selected methods / networks | `./scripts/run.sh base_pack --preset train_before --method SCM --network complex_CNN complex_FreqResNet` |
 | Query status / fetch results of a run | `./scripts/run.sh base_pack status --run 'RUN_ID'` / `./scripts/run.sh base_pack fetch --run 'RUN_ID'` |
 | Inspect options without launching work | `./scripts/run.sh base_pack --help` |
 | Run a custom or study TOML config | `./scripts/run.sh base_pack --config scripts/remote_workflow/presets/train_before.toml` |
 
-- **Defaults & overrides**: `base_pack` alone runs preset `full` (both `RBD` and `SCM` across all 4 networks, 100 neural epochs, 5-fold GRNN sigma CV). Pass `--preset {full,train_before,train_after}` or `--config PATH` (mutually exclusive) to customize splits, multi-snapshot `[scm]`, or training hyperparameters; see [workflow commands](doc/guides/remote_workflow/run-and-validate.md) and [configuration defaults](doc/guides/remote_workflow/workflow-config.md).
+- **Defaults & overrides**: `base_pack` alone runs preset `full` (both `RBD` and `SCM` across all 5 networks, 100 neural epochs, 5-fold GRNN sigma CV). Pass `--preset {full,train_before,train_after}` or `--config PATH` (mutually exclusive) to customize splits, multi-snapshot `[scm]`, or training hyperparameters; see [workflow commands](doc/guides/remote_workflow/run-and-validate.md) and [configuration defaults](doc/guides/remote_workflow/workflow-config.md).
 - **Lifecycle & environment**: Replace `RUN_ID` with the complete ID printed after `Run:` (`status`/`fetch` take no `--preset`/`--method`/`--network` flags). Disconnection stops local monitoring only; remote workers continue in the locked Python 3.14 + CUDA `uv` environment on `haiqin` (local dispatch needs `uv`, Python 3.11+, Git, SSH, and `rsync`).
 
 ## Repository Layout

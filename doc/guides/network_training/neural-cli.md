@@ -21,8 +21,8 @@ One entry, `scripts/network_training/neural/main.py {train,predict}`, with a req
 
 | `--method` | `--model` choices (registry names in `scripts/network_training/catalog.py`) | Default `--output-dir` |
 |---|---|---|
-| `RBD` | `complex_cnn_range`, `resnet18_range`, `resnet50_range` | `outputs/networks_results/RBD` |
-| `SCM` | `scm_complex_cnn_range`, `scm_resnet18_range`, `scm_resnet50_range` | `outputs/networks_results/SCM` |
+| `RBD` | `complex_cnn_range`, `complex_freq_resnet_range`, `resnet18_range`, `resnet50_range` | `outputs/networks_results/RBD` |
+| `SCM` | `scm_complex_cnn_range`, `scm_complex_freq_resnet_range`, `scm_resnet18_range`, `scm_resnet50_range` | `outputs/networks_results/SCM` |
 
 Shared CLI options: `--method`, `--data DATASET` (under `outputs/Datasets/` or path; `predict` reads `*_test.h5`), `--model MODEL`, `--device` (default CUDA if available), `--output-dir`, `--batch-size` (CLI default `16` train / `32` predict; workflow TOML `64`), and `--num-workers` (`0`).
 
@@ -36,7 +36,7 @@ Shared CLI options: `--method`, `--data DATASET` (under `outputs/Datasets/` or p
 | `--lr` / `--weight-decay` | `3e-4` / `1e-4` | AdamW hyperparameters |
 | `--base-channels` / `--dropout` | `16` / `0.15` | Fresh CNN width; fresh dropout in `[0, 1)` |
 | `--loss-space` / `--huber-beta` | `normalized` / `0.5` | `normalized` or `km` SmoothL1 (workflow TOML uses `km`); MAE/RMSE always reported in km |
-| `--no-input-norm` | Off | Disable per-sample real/imag normalization |
+| `--no-input-norm` | Off | Disable per-sample real/imag normalization (`complex_FreqResNet` always sets `input_normalized_per_sample = False`) |
 | `--no-resume` / `--resume-checkpoint PATH` | Off / auto | Start fresh or resume a specific checkpoint (mutually exclusive) |
 
 ## Predict Options, Resume, and Checkpoint Lookup

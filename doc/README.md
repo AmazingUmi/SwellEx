@@ -12,7 +12,7 @@ Only `base_pack` is active: generation (`scripts/data_processing/`), loaders and
 
 | Pack | Feature selections | Networks | Per-method / total | Data processing | Network training | Remote workflow |
 |---|---|---|---|---|---|---|
-| `base_pack` | `RBD`, `SCM` | `complex_CNN`, `ResNet18`, `ResNet50`, `GRNN` | 4 / 8 | [HDF5 & splits](guides/data_processing/hdf5-datasets-and-splits.md) | [Neural](guides/network_training/neural-models.md), [GRNN](guides/network_training/grnn-method.md) | [Commands](guides/remote_workflow/run-and-validate.md), [defaults](guides/remote_workflow/workflow-config.md) |
+| `base_pack` | `RBD`, `SCM` | `complex_CNN`, `complex_FreqResNet`, `ResNet18`, `ResNet50`, `GRNN` | 5 / 10 | [HDF5 & splits](guides/data_processing/hdf5-datasets-and-splits.md) | [Neural](guides/network_training/neural-models.md), [GRNN](guides/network_training/grnn-method.md) | [Commands](guides/remote_workflow/run-and-validate.md), [defaults](guides/remote_workflow/workflow-config.md) |
 
 `base_pack` trains independent neural regressors per feature route (`RBD` element vectors, `SCM` `i<=j` pairs) plus a standalone `GRNN`. Compare runs only under matched splits, feature selections, and seeds. The ELM feature, `real_CNN`, joint-feature, data-scale and MoE experiments (code, documents and results) are archived: see the [archive index](../archive/README.md).
 

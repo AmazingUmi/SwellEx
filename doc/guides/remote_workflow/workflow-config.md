@@ -8,7 +8,7 @@ Tables below document [`presets/full.toml`](../../../scripts/remote_workflow/pre
 |---|---|---|
 | `schema_version` | `1` | Required schema version |
 | `experiment.methods` | `["RBD", "SCM"]` | Non-empty unique list (`len >= 1`) from `RBD`, `SCM`; overridden by CLI `--method` |
-| `experiment.networks` | `["complex_CNN", "ResNet18", "ResNet50", "GRNN"]` | Non-empty unique list (`len >= 1`); overridden by CLI `--network` |
+| `experiment.networks` | `["complex_CNN", "complex_FreqResNet", "ResNet18", "ResNet50", "GRNN"]` | Non-empty unique list (`len >= 1`); overridden by CLI `--network` |
 | `remote.host` | `haiqin` | SSH host; path fields (`repository`, `workspace`, `base_python`, `uv`) are in [remote environment](remote-environment.md#configured-paths-and-runtime) |
 | `validation.device` | `cuda` | `cpu`, `cuda`, or `cuda:N`; missing CUDA fails without CPU fallback |
 | `validation.seed` / `threads` | `2026` / `4` | Seed in `0..2**32-1`; positive integer CPU thread count |
@@ -42,7 +42,7 @@ Tables below document [`presets/full.toml`](../../../scripts/remote_workflow/pre
 | `training.{epochs,batch_size,predict_batch_size}` | `100` / `64` / `64` | Positive integers |
 | `training.{lr,weight_decay}` | `3e-4` / `1e-4` | Positive learning rate; nonnegative AdamW weight decay |
 | `training.{base_channels,dropout}` | `16` / `0.15` | Positive integer CNN width (`ResNet` uses fixed torchvision widths); dropout in `[0, 1)` |
-| `training.{loss_space,huber_beta,normalize_input}` | `"km"` / `0.5` / `true` | `"km"` or `"normalized"` SmoothL1; nonnegative beta; per-sample real/imag z-score |
+| `training.{loss_space,huber_beta,normalize_input}` | `"km"` / `0.5` / `true` | `"km"` or `"normalized"` SmoothL1; nonnegative beta; per-sample real/imag z-score (`complex_FreqResNet` always disables dataset z-score via `MODEL_DATASET_INPUT_NORM = False`) |
 | `training.{val_split_mode,val_fraction,val_gap_s}` | `"random"` / `0.25` / `0.0` | `"random"` seeded holdout, `"blocked"` trailing holdout, or `"periodic_blocked"` `5`-segment interior holdout with two-sided temporal buffer `val_gap_s >= 0` |
 | `training.num_workers` | `0` | Nonnegative DataLoader worker count |
 | `grnn.{cv_folds,spread,sigma_candidates}` | `5` / `0.01` / 29 grid values | `cv_folds = 0` uses fixed `spread` directly; `cv_folds >= 2` requires non-empty `sigma_candidates` |

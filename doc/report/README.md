@@ -10,6 +10,7 @@
 |---|---|---|
 | [scm-multisnapshot-report.md](scm-multisnapshot-report.md) | 多快拍 `SCM + complex_CNN / GRNN` 测距实验报告：汇总 `haiqin` 上 **92 组独立 TOML 配置**（3 随机种子 + `periodic_blocked` 隔离带 `val_gap_s = T_eff`）的正交预处理消融、窄带/宽带多快拍物理分岔、跨 CPA 正反偏置翻转规律及全部 `run_id` 索引 | 92 组 PASS 运行 + 4 幅诊断图 |
 | [next-stage-roadmap.md](next-stage-roadmap.md) | 声源测距下一阶段技术演进路线图：结合 35 篇代表性文献（`[1]`–`[35]`）与实测误差正交分解，规划公平基线拉齐（`Phase R0`）、物理结构化复残差网络（`Phase R1`）、软标签与稠密谱波导不变量增广（`Phase R2`）及 KRAKEN 多水深预训练（`Phase R3`） | `Phase R0`–`Phase R3` 研发路线 |
+| [academic-baselines-p0-p4-task-spec.md](academic-baselines-p0-p4-task-spec.md) | 学界代表性方法同协议复刻与对比实验任务书（`P0`–`P4`）：定义内置 `ResNet18/50/GRNN` 拉齐、KRAKEN `Bartlett_MFP/LFDMFP` 物理基准、Niu 2017 / Ge 2022 软标签分类范式、ACA-Net 风格能量-相位解耦 Conformer 与 MTCL-Net 位置对比学习的统一协议、隔离架构与验收标准 | `P0`–`P4` 跨会话执行任务书 |
 
 关联文档：
 

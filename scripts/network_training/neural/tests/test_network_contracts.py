@@ -446,27 +446,68 @@ class NetworkContractTests(unittest.TestCase):
     def test_lazy_model_registry_defers_resnet_import(self):
         project_root = Path(__file__).resolve().parents[4]
         code = """import sys
-from scripts.network_training.neural.model import MODEL_REGISTRY, build_model_config, models_for
+from scripts.network_training.neural.model import (
+    MODEL_REGISTRY,
+    build_model,
+    build_model_config,
+    model_uses_dataset_input_norm,
+    models_for,
+)
 from scripts.network_training.neural.cli import build_parser
 
 expected = [
     "complex_cnn_range",
+    "complex_freq_resnet_range",
     "resnet18_range",
     "resnet50_range",
     "scm_complex_cnn_range",
+    "scm_complex_freq_resnet_range",
     "scm_resnet18_range",
     "scm_resnet50_range",
 ]
 assert sorted(MODEL_REGISTRY) == expected
-assert len(MODEL_REGISTRY) == 6
+assert len(MODEL_REGISTRY) == 8
 assert "resnet18_range" in MODEL_REGISTRY
+assert "complex_freq_resnet_range" in MODEL_REGISTRY
 assert "unknown_model" not in MODEL_REGISTRY
 assert list(MODEL_REGISTRY.keys()) == list(MODEL_REGISTRY)
-assert len(models_for("RBD")) == 3 and len(models_for("SCM")) == 3
+assert len(models_for("RBD")) == 4 and len(models_for("SCM")) == 4
+assert model_uses_dataset_input_norm("complex_cnn_range") is True
+assert model_uses_dataset_input_norm("scm_complex_cnn_range") is True
+assert model_uses_dataset_input_norm("resnet18_range") is True
+assert model_uses_dataset_input_norm("complex_freq_resnet_range") is False
+assert model_uses_dataset_input_norm("scm_complex_freq_resnet_range") is False
 build_model_config("resnet18_range", (2, 21, 23))
+build_model_config("scm_complex_freq_resnet_range", (2, 231, 23), base_channels=1)
 build_parser()
 assert "scripts.network_training.neural.models.resnet" not in sys.modules
 assert "scripts.network_training.neural.models.complex_cnn" not in sys.modules
+assert "scripts.network_training.neural.models.complex_freq_resnet" not in sys.modules
+
+cfr_cfg, cfr_cls = MODEL_REGISTRY["scm_complex_freq_resnet_range"]
+assert cfr_cls.__name__ == "ComplexFreqResNet"
+assert "scripts.network_training.neural.models.complex_freq_resnet" in sys.modules
+assert "scripts.network_training.neural.models.complex_cnn" not in sys.modules
+assert "scripts.network_training.neural.models.resnet" not in sys.modules
+
+bad_cfg = build_model_config("scm_complex_freq_resnet_range", (2, 5, 23))
+try:
+    build_model("scm_complex_freq_resnet_range", bad_cfg)
+except ValueError as exc:
+    assert "upper-triangle" in str(exc)
+else:
+    raise AssertionError("Non-triangular SCM input_pairs must raise ValueError")
+
+tiny_rbd_cfg = build_model_config("complex_freq_resnet_range", (2, 3, 5), base_channels=1)
+tiny_scm_cfg = build_model_config("scm_complex_freq_resnet_range", (2, 6, 5), base_channels=1)
+import torch
+for name, cfg, shape in (
+    ("complex_freq_resnet_range", tiny_rbd_cfg, (2, 2, 3, 5)),
+    ("scm_complex_freq_resnet_range", tiny_scm_cfg, (2, 2, 6, 5)),
+):
+    net = build_model(name, cfg)
+    out = net(torch.randn(*shape))
+    assert tuple(out.shape) == (2, 1) and bool(torch.isfinite(out).all())
 
 cnn_cfg, cnn_cls = MODEL_REGISTRY["scm_complex_cnn_range"]
 assert cnn_cls.__name__ == "ComplexRangeCNN"
