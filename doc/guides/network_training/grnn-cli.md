@@ -1,10 +1,10 @@
-# RBD/SCM GRNN Build and Prediction
+# RBD/SCM GRNN 构建与预测 CLI
 
-`scripts/network_training/grnn/` implements Gaussian-kernel regression via `build` (store reference samples/sigma) and `predict`, with no epochs or optimizer. Equations are in the [GRNN method note](grnn-method.md); remote workflow runs use `./scripts/run.sh base_pack --method SCM --network GRNN` (or `local-grnn` in [remote validation](../remote_workflow/run-and-validate.md#maintenance-commands)).
+`scripts/network_training/grnn/` 基于高斯核广义回归神经网络（GRNN）实现无迭代训练的距离回归，包含 `build`（构建参考样本库并优选平滑带宽 `sigma`）与 `predict`（核加权距离预测）两个子命令，不使用训练轮次（epochs）或优化器。数学定义详见 [GRNN 方法说明](grnn-method.md)；远程工作流可通过 `./scripts/run.sh base_pack --method SCM --network GRNN`（或 [远程验证](../remote_workflow/run-and-validate.md#维护命令) 中的 `local-grnn`）自动调用。
 
-## Manual Build and Predict
+## 手动构建与预测
 
-[Enter a frozen run](../remote_workflow/remote-environment.md#manual-commands-in-a-frozen-run) on `haiqin` and choose a dataset directory from `report.json`:
+在 `haiqin` 上 [在冻结运行目录中手动执行命令](../remote_workflow/remote-environment.md#在冻结运行目录中手动执行命令)，并从 `report.json` 中选取目标数据集目录名：
 
 ```bash
 GRNN_OUTPUT='outputs/manual_results/grnn'
@@ -17,26 +17,26 @@ GRNN_OUTPUT='outputs/manual_results/grnn'
   --reference '<path_to_reference>' --batch-size 64 --output-dir "$GRNN_OUTPUT"
 ```
 
-Shared manual CLI options: `--method RBD|SCM` (required), `--data DATASET` (name under `outputs/Datasets/` or directory path), `--device` (default CUDA if available), `--output-dir` (default `outputs/networks_results/<METHOD>/`), and `--batch-size` (default `128`; workflow TOML uses `1024`).
+公用命令行参数：`--method RBD|SCM`（必填）、`--data DATASET`（`outputs/Datasets/` 下的数据集名称或目录路径）、`--device`（可用时默认 `cuda`）、`--output-dir`（默认 `outputs/networks_results/<METHOD>/`）以及 `--batch-size`（CLI 默认 `128`，工作流 TOML 默认 `1024`）。
 
-## Build Options
+## 构建选项（`build`）
 
-| Option | Default | Meaning |
+| 选项 | 默认值 | 说明 |
 |---|---|---|
-| `--train-data GLOB ...` / `--val-data GLOB ...` | `*_train.h5` / None | Reference files and optional held-out validation files |
-| `--spread VALUE` | `0.01` | Fixed sigma when neither `--val-data` nor `--cv-folds > 1` is active (`*_val.h5` is never auto-loaded without `--val-data`; see [selection priority](grnn-method.md)) |
-| `--cv-folds N` / `--seed N` | `0` / `2026` | Reference k-fold CV when `N >= 2`; CV shuffle seed |
-| `--sigma-candidates VALUE ...` | `0.01..0.10` (`0.01`), `0.20..2.00` (`0.10`) | 29 default candidates; positive values with finite normal float32 `2*sigma^2` |
-| `--standardize-input` / `--per-sample-channel-norm` | Off / Off | Per-coordinate z-score on reference; per-sample real/imag z-score |
-| `--max-reference-samples N` / `--max-validation-samples N` | No limit | Optional positive debugging caps |
+| `--train-data GLOB ...` / `--val-data GLOB ...` | `*_train.h5` / 无 | 参考集 HDF5 文件匹配模式与可选的独立验证集文件模式 |
+| `--spread VALUE` | `0.01` | 未启用 `--val-data` 且未设置 `--cv-folds > 1` 时使用的固定带宽 `sigma`（未显式传入 `--val-data` 时不会自动加载 `*_val.h5`，详见 [带宽选择优先级](grnn-method.md)） |
+| `--cv-folds N` / `--seed N` | `0` / `2026` | 当 `N >= 2` 时在参考集上执行 $k$ 折交叉验证；折划分随机种子 |
+| `--sigma-candidates VALUE ...` | `0.01..0.10`（步长 `0.01`），`0.20..2.00`（步长 `0.10`） | 默认 29 个候选带宽；要求为正数且 `2*sigma^2` 在 `float32` 有限正规数范围内 |
+| `--standardize-input` / `--per-sample-channel-norm` | 关闭 / 关闭 | 按参考集拟合逐坐标 z-score 标准化；单样本内实部/虚部通道独立 z-score 归一化 |
+| `--max-reference-samples N` / `--max-validation-samples N` | 无限制 | 用于调试的正整数样本数上限 |
 
-## Predict Options and Artifacts
+## 预测选项（`predict`）与导出产物
 
-| Option | Default | Meaning |
+| 选项 | 默认值 | 说明 |
 |---|---|---|
-| `--reference PATH` | `<dataset>_reference.pt`, else latest `MMDD_HHMMSS` | Explicit missing path fails; physical `input_signature` must match |
-| `--input-data GLOB ...` / `--max-predict-samples N` | `*_test.h5` / No limit | Test files and optional cap |
-| `--seed N` | `2026` | RNG seed (`0..2**32-1`) |
-| `--predictions-csv PATH` / `--plot-path PATH` / `--no-plot` | Timestamped CSV & `.pdf` / Off | Output overrides (custom filenames still receive `_MMDD_HHMMSS`; `--print-first` defaults to `10`) |
+| `--reference PATH` | 先查 `<dataset>_reference.pt`，否则取最新 `MMDD_HHMMSS` | 若显式指定的路径不存在则直接报错；严格校验物理轴签名 `input_signature` |
+| `--input-data GLOB ...` / `--max-predict-samples N` | `*_test.h5` / 无限制 | 测试集 HDF5 文件匹配模式及可选预测样本数上限 |
+| `--seed N` | `2026` | 随机种子（`0..2**32-1`） |
+| `--predictions-csv PATH` / `--plot-path PATH` / `--no-plot` | 带时间戳的 CSV 与 `.pdf` / 关闭 | 自定义输出路径（自定义文件名仍会自动追加 `_MMDD_HHMMSS` 后缀；`--print-first` 默认打印前 `10` 条样本） |
 
-Under `outputs/networks_results/<METHOD>/<method>_grnn_range/`, `build` writes `reference_outputs/<dataset>_reference_MMDD_HHMMSS.pt` (plus `<dataset>_sigma_search_MMDD_HHMMSS.json` when `--val-data` or `--cv-folds >= 2` is active) and `predict` writes `test_outputs/<dataset>_predictions_MMDD_HHMMSS.csv` (plus `<dataset>_range_prediction_MMDD_HHMMSS.pdf` unless `--no-plot`).
+在 `outputs/networks_results/<METHOD>/<method>_grnn_range/` 下，`build` 写入 `reference_outputs/<dataset>_reference_MMDD_HHMMSS.pt`（当启用 `--val-data` 或 `--cv-folds >= 2` 时额外写入 `<dataset>_sigma_search_MMDD_HHMMSS.json`），`predict` 写入 `test_outputs/<dataset>_predictions_MMDD_HHMMSS.csv`（以及未指定 `--no-plot` 时的 `<dataset>_range_prediction_MMDD_HHMMSS.pdf`）。

@@ -1,33 +1,33 @@
-# SwellEx Range Regression
+# SwellEx-96 水下声源被动测距回归
 
-Predict source range (km) from SwellEx-96 VLA recordings using RBD and SCM complex features with 8 neural regressors (`complex_CNN`, `complex_FreqResNet`, `complex_FreqResNet_LD`, `niu_Classifier`, `aca_ResConformer`, `mtcl_Net`, `ResNet18`, `ResNet50`), standalone `GRNN`, and normal-mode matched-field evaluators (`Bartlett_MFP`, `LFDMFP`).
+基于 SwellEx-96 垂直线列阵（VLA）海试录音，提取波束响应（`RBD`）与样本协方差矩阵（`SCM`）复数特征，通过 8 种深度神经网络回归器（`complex_CNN`、`complex_FreqResNet`、`complex_FreqResNet_LD`、`niu_Classifier`、`aca_ResConformer`、`mtcl_Net`、`ResNet18`、`ResNet50`）、独立核回归器（`GRNN`）以及简正波匹配场处理器（`Bartlett_MFP`、`LFDMFP`）预测声源水平距离（km）。
 
-## Quick Start
+## 快速开始
 
-Run from the **local project root**; generation, training, prediction, and plotting execute on `haiqin`.
+在**本地项目根目录**执行调度命令；数据生成、模型训练、推理预测与结果绘图均自动派发至远端 GPU 主机 `haiqin` 执行。
 
-| Task | Command |
+| 任务 | 命令示例 |
 |---|---|
-| Run all 22 base models (`train_before`) | `./scripts/run.sh base_pack --preset train_before` |
-| Run selected methods / networks | `./scripts/run.sh base_pack --preset train_before --method SCM --network complex_FreqResNet_LD mtcl_Net` |
-| Query status / fetch results of a run | `./scripts/run.sh base_pack status --run 'RUN_ID'` / `./scripts/run.sh base_pack fetch --run 'RUN_ID'` |
-| Inspect options without launching work | `./scripts/run.sh base_pack --help` |
-| Run a custom or study TOML config | `./scripts/run.sh base_pack --config scripts/remote_workflow/presets/train_before.toml` |
+| 运行 `train_before` 预设下的全部 22 个基准模型 | `./scripts/run.sh base_pack --preset train_before` |
+| 按特征通道与模型名称筛选运行子集 | `./scripts/run.sh base_pack --preset train_before --method SCM --network complex_FreqResNet_LD mtcl_Net` |
+| 查询远端运行状态 / 拉取已完成交付结果 | `./scripts/run.sh base_pack status --run 'RUN_ID'` / `./scripts/run.sh base_pack fetch --run 'RUN_ID'` |
+| 查看命令行参数说明（不触发远端任务） | `./scripts/run.sh base_pack --help` |
+| 使用自定义或专题研究 TOML 配置文件运行 | `./scripts/run.sh base_pack --config scripts/remote_workflow/presets/train_before.toml` |
 
-- **Defaults & overrides**: `base_pack` alone runs preset `full` (both `RBD` and `SCM` across all 11 architectures, 100 neural epochs, 5-fold GRNN sigma CV, and KRAKEN `.env` MFP grids). Pass `--preset {full,train_before,train_after}` or `--config PATH` (mutually exclusive) to customize splits, multi-snapshot `[scm]`, `[mfp]`, or training hyperparameters; see [workflow commands](doc/guides/remote_workflow/run-and-validate.md) and [configuration defaults](doc/guides/remote_workflow/workflow-config.md).
-- **Lifecycle & environment**: Replace `RUN_ID` with the complete ID printed after `Run:` (`status`/`fetch` take no `--preset`/`--method`/`--network` flags). Disconnection stops local monitoring only; remote workers continue in the locked Python 3.14 + CUDA `uv` environment on `haiqin` (local dispatch needs `uv`, Python 3.11+, Git, SSH, and `rsync`).
+- **默认配置与参数覆盖**：单独执行 `./scripts/run.sh base_pack` 默认加载 `full` 预设（运行 `RBD` 与 `SCM` 全部 11 种架构，含 100 轮神经网络训练、5 折 GRNN 平滑因子交叉验证及 KRAKEN `.env` 简正波网格评估）。可通过互斥参数 `--preset {full,train_before,train_after}` 或 `--config PATH` 指定数据集切分、多快拍 `[scm]`、匹配场 `[mfp]` 或训练超参数；详见[远端运行与验证](doc/guides/remote_workflow/run-and-validate.md)及[工作流配置默认值](doc/guides/remote_workflow/workflow-config.md)。
+- **生命周期与运行环境**：将 `RUN_ID` 替换为启动时 `Run:` 后输出的完整运行 ID（`status` 与 `fetch` 不接受 `--preset`/`--method`/`--network` 筛选参数）。断开本地终端仅停止进度跟随，远端 worker 会在 `haiqin` 锁定的 Python 3.14 + CUDA `uv` 环境中继续运行（本地派发需具备 `uv`、Python 3.11+、Git、SSH 与 `rsync`）。
 
-## Repository Layout
+## 仓库目录结构
 
-| Path | Contents |
+| 路径 | 内容说明 |
 |---|---|
-| `scripts/data_processing/` | Pure CPU feature generation (`Origindata/` -> HDF5), dataset validation, and static `matlab_reference/` |
-| `scripts/network_training/` | Pure HDF5 -> PyTorch/GRNN/MFP training and evaluation: `neural/` (shared RBD/SCM runtime), `grnn/`, `mfp/`, `common/`, and the model `catalog.py` |
-| `scripts/remote_workflow/` | Shared CLI/pack dispatcher (`run.py`, `packs.py`, `pack_cli.py`), `haiqin` SSH workers (`remote.py`, `worker.py`), `presets/` (`{full,train_before,train_after}.toml` + `scm_multisnapshot/`, `complex_freq_resnet/`, `academic_baselines/protocols/`), validation, and run report renderers |
-| `doc/` | [Documentation index](doc/README.md): module guides under `doc/guides/{data_processing,network_training,remote_workflow}/` ([HDF5 contracts](doc/guides/data_processing/hdf5-datasets-and-splits.md), [models](doc/guides/network_training/neural-models.md), [remote workflow](doc/guides/remote_workflow/run-and-validate.md)), [experiment reports](doc/report/README.md), and [literature survey](doc/papers_reference/README.md) |
-| `notebooks/` | Split Colab/local notebooks: [CPU data processing](notebooks/01_data_processing_cpu.ipynb) and [GPU training & analysis](notebooks/02_network_training_gpu.ipynb) |
-| `output/data/<run_id>/`, `output/figure/<run_id>/` | Retrieved local reports/CSVs/logs and PDF figures (excluded from Git; indexed locally in `output/data/README.md`) |
-| `archive/` | Retired code, documents, notebooks, and results (ELM, `real_CNN`, joint-feature, data-scale, MoE packs); see [archive index](archive/README.md) |
-| `Origindata/`, `simulation/` | Raw SwellEx-96 inputs (untracked) and acoustic propagation model inputs |
+| `scripts/data_processing/` | 纯 CPU 特征生成（`Origindata/` → HDF5）、数据集契约校验，以及静态只读的 `matlab_reference/` |
+| `scripts/network_training/` | 纯 HDF5 驱动的 PyTorch/GRNN/MFP 训练与评估：`neural/`（RBD/SCM 共享神经网络运行时）、`grnn/`、`mfp/`、`common/` 与模型目录 `catalog.py` |
+| `scripts/remote_workflow/` | 统一 CLI 与实验包调度器（`run.py`、`packs.py`、`pack_cli.py`）、`haiqin` SSH 远端工作流（`remote.py`、`worker.py`）、`presets/`（`{full,train_before,train_after}.toml` 及 `scm_multisnapshot/`、`complex_freq_resnet/`、`academic_baselines/protocols/`）、验证套件与评估图渲染器 |
+| `doc/` | [文档总索引](doc/README.md)：按三层架构组织的模块指南 `doc/guides/{data_processing,network_training,remote_workflow}/`（[HDF5 数据契约](doc/guides/data_processing/hdf5-datasets-and-splits.md)、[神经模型架构](doc/guides/network_training/neural-models.md)、[远端工作流](doc/guides/remote_workflow/run-and-validate.md)）、[专题实验报告](doc/report/README.md)与[参考文献汇编](doc/papers_reference/README.md) |
+| `notebooks/` | 解耦的 Colab/本地交互式 Notebook：[CPU 数据处理](notebooks/01_data_processing_cpu.ipynb)与 [GPU 训练与分析](notebooks/02_network_training_gpu.ipynb) |
+| `output/data/<run_id>/`, `output/figure/<run_id>/` | 从远端拉取的本地评估报告、预测 CSV、日志与 PDF 矢量图件（不纳入 Git，本地索引见 `output/data/README.md`） |
+| `archive/` | 已退役的实验代码、文档、Notebook 与历史结果（ELM、`real_CNN`、联合特征、数据规模与 MoE 实验包），见[归档索引](archive/README.md) |
+| `Origindata/`, `simulation/` | SwellEx-96 原始海试数据（未跟踪）与 KRAKEN 声传播模型环境配置 |
 
-See [project progress](doc/project-progress.md) for retained experimental results and scientific interpretation boundaries.
+保留的活动实验结论与科学解释边界详见[项目进展](doc/project-progress.md)。

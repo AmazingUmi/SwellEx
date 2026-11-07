@@ -1,111 +1,51 @@
 # AGENTS.md
 
-Workspace instructions for agents working in SwellEx.
+SwellEx 工作区智能体协作与工程契约指南。
 
-## Scope and Execution
+## 范围与执行规范
 
-Range regression on SwellEx-96 VLA data. Python generates RBD/SCM HDF5 features;
-the single active pack `base_pack` trains `complex_CNN` (historical control),
-`complex_FreqResNet`, `complex_FreqResNet_LD`, `niu_Classifier`,
-`aca_ResConformer`, `mtcl_Net`, `ResNet18`, and `ResNet50` regressors plus
-standalone `GRNN` and physics-based `Bartlett_MFP` / `LFDMFP` evaluators per
-feature. `GRNN` and `MFP` use `build`/`predict`, with no epochs or optimizer. ELM,
-`real_CNN`, `joint_feature_pack`, `data_scale_pack`, `MoE_data_scale` and
-`MoE_learn` are retired under `archive/` (code, docs, notebooks and results; see
-`archive/README.md`). They are not importable from
-`scripts/`; do not reintroduce them without moving them back deliberately.
-The public entry requires `./scripts/run.sh base_pack ...`.
-PACK alone starts its configured experiment and follows progress; disconnection does
-not stop a launched worker. Select with `--preset` (or `--config PATH`), `--method`,
-and `--network`; use `--help` without launching work. Keep shell argument rules in
-`scripts/remote_workflow/pack_cli.py`; TOML presets live in
-`scripts/remote_workflow/presets/{full,train_before,train_after}.toml` (with study
-configs under `presets/{scm_multisnapshot,complex_freq_resnet,academic_baselines}/`).
+本项目面向 SwellEx-96 垂直线列阵（VLA）数据进行水下声源被动测距回归。Python 负责从原始海试数据生成 `RBD` 与 `SCM` 复数特征 HDF5；当前唯一活动实验包 `base_pack` 在每路特征下支持 8 种可训练神经网络回归器（历史对照 `complex_CNN`、主干锚点 `complex_FreqResNet`、`complex_FreqResNet_LD`、`niu_Classifier`、`aca_ResConformer`、`mtcl_Net`、`ResNet18`、`ResNet50`）、独立核回归 `GRNN` 以及基于简正波物理拷贝场的 `Bartlett_MFP` / `LFDMFP` 评估器（单路 11 种、双路共 22 个模型槽位）。`GRNN` 与 `MFP` 采用无迭代 `build`/`predict` 流程，不涉及训练轮次（epochs）或梯度优化器。`ELM`、`real_CNN`、`joint_feature_pack`、`data_scale_pack`、`MoE_data_scale` 与 `MoE_learn` 已整体归档至 `archive/`（含代码、文档、Notebook 与历史结果，见 [`archive/README.md`](archive/README.md)），不可从 `scripts/` 导入；未经明确要求不得重新引入活动代码。
 
-Edit code/configuration/docs locally. Run data generation, numerical tests,
-training, prediction, and plotting on SSH host `haiqin`. Use the frozen uv
-environment; keep `scripts/data_processing/matlab_reference/` static and do
-not execute MATLAB. Follow [remote validation](doc/guides/remote_workflow/run-and-validate.md)
-for environment setup and command scope. From the local project root:
+公共调度入口统一为 `./scripts/run.sh base_pack ...`。单独指定 `PACK` 即启动对应预设实验并实时跟踪进度；本地终端断开不会中断已启动的远端 worker。通过 `--preset`（或互斥的 `--config PATH`）、`--method` 与 `--network` 筛选子集；使用 `--help` 可在不触发远端任务的情况下查看参数。Shell 参数解析规则集中在 `scripts/remote_workflow/pack_cli.py`；顶层 TOML 预设位于 `scripts/remote_workflow/presets/{full,train_before,train_after}.toml`，专题实验配置位于 `presets/{scm_multisnapshot,complex_freq_resnet,academic_baselines}/`。
+
+代码、配置与文档在本地编辑；数据生成、数值校验、模型训练、推理预测与结果绘图统一在 SSH 远端主机 `haiqin` 上执行。严格使用远端冻结的 `uv` 环境；保持 `scripts/data_processing/matlab_reference/` 静态只读，不运行 MATLAB。环境配置与验证命令范围遵循[远端运行与验证指南](doc/guides/remote_workflow/run-and-validate.md)。在本地项目根目录执行快速烟雾验证：
 
 ```bash
 ./scripts/run.sh base_pack validate --suite smoke
 ```
 
-The dispatcher uses only the standard library. Snapshot uncommitted/new source
-for validation; never overwrite haiqin's existing checkout or original inputs.
-Reject silent CPU fallback in the validation workflow. If CUDA fails only
-inside a sandbox, recheck outside it before changing drivers/packages.
+本地调度器仅依赖 Python 标准库。验证时自动打包未提交或新增源码快照上传校验，严禁覆盖 `haiqin` 既有代码检出目录或原始海试输入。验证工作流严禁静默回退至 CPU；若仅在沙盒内出现 CUDA 异常，须先在沙盒外复核，不得盲目改动驱动或依赖包。
 
-## Architecture Contracts
+## 并行子线程加速与协作规范
 
-- Code roots are `scripts/data_processing/`, `scripts/network_training/`, and
-  `scripts/remote_workflow/`; modules sit directly in them (`base_pack` is only
-  the pack/run identity). Use canonical `scripts.data_processing.*`,
-  `scripts.network_training.*`, and `scripts.remote_workflow.*` imports without
-  compatibility aliases, and preserve strict layer isolation (`data_processing`
-  never imports PyTorch/matplotlib/training/workflow; `network_training` consumes
-  HDF5 only and never imports `scipy`/`Origindata`/`remote_workflow`).
-- `network_training/` holds `neural/` (the single RBD/SCM runtime), `grnn/`,
-  `mfp/` (generic `.env` normal-mode replica & Bartlett/LFDMFP evaluators),
-  `common/` (paths, HDF5 helpers, argument types shared across families) and the
-  stdlib-only `catalog.py`. Reuse `common/h5_utils.py` for HDF5 paths and splits;
-  feature `METHODS` and axis identities come from `data_processing/input_contract.py`.
-- The neural entry is `network_training/neural/main.py {train,predict} --method RBD|SCM`;
-  the GRNN entry is `network_training/grnn/main.py {build,predict} --method RBD|SCM`;
-  the MFP entry is `network_training/mfp/main.py {build,predict} --method RBD|SCM --processor bartlett|lfdmfp`.
-  Public shell method names and output directories remain uppercase. Use
-  `MethodBindings` (`neural/bindings.py`) for shared train/predict dependencies;
-  RBD and SCM differ only by dataset class and model config dataclass.
-- RBD `/X` is `[sample,element,frequency,real_imag]`. SCM uses
-  `[sample,pair,frequency,real_imag]` with pairs `i<=j`. Pair indices are stored
-  1-based in column-major order.
-- `neural/model.py:MODEL_REGISTRY` maps registry names (`catalog.neural_model_name`:
-  RBD unprefixed, SCM `scm_`) to config and model classes; architectures live in
-  `neural/models/` and declare class attribute `DATASET_INPUT_NORM: bool` (inspected
-  statically via `ast`). RBD config uses `input_elements` plus `input_freq_bins`; SCM
-  uses `input_pairs` plus `input_freq_bins`. Models return normalized `[batch,1]`
-  (with optional stateless `forward_with_aux` / `auxiliary_loss` hooks).
-  Keep GRNN and MFP outside trainable model registries.
-- Keep `pack` identity in workflow run and dataset-cache JSON manifests; never
-  silently fetch a run or reuse cached datasets across packs. Neural checkpoints,
-  GRNN references, and MFP references enforce `method`, `model_name`/`artifact_type`,
-  normalization flags, and `input_signature`. Runs recorded before the cleanup
-  (13/15-model plan with ELM and `real_CNN`) are historical evidence only and are
-  rejected by active plan validation.
-- Preserve `DatasetBundle`: `dataset`, `train_dataset`, `val_dataset`,
-  `train_idx`, `val_idx`, `train_labels`, `input_shape`, `split_mode`,
-  `source_paths`, `input_signature` (comparing frequency, element/depth, and pair
-  axes). Current checkpoints/references require matching `input_signature`;
-  reject missing fields.
-- Generation configuration is defined in `generation_config.py`; reject
-  unknown/invalid fields. Adaptive frequencies fit valid training windows only.
-- Timestamped network exports use `MMDD_HHMMSS`. Resolve latest matching
-  artifacts by mtime through `network_training/common/paths.py:latest_time_suffixed_path`.
-- Update `pyproject.toml` and `uv.lock` together. Local delivery is
-  `output/data/<run_id>/` for logs/tables/reports and `output/figure/<run_id>/`
-  for figures. Retired results live in `archive/output/{data,figure}/<category>/`
-  (untracked) with an index in `archive/output/README.md`. Remote intermediate
-  artifacts use the run's `outputs/`.
+- **主动并行加速**：在执行多文档编写/润色、跨模块独立代码改动、文献与源码批量核查、多实验结果汇总等可解耦任务时，**应主动调用子线程（`invoke_subagent`）并行分担工作**，以缩短端到端响应耗时并保持主上下文精炼。
+- **正交职责与单写者隔离**：向子线程派发写操作任务时，必须按**互不重叠的文件集合或目录边界**划分职责（Single-Writer 原则），严禁主线程与子线程或多个子线程同时修改同一文件。
+- **主线程统筹与闭环校验**：主线程负责全局契约设计、顶层导航/配置同步以及子线程完成后的跨文件链接校验、`git diff` 审计与远端验证门禁。
 
-## Git and Required Reading
+## 架构契约
 
-The Git whitelist tracks README/AGENTS, doc, scripts, simulation, notebooks,
-`archive/` (code, docs and index files only) and uv project files. Never commit
-`Origindata/`, `outputs/`, `output/`, `archive/output/` bulk results, local
-environments, macOS junk (`._*`, `.DS_Store`), or stray files. Commit only on user
-request; write detailed Chinese commit messages. Push only when requested.
+- 三大代码根目录为 `scripts/data_processing/`、`scripts/network_training/` 与 `scripts/remote_workflow/`，业务模块直接平铺于对应根目录下（`base_pack` 仅作为实验包与运行身份标识）。统一使用规范导入路径 `scripts.data_processing.*`、`scripts.network_training.*` 与 `scripts.remote_workflow.*`，不设兼容别名，并严格维护三层依赖隔离（`data_processing` 严禁导入 PyTorch/matplotlib/训练/调度模块；`network_training` 仅消费 HDF5，严禁导入 `scipy`/`Origindata`/`remote_workflow`）。
+- `network_training/` 包含 `neural/`（RBD/SCM 共享神经网络运行时）、`grnn/`、`mfp/`（通用 `.env` 简正波拷贝场求解与 Bartlett/LFDMFP 评估器）、`common/`（跨模型族共享路径、HDF5 工具与参数类型）以及纯标准库模型目录 `catalog.py`。HDF5 路径解析与数据集切分统一复用 `common/h5_utils.py`；特征名称 `METHODS` 与坐标轴元数据统一源自 `data_processing/input_contract.py`。
+- 神经网络 CLI 入口为 `network_training/neural/main.py {train,predict} --method RBD|SCM`；GRNN 入口为 `network_training/grnn/main.py {build,predict} --method RBD|SCM`；MFP 入口为 `network_training/mfp/main.py {build,predict} --method RBD|SCM --processor bartlett|lfdmfp`。公共 Shell 方法名与输出子目录保持大写（`RBD`、`SCM`）。通过 `MethodBindings`（`neural/bindings.py`）封装训练/预测依赖，RBD 与 SCM 仅在数据集类与模型配置数据类上区分。
+- RBD 特征张量 `/X` 维度为 `[sample,element,frequency,real_imag]`；SCM 维度为 `[sample,pair,frequency,real_imag]`，按列优先顺序存储 `i<=j` 的 1-based 上三角阵元对索引。
+- `neural/model.py:MODEL_REGISTRY` 将注册名（`catalog.neural_model_name`：RBD 无前缀，SCM 带 `scm_` 前缀）映射至配置类与模型类；具体架构位于 `neural/models/` 并显式声明类属性 `DATASET_INPUT_NORM: bool`（由 `ast` 静态解析）。RBD 配置使用 `input_elements` 与 `input_freq_bins`，SCM 配置使用 `input_pairs` 与 `input_freq_bins`。模型前向输出归一化 `[batch,1]` 张量（支持可选无状态钩子 `forward_with_aux` / `auxiliary_loss`）。`GRNN` 与 `MFP` 保持在可训练神经网络注册表之外。
+- 工作流运行清单与数据集缓存清单必须记录 `pack` 身份标识，严禁跨包静默拉取运行结果或复用缓存数据集。神经网络检查点、GRNN 参考库与 MFP 参考库均强制校验 `method`、`model_name`/`artifact_type`、归一化标志与 `input_signature`。清理前包含 ELM 与 `real_CNN` 的 13/15 模型历史运行仅作归档溯源，活动计划校验器直接拒绝。
+- 保持 `DatasetBundle` 字段契约不变：`dataset`、`train_dataset`、`val_dataset`、`train_idx`、`val_idx`、`train_labels`、`input_shape`、`split_mode`、`source_paths`、`input_signature`（比对频率轴、阵元深度轴与阵元对索引轴）。当前检查点与参考库均要求 `input_signature` 完全匹配，缺失字段直接报错拒绝。
+- 数据生成配置由 `generation_config.py` 严格定义，拒绝未知或非法字段；自适应频点仅在有效训练时间窗上拟合。
+- 带时间戳的网络导出产物采用 `MMDD_HHMMSS` 后缀，统一通过 `network_training/common/paths.py:latest_time_suffixed_path` 按修改时间解析最新产物。
+- `pyproject.toml` 与 `uv.lock` 必须同步更新。本地交付目录为 `output/data/<run_id>/`（日志、指标表、报告）与 `output/figure/<run_id>/`（图件）；已退役结果存放于未跟踪的 `archive/output/{data,figure}/<category>/`（索引见 [`archive/output/README.md`](archive/output/README.md)）；远端中间产物位于对应运行目录的 `outputs/` 下。
 
-Before changing sensitive areas, read:
+## Git 规范与必读文档
 
-- [HDF5 datasets and splits](doc/guides/data_processing/hdf5-datasets-and-splits.md):
-  generation, windows, frequency selection, and stored fields.
-- [Python extension guide](doc/guides/network_training/extension-guide.md):
-  loaders, model registration, and interface constraints.
-- [Workflow guides](doc/README.md#remote-workflow): execution and result contracts.
-- [Project progress](doc/project-progress.md): verified scope and gaps.
-- [Experiment pack](doc/README.md#experiment-pack): pack ownership and commands.
-- [Archive index](archive/README.md): what was retired and how to restore it.
+Git 白名单跟踪 `README.md`、`AGENTS.md`、`doc/`、`scripts/`、`simulation/`、`notebooks/`、`archive/`（仅代码、文档与索引文件）以及 `uv` 项目配置文件。严禁提交 `Origindata/`、`outputs/`、`output/`、`archive/output/` 大体积结果文件、本地虚拟环境、macOS 临时文件（`._*`、`.DS_Store`）或临时脚本。仅在用户明确要求时执行 `git commit`，提交说明统一使用详实的中文；仅在用户明确要求时执行 `git push`。
 
-Keep the language of the document being edited. Check current source and
-reports before stating behavior or scientific validation claims.
+修改核心模块前请先阅读：
+
+- [HDF5 数据集与切分策略](doc/guides/data_processing/hdf5-datasets-and-splits.md)：特征生成、时间窗、频点选择与 HDF5 存储契约。
+- [Python 扩展指南](doc/guides/network_training/extension-guide.md)：数据加载器、模型注册与无状态接口约束。
+- [远程工作流指南](doc/README.md#远程工作流)：远端派发、状态监控与交付校验契约。
+- [项目进展](doc/project-progress.md)：已验证结论、实验基线与科学解释边界。
+- [实验包说明](doc/README.md#实验包)：`base_pack` 模型矩阵与调度命令。
+- [归档索引](archive/README.md)：已退役内容清单与还原步骤。
+
+维护文档时保持语言统一规范；陈述代码行为或科学验证结论前，必须先核对当前源码与实测报告。

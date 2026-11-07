@@ -197,13 +197,13 @@ Stage 4 揭示了三个关键声学与模型规律：
 
 检查 [`ComplexRangeCNN`](../../scripts/network_training/neural/models/complex_cnn.py#L75-L100) 可见，模型对 `SCM` 输入 `[batch, 2, 231, 64]` 经 4 个 `ComplexConvBlock` 下采样至 `[58, 4]` 后，在 [`forward`](../../scripts/network_training/neural/models/complex_cnn.py#L96-L100) 中取模值 `mag = sqrt(zr^2 + zi^2 + 1e-8)` 并通过 [`__init__`](../../scripts/network_training/neural/models/complex_cnn.py#L87) 定义的 **`nn.AdaptiveAvgPool2d((1, 1))`** 将全部阵元对孔径与频带坍缩为单一 `1 × 1` 标量格点，抹掉了频带间的宽带干涉条纹斜率 $df/dr$ 与末端复相位；同时，`231` 个列优先上三角阵元对直接做二维 `3×3` 卷积存在跨列孔径跳变，且混算了实对角线自功率与非对角线复相干。
 
-### 5.2 后续研发衔接要点
+### 5.2 后续算法演进与闭环验证
 
-完整的四阶段递进方案见 [next-stage-roadmap.md](next-stage-roadmap.md)，核心衔接动作包括：
+围绕上述结构瓶颈展开的五梯队（`P0–P4`，共 11 种模型架构）同协议受控对比与后续融合路线详见 [02-academic-baselines-comparison-report.md](02-academic-baselines-comparison-report.md)，核心闭环验证结论如下：
 
-1. **统一固定 `val_gap_s = 15.0` 拉齐 `RBD` / `SCM` 基线（`Phase R0`）**：采用 `BestPrep` + 恒定 `val_gap_s = 15.0`（使 `S1..W15` 严格对齐 `500/160` 样本量，消除跨尺度样本数混杂），补齐 `RBD` 正反双向 3 种子基准。
-2. **解耦 `SCM` 能量/滞后复相干并移除频率轴 `(1, 1)` 池化（`Phase R1`）**：在模型内部无损重排 `21 × 21` 阵元滞后拓扑，保留频率轴分辨率并引入跨频差频共轭与频域注意力。
-3. **软标签分布回归、稠密频谱波导不变量伸缩与 KRAKEN 多水深预训练（`Phase R2–R3`）**：联合压降跨 CPA 环境几何失配引起的 `±70–110 m` 系统偏差。
+1. **同协议多模态基准拉齐**：锁定 `BestPrep`（`hann + per_window + normalize_input=false`）与 `periodic_blocked` 隔离带验证切分，构建 `Q1–Q4`（窄带 `S1` 与宽带 `mel-64 W9` 正反双向 3 种子）及 `Q5`（`RBD` 波束域跨通道对照）统一评测协议，100% 复用缓存 HDF5 消除特征与切分混杂。
+2. **`SCM` 能量-相位双流解耦与频轴分辨率保留**：在 [`ComplexFreqResNet`](../../scripts/network_training/neural/models/complex_freq_resnet.py) 与 [`AcaResConformer`](../../scripts/network_training/neural/models/aca_res_conformer.py) 中无损重构 `21 × 21` 空间滞后 Toeplitz 相干流与对角对数自功率流，移除破坏宽带干涉斜率的全局空频坍缩池化。
+3. **软标签分布回归、连续距离对比正则与下一阶段演进**：通过 [`ComplexFreqResNetLD`](../../scripts/network_training/neural/models/complex_freq_resnet_ld.py)（四象限平均 `MAE 96.5 m`）与 [`MtclNet`](../../scripts/network_training/neural/models/mtcl_net.py)（`Q1 MAE 84.0 ± 1.3 m`）消解标量回归跨航段边界收缩与种子方差，并进一步规划三合一架构合成、稠密频谱波导不变量伸缩增广与 KRAKEN 多水深物理预训练迁移。
 
 ---
 

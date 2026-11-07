@@ -1,37 +1,37 @@
-# Python Extension Guide
+# Python 扩展指南
 
-Read the [documentation index](../../README.md#experiment-pack) and [HDF5 contract](../data_processing/hdf5-datasets-and-splits.md) before modifying loaders or models.
+修改数据加载器或模型架构前，请先阅读 [文档索引](../../README.md#实验包) 与 [HDF5 数据集契约](../data_processing/hdf5-datasets-and-splits.md)。
 
-## Directory Map and Layer Isolation
+## 目录结构与层隔离边界
 
-Code is partitioned across three top-level packages under `scripts/` (enforced by [`test_layer_isolation.py`](../../../scripts/remote_workflow/tests/test_layer_isolation.py)):
+代码按职责划分为 `scripts/` 下的三个顶层包（由 [`test_layer_isolation.py`](../../../scripts/remote_workflow/tests/test_layer_isolation.py) 静态强制校验）：
 
-| Path | Responsibility & isolation boundary |
+| 路径 | 职责与层隔离边界 |
 |---|---|
-| `scripts/run.sh`, `scripts/remote_workflow/{run.py,pack_cli.py,packs.py,run_identity.py}` | Standard-library-only launcher, shell argument contract (`--preset`/`--method`/`--network`), pack registry, and run IDs |
-| `scripts/data_processing/` | Pure CPU raw readers, feature math, splits, HDF5 writer, and validation (`generate.py`, `validate.py`, `input_contract.py` for `METHODS`/axis identities); never imports PyTorch, matplotlib, `network_training`, or `remote_workflow` |
-| `scripts/network_training/{common,neural,grnn,mfp}/`, `catalog.py` | Pure HDF5 loaders, the single neural runtime (`neural/`: CLI, data, model registry, training, prediction), standalone `grnn/`, physics-based normal-mode `mfp/`, shared paths/argument types (`common/`), and the stdlib-only 3-family model catalog (`neural` / `grnn` / `mfp`); never imports `scipy`, `Origindata`, `generation_core`, or `remote_workflow` |
-| `scripts/remote_workflow/` | SSH snapshot/dispatch (`remote.py`), worker (`worker.py`), execution plan (`model_plan.py`), shared prediction CSV/metrics contract (`metrics_contract.py`), TOML `presets/`, runtime checks (`validation/`), and report plots (`visualization/`) |
+| `scripts/run.sh`, `scripts/remote_workflow/{run.py,pack_cli.py,packs.py,run_identity.py}` | 仅依赖 Python 标准库的统一启动器、命令行参数契约（`--preset`/`--method`/`--network`）、实验包注册表与运行 ID 生成 |
+| `scripts/data_processing/` | 纯 CPU 原始数据读取、声学特征计算、数据集划分、HDF5 写入与数值验证（`generate.py`、`validate.py`、定义 `METHODS`/轴标识的 `input_contract.py`）；严禁导入 PyTorch、matplotlib、`network_training` 或 `remote_workflow` |
+| `scripts/network_training/{common,neural,grnn,mfp}/`, `catalog.py` | 纯 HDF5 加载器、统一神经网络运行时（`neural/`：CLI、数据切分、模型注册表、训练与预测）、独立 `grnn/`、基于物理简正波的匹配场 `mfp/`（`Bartlett_MFP` 与 `LFDMFP`）、跨族共享工具（`common/`）及仅依赖标准库的三族模型目录（`catalog.py`：`neural` / `grnn` / `mfp`）；严禁导入 `scipy`、`Origindata`、`generation_core` 或 `remote_workflow` |
+| `scripts/remote_workflow/` | SSH 快照同步与远端派发（`remote.py`）、远端执行器（`worker.py`）、三族模型执行计划（`model_plan.py`）、统一预测 CSV/指标契约（`metrics_contract.py`）、TOML 预设（`presets/`）、运行时验证（`validation/`）与报告绘图（`visualization/`） |
 
-Only `base_pack` is active; retired packs are preserved as non-importable reference snapshots under [`archive/`](../../../archive/README.md).
+当前仅 `base_pack` 处于激活状态；已退役实验包与模型作为不可导入的历史参考快照保存在 [`archive/`](../../../archive/README.md) 下。
 
-## Naming and Shared Logic
+## 命名规范与共享逻辑
 
-Use `snake_case` modules and canonical `scripts.data_processing.*`, `scripts.network_training.*`, and `scripts.remote_workflow.*` imports without compatibility aliases. Reuse `network_training/common/{h5_utils.py,paths.py,cli_args.py}`, `data_processing/input_contract.py`, and `neural/bindings.py:MethodBindings` for shared neural train/predict logic; RBD and SCM differ only by the data class (`neural/data.py`) and config dataclass (`neural/models/configs.py`). `scripts/remote_workflow/run_identity.py` owns descriptive run IDs; `scripts/remote_workflow/run_monitor.py` follows remote logs with transport retry. Keep `scripts/data_processing/matlab_reference/` static.
+模块统一使用 `snake_case` 命名，并采用规范的 `scripts.data_processing.*`、`scripts.network_training.*` 与 `scripts.remote_workflow.*` 绝对导入（不设兼容性别名）。跨模型复用 `network_training/common/{h5_utils.py,paths.py,cli_args.py}`、`data_processing/input_contract.py` 以及 `neural/bindings.py:MethodBindings` 提供的共享训练/预测依赖；`RBD` 与 `SCM` 仅在数据集类（`neural/data.py`）和模型配置数据类（`neural/models/configs.py`）上区分。`scripts/remote_workflow/run_identity.py` 统一管理描述性 `run_id`，`scripts/remote_workflow/run_monitor.py` 支持带断线重连的远端日志跟随。保持 `scripts/data_processing/matlab_reference/` 静态只读。
 
-## Add a Model
+## 新增可训练神经模型
 
-1. Implement the `nn.Module` in `scripts/network_training/neural/models/` (shared by RBD and SCM) returning normalized `[batch, 1]`, explicitly declare class attribute `DATASET_INPUT_NORM: bool` (inspected statically via `ast` in `neural/model.py` without importing `torch`), and add one config dataclass per method in `neural/models/configs.py` (`RBD` uses `input_elements`, `SCM` uses `input_pairs`, plus `input_freq_bins`; field names are checkpoint contract). Keep model modules independent of private helpers in sibling model files; place reusable heads in `neural/models/heads.py`. If a model uses an auxiliary training objective (e.g., KL label-distribution or contrastive loss), implement the stateless protocol `forward_with_aux(x) -> (pred_norm, aux)` and `auxiliary_loss(aux, y_norm, y_km)` without mutating instance state (`self._last_*`).
-2. Register the family in `neural/model.py` (`_MODEL_SPECS` lazy module/class mapping and `_CONFIG_CLASSES`; `MODEL_REGISTRY` uses `_LazyModelRegistry` so architecture modules/torchvision load on demand) and in `catalog.py` (`NEURAL_MODELS`; keep `GRNN` and `MFP` outside trainable registries, dispatched declaratively via `FAMILY_BY_ARCHITECTURE`). Registry names follow `catalog.neural_model_name` (RBD unprefixed, SCM `scm_`).
-3. Check `remote_workflow/validation/quick.py` registry assertions, add the architecture to expectations in `remote_workflow/tests`, and verify checkpoint round-trip plus a remote CUDA forward/backward check.
+1. 在 `scripts/network_training/neural/models/` 下实现由 `RBD` 与 `SCM` 共享的 `nn.Module`，前向输出归一化距离张量 `[batch, 1]`；在模型类上显式声明布尔类属性 `DATASET_INPUT_NORM: bool`（由 `neural/model.py` 通过 `ast` 在不导入 `torch` 的情况下做静态语法树检查）；并在 `neural/models/configs.py` 中为两路特征各添加一个配置 dataclass（`RBD` 使用 `input_elements`，`SCM` 使用 `input_pairs`，二者均含 `input_freq_bins`；字段名构成检查点序列化契约）。保持各模型模块相互独立，勿跨兄弟模型文件导入私有辅助函数，可复用的回归/分布输出头统一放入 `neural/models/heads.py`。若模型包含辅助训练目标（如 KL 标签分布损失或连续对比学习损失），请实现无状态协议 `forward_with_aux(x) -> (pred_norm, aux)` 与 `auxiliary_loss(aux, y_norm, y_km)`，严禁在实例属性（如 `self._last_*`）上缓存前向中间状态。
+2. 在 `neural/model.py`（`_MODEL_SPECS` 惰性模块/类名映射与 `_CONFIG_CLASSES`；`MODEL_REGISTRY` 通过 `_LazyModelRegistry` 按需加载模型模块与 `torchvision`）和 `catalog.py`（`NEURAL_MODELS` 列表；保持 `GRNN` 与 `MFP` 独立于可训练神经模型注册表之外，通过 `FAMILY_BY_ARCHITECTURE` 声明式分派）中注册新模型族。注册表键名遵循 `catalog.neural_model_name` 规则（`RBD` 无前缀，`SCM` 带 `scm_` 前缀）。
+3. 更新 `remote_workflow/validation/quick.py` 中的注册表断言与 `remote_workflow/tests` 中的架构契约测试，并在远端验证检查点读写闭环与 CUDA 前向/反向传播。
 
-## Add or Change a Loader
+## 新增或修改数据加载器
 
-Extend `neural/data.py` (`random_split_bundle`, `blocked_split_bundle`, `periodic_blocked_split_bundle`, `fixed_split_bundle`) using `network_training/common/h5_utils.py` and `data_processing/input_contract.py`, preserving the `DatasetBundle` fields:
+基于 `network_training/common/h5_utils.py` 与 `data_processing/input_contract.py` 扩展 `neural/data.py`（`random_split_bundle`、`blocked_split_bundle`、`periodic_blocked_split_bundle`、`fixed_split_bundle`），严格保持 `DatasetBundle` 字段契约：
 
 ```text
 dataset, train_dataset, val_dataset, train_idx, val_idx, train_labels,
 input_shape, split_mode, source_paths, input_signature
 ```
 
-Compare full physical frequency, element/depth, and pair signatures rather than tensor shapes alone, and add malformed-input tests in `neural/tests/`. Validate changes on `haiqin` via `./scripts/run.sh base_pack validate --suite quick` (and `smoke` when changing generation, checkpoints, or exports).
+跨文件与检查点校验必须比对完整的物理频率轴、阵元/深度轴与阵元对签名 `input_signature`，而非仅检查张量形状；同时在 `neural/tests/` 中补充异常输入测试。修改完成后，在 `haiqin` 上运行 `./scripts/run.sh base_pack validate --suite quick`（若涉及特征生成、检查点格式或导出契约变更，则运行 `smoke` 套件）完成验证。

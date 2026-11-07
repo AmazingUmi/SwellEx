@@ -1,55 +1,55 @@
-# Workflow Configuration Defaults
+# 工作流配置默认值与参数约束
 
-Tables below document [`presets/full.toml`](../../../scripts/remote_workflow/presets/full.toml), validated by [`remote_workflow/config.py`](../../../scripts/remote_workflow/config.py) and [`data_processing/generation_config.py`](../../../scripts/data_processing/generation_config.py). Copy a bundled preset from `scripts/remote_workflow/presets/` (`full`, `train_before`, `train_after`, or study configs under `presets/{scm_multisnapshot,complex_freq_resnet,academic_baselines}/`), edit fields, and pass `--config PATH` (the 9 core top-level tables and their documented subtables are required, while `[mfp]` is optional with defaults; unknown keys fail). Every distinct configuration produces isolated dataset cache keys and run outputs.
+下表列出 [`presets/full.toml`](../../../scripts/remote_workflow/presets/full.toml) 的默认参数，所有字段均由 [`remote_workflow/config.py`](../../../scripts/remote_workflow/config.py) 与 [`data_processing/generation_config.py`](../../../scripts/data_processing/generation_config.py) 严格校验。自定义实验时，可从 `scripts/remote_workflow/presets/` 复制内置预设（`full`、`train_before`、`train_after`，或 `presets/{scm_multisnapshot,complex_freq_resnet,academic_baselines}/` 下的专题协议配置），修改后通过 `--config PATH` 传入（`--config` 与 `--preset` 互斥；9 个核心顶层表及其文档规定的子表为必填项，`[mfp]` 表为带默认值的可选项，任何未知或缺失字段均会直接报错）。每一份不同的配置都会生成独立的数据集缓存键与运行输出目录。
 
-## Experiment and Execution
+## 实验范围与远程执行
 
-| Parameter | Default | Constraint / meaning |
+| 参数 | 默认值 | 约束条件与含义 |
 |---|---|---|
-| `schema_version` | `1` | Required schema version |
-| `experiment.methods` | `["RBD", "SCM"]` | Non-empty unique list (`len >= 1`) from `RBD`, `SCM`; overridden by CLI `--method` |
-| `experiment.networks` | `["complex_CNN", "complex_FreqResNet", "ResNet18", "ResNet50", "niu_Classifier", "complex_FreqResNet_LD", "aca_ResConformer", "mtcl_Net", "GRNN", "Bartlett_MFP", "LFDMFP"]` | Non-empty unique list (`len >= 1`); overridden by CLI `--network` |
-| `remote.host` | `haiqin` | SSH host; path fields (`repository`, `workspace`, `base_python`, `uv`) are in [remote environment](remote-environment.md#configured-paths-and-runtime) |
-| `validation.device` | `cuda` | `cpu`, `cuda`, or `cuda:N`; missing CUDA fails without CPU fallback |
-| `validation.seed` / `threads` | `2026` / `4` | Seed in `0..2**32-1`; positive integer CPU thread count |
-| `validation.{quick,generation,training}_timeout_s` | `900` / `1800` / `7200` | Per-command process-group timeouts (seconds) |
+| `schema_version` | `1` | 必填的配置模式版本号 |
+| `experiment.methods` | `["RBD", "SCM"]` | 取自 `RBD`、`SCM` 的非空去重列表（`len >= 1`）；可被命令行 `--method` 覆盖 |
+| `experiment.networks` | `["complex_CNN", "complex_FreqResNet", "ResNet18", "ResNet50", "niu_Classifier", "complex_FreqResNet_LD", "aca_ResConformer", "mtcl_Net", "GRNN", "Bartlett_MFP", "LFDMFP"]` | 11 种注册架构（8 个神经网络 + `GRNN` + 2 个简正波匹配场评估器）的非空去重列表（`len >= 1`）；可被命令行 `--network` 覆盖 |
+| `remote.host` | `haiqin` | 远程 SSH 主机名；路径字段（`repository`、`workspace`、`base_python`、`uv`）详见[远程环境配置](remote-environment.md#配置路径与运行时) |
+| `validation.device` | `cuda` | 取值 `cpu`、`cuda` 或 `cuda:N`；当指定 CUDA 但环境不可用时直接报错，拒绝静默回退至 CPU |
+| `validation.seed` / `threads` | `2026` / `4` | 随机种子（`0..2**32-1`）；正整数 CPU 线程数 |
+| `validation.{quick,generation,training}_timeout_s` | `900` / `1800` / `7200` | 单条命令进程组的超时上限（秒） |
 
-## Dataset, RBD, and SCM
+## 数据集、RBD 与 SCM 特征提取
 
-| Parameter | Default | Constraint / meaning |
+| 参数 | 默认值 | 约束条件与含义 |
 |---|---|---|
-| `dataset.event_name` / `fs` | `"S5"` / `1500` | Event matching `S\d+`; positive integer sample rate (Hz) |
-| `dataset.ctd_file` | `"i9605.prn"` | Safe CTD filename under `Origindata/environments/ctds/` (loaded and hashed only when `RBD` is active) |
-| `dataset.segment_start_s` / `segment_end_s` | `0.0` / `4499.0` | Inclusive first/last base-window **start** times (s); use `-1.0` for automatic recording bounds |
-| `dataset.segment_duration_s` / `segment_step_s` | `1.0` / `1.0` | Base snapshot length and step (s), integer sample counts (`full_interleaved` requires non-overlapping windows; `range_overlap` supports `step < duration`) |
-| `dataset.signal_centering` / `fft_window` | `"full_record"` / `"boxcar"` | `"full_record"`, `"per_window"`, or `"none"`; `"boxcar"` or `"hann"` |
-| `dataset.frequency_selection_modes` | `["deep", "shallow"]` | Non-empty unique list from `full` (used alone), `mel`, `deep`, `shallow`, `adapt`; see [HDF5 guide](../data_processing/hdf5-datasets-and-splits.md) |
-| `dataset.frequency_selection_config.*` | `mel: 64` (`1..750` Hz), `adapt: 16` (`max=0`) | `mel_{num_bins,min_freq_hz,max_freq_hz}`, `{deep,shallow}_target_freq_hz`, `adapt_{num_bins,min_freq_hz,max_freq_hz,max_num_segments}` (`0` uses all valid training windows) |
-| `dataset.split_strategy` / `train_test_ratio` | `"full_interleaved"` / `[4, 1]` | `"full_interleaved"` or `"range_overlap"` |
-| `dataset.{train_side,half_duration_s,gap_s,test_step_s}` | `"before"` / `800.0` / `15.0` / `1.0` | `range_overlap` parameters; set `test_step_s = 0.0` to inherit each method's effective window step |
-| `dataset.manual_dataset_variant_tag` | `""` | Safe alphanumeric/`_`/`-` variant tag |
-| `rbd.{beam_selection,frequency_estimation}` | `"best"` / `"selected"` | `"best"` or `"multipath"`; `"selected"` or `"full"` (checked when `RBD` is active; `frequency_selection_modes = ["full"]` requires `"full"`, and `"full"` outputs full-spectrum `RBD` bins) |
-| `rbd.{use_plane_wave,normalize_spectrum}` | `false` / `false` | Plane-wave steering delays; pre-beamforming spectrum normalization |
-| `rbd.{angle_min_deg,angle_max_deg,num_angles}` | `-90.0` / `90.0` / `181` | Grazing-angle grid in `[-90, 90]` with `angle_min_deg < angle_max_deg` and `num_angles >= 2` |
-| `rbd.multipath_options.*` | `-6.0` / `2.0` / `181` / `3.0` | `peak_threshold_db`, `min_separation_deg`, `max_num_peaks`, `sidelobe_reject_db`; see [RBD multipath](../data_processing/rbd-multipath-detection.md) |
-| `scm.num_snapshots_per_segment` / `snapshot_overlap_count` | `1` / `0` | Multi-snapshot SCM (`Ns >= 1`, `0 <= overlap < Ns`; overlapping windows require `range_overlap`) |
-| `scm.norm_floor` | `1e-12` | Positive snapshot spectral norm floor (`<= 1.0`) |
+| `dataset.event_name` / `fs` | `"S5"` / `1500` | 匹配 `S\d+` 的事件名称；正整数采样率（Hz） |
+| `dataset.ctd_file` | `"i9605.prn"` | `Origindata/environments/ctds/` 下的安全 CTD 文件名（仅在启用 `RBD` 时加载并计入哈希） |
+| `dataset.segment_start_s` / `segment_end_s` | `0.0` / `4499.0` | 首末基础时间窗的**起始**时刻闭区间（s）；设为 `-1.0` 时自动使用录音首尾边界 |
+| `dataset.segment_duration_s` / `segment_step_s` | `1.0` / `1.0` | 基础快拍窗长与滑动步长（s），对应采样点数须为整数（`full_interleaved` 要求时间窗互不重叠；`range_overlap` 支持 `step < duration`） |
+| `dataset.signal_centering` / `fft_window` | `"full_record"` / `"boxcar"` | 去均值方式：`"full_record"`、`"per_window"` 或 `"none"`；FFT 窗函数：`"boxcar"` 或 `"hann"` |
+| `dataset.frequency_selection_modes` | `["deep", "shallow"]` | 取自 `full`（须单独使用）、`mel`、`deep`、`shallow`、`adapt` 的非空去重列表；详见 [HDF5 数据集与划分指南](../data_processing/hdf5-datasets-and-splits.md) |
+| `dataset.frequency_selection_config.*` | `mel: 64` (`1..750` Hz), `adapt: 16` (`max=0`) | 包含 `mel_{num_bins,min_freq_hz,max_freq_hz}`、`{deep,shallow}_target_freq_hz` 与 `adapt_{num_bins,min_freq_hz,max_freq_hz,max_num_segments}`（`0` 表示使用全部有效训练时间窗） |
+| `dataset.split_strategy` / `train_test_ratio` | `"full_interleaved"` / `[4, 1]` | 划分策略：`"full_interleaved"` 或 `"range_overlap"` |
+| `dataset.{train_side,half_duration_s,gap_s,test_step_s}` | `"before"` / `800.0` / `15.0` / `1.0` | `range_overlap` 专属参数；将 `test_step_s` 设为 `0.0` 可自动继承各特征方法的有效时间窗步长 |
+| `dataset.manual_dataset_variant_tag` | `""` | 由字母、数字、`_` 或 `-` 组成的安全数据集变体标签 |
+| `rbd.{beam_selection,frequency_estimation}` | `"best"` / `"selected"` | 波束选择：`"best"` 或 `"multipath"`；频点估计：`"selected"` 或 `"full"`（启用 `RBD` 时校验；`frequency_selection_modes = ["full"]` 要求设为 `"full"`，且 `"full"` 会输出全频谱 `RBD` 频点） |
+| `rbd.{use_plane_wave,normalize_spectrum}` | `false` / `false` | 是否使用平面波导向时延；是否在波束形成前对频谱做归一化 |
+| `rbd.{angle_min_deg,angle_max_deg,num_angles}` | `-90.0` / `90.0` / `181` | `[-90, 90]` 范围内的掠射角搜索网格，要求 `angle_min_deg < angle_max_deg` 且 `num_angles >= 2` |
+| `rbd.multipath_options.*` | `-6.0` / `2.0` / `181` / `3.0` | 依次为 `peak_threshold_db`、`min_separation_deg`、`max_num_peaks`、`sidelobe_reject_db`；详见 [RBD 多途检测](../data_processing/rbd-multipath-detection.md) |
+| `scm.num_snapshots_per_segment` / `snapshot_overlap_count` | `1` / `0` | 多快拍 SCM 参数（`Ns >= 1`，`0 <= overlap < Ns`；当复合时间窗存在重叠时要求划分策略为 `range_overlap`） |
+| `scm.norm_floor` | `1e-12` | 快拍频谱范数正下界（`<= 1.0`） |
 
-## Neural Training, GRNN, and Optional MFP
+## 神经网络训练、GRNN 与可选 MFP 配置
 
-| Parameter | Default | Constraint / meaning |
+| 参数 | 默认值 | 约束条件与含义 |
 |---|---|---|
-| `training.{epochs,batch_size,predict_batch_size}` | `100` / `64` / `64` | Positive integers |
-| `training.{lr,weight_decay}` | `3e-4` / `1e-4` | Positive learning rate; nonnegative AdamW weight decay |
-| `training.{base_channels,dropout}` | `16` / `0.15` | Positive integer CNN width (`ResNet` uses fixed torchvision widths); dropout in `[0, 1)` |
-| `training.{loss_space,huber_beta,normalize_input}` | `"km"` / `0.5` / `true` | `"km"` or `"normalized"` SmoothL1; nonnegative beta; per-sample real/imag z-score (models with `DATASET_INPUT_NORM = False`—`complex_FreqResNet`, `niu_Classifier`, `complex_FreqResNet_LD`, `aca_ResConformer`, `mtcl_Net`—always disable dataset z-score) |
-| `training.{val_split_mode,val_fraction,val_gap_s}` | `"random"` / `0.25` / `0.0` | `"random"` seeded holdout, `"blocked"` trailing holdout, or `"periodic_blocked"` `5`-segment interior holdout with two-sided temporal buffer `val_gap_s >= 0` |
-| `training.num_workers` | `0` | Nonnegative DataLoader worker count |
-| `grnn.{cv_folds,spread,sigma_candidates}` | `5` / `0.01` / 29 grid values | `cv_folds = 0` uses fixed `spread` directly; `cv_folds >= 2` requires non-empty `sigma_candidates` |
-| `grnn.{standardize_input,per_sample_channel_norm}` | `false` / `false` | Per-coordinate reference z-score; per-sample real/imag normalization |
-| `grnn.{batch_size,predict_batch_size}` | `1024` / `1024` | Positive integer evaluation block sizes |
-| `grnn.max_{reference,validation,predict}_samples` | `0` / `0` / `0` | Nonnegative sample caps (`0` keeps all valid windows) |
-| `mfp.env_file` | `"simulation/kraken/input_kraken.env"` | Optional `[mfp]` table: relative path to KRAKEN `.env` file (`..` traversal rejected) |
-| `mfp.range_{min,max,step}_km` | `0.50` / `2.50` / `0.005` | Positive search range bounds and step (`range_min_km <= range_max_km`) |
-| `mfp.depth_{min,max,step}_m` | `4.0` / `100.0` / `2.0` | Positive source depth search grid (`depth_min_m <= depth_max_m`) |
-| `mfp.{lfd_max_delta_freq_hz,points_per_wavelength,batch_size}` | `25.0` / `20.0` / `64` | Positive LFDMFP max frequency spacing (Hz), finite-difference mesh density (`>= 8.0`), and positive evaluation batch size |
+| `training.{epochs,batch_size,predict_batch_size}` | `100` / `64` / `64` | 正整数训练轮数、训练批大小与预测批大小 |
+| `training.{lr,weight_decay}` | `3e-4` / `1e-4` | 正学习率；非负 AdamW 权重衰减系数 |
+| `training.{base_channels,dropout}` | `16` / `0.15` | 正整数卷积基础通道宽度（`ResNet` 使用固定的 torchvision 通道宽度）；`[0, 1)` 内的 Dropout 比例 |
+| `training.{loss_space,huber_beta,normalize_input}` | `"km"` / `0.5` / `true` | `"km"` 或 `"normalized"` 空间的 SmoothL1 损失；非负阈值 `huber_beta`；逐样本实部/虚部 z-score 归一化（声明 `DATASET_INPUT_NORM = False` 的模型——`complex_FreqResNet`、`niu_Classifier`、`complex_FreqResNet_LD`、`aca_ResConformer`、`mtcl_Net`——始终禁用数据集级 z-score） |
+| `training.{val_split_mode,val_fraction,val_gap_s}` | `"random"` / `0.25` / `0.0` | 验证集划分模式：固定种子的 `"random"` 随机留出、尾部连续的 `"blocked"` 留出，或分 5 段内部连续留出的 `"periodic_blocked"`（配合双侧时间隔离缓冲带 `val_gap_s >= 0`，单位为秒） |
+| `training.num_workers` | `0` | 非负整数 DataLoader 工作进程数 |
+| `grnn.{cv_folds,spread,sigma_candidates}` | `5` / `0.01` / 29 个网格候选值 | `cv_folds = 0` 时直接使用固定平滑因子 `spread`；`cv_folds >= 2` 时要求提供非空的 `sigma_candidates` 列表 |
+| `grnn.{standardize_input,per_sample_channel_norm}` | `false` / `false` | 是否基于参考集做逐特征坐标 z-score 标准化；是否做逐样本实部/虚部通道归一化 |
+| `grnn.{batch_size,predict_batch_size}` | `1024` / `1024` | 正整数评估分块批大小 |
+| `grnn.max_{reference,validation,predict}_samples` | `0` / `0` / `0` | 非负整数样本数上限（`0` 表示保留全部有效时间窗） |
+| `mfp.env_file` | `"simulation/kraken/input_kraken.env"` | 可选 `[mfp]` 表：KRAKEN 环境文件 `.env` 的相对路径（拒绝包含 `..` 的路径穿越） |
+| `mfp.range_{min,max,step}_km` | `0.50` / `2.50` / `0.005` | 正数距离搜索上下界与步长（km，要求 `range_min_km <= range_max_km`） |
+| `mfp.depth_{min,max,step}_m` | `4.0` / `100.0` / `2.0` | 正数声源深度搜索网格上下界与步长（m，要求 `depth_min_m <= depth_max_m`） |
+| `mfp.{lfd_max_delta_freq_hz,points_per_wavelength,batch_size}` | `25.0` / `20.0` / `64` | 正数 LFDMFP 最大差频间隔（Hz）、有限差分网格密度（`>= 8.0`）与正整数评估批大小 |

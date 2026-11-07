@@ -1,39 +1,39 @@
-# Result Figures and Manual Plotting
+# 结果图表与手动重新绘图
 
-Selected-model, smoke, and experiment runs automatically render PDFs on `haiqin` and verify retrieved files via `delivery-verification.json`.
+按子集筛选的模型运行、`smoke` 验证与完整实验运行均会在 `haiqin` 上自动渲染 PDF 图表，并在回传本地后通过 `delivery-verification.json` 校验文件完整性。
 
-## Find Delivered Results
+## 交付产物目录结构
 
 ```text
 output/data/<run_id>/
   report.json, request.json, manifest.json, environment.json, delivery-verification.json
   generation_config.json, data_identity.json, {dispatch,preflight,launch}.json
-  logs/                               commands and train/predict logs
+  logs/                               命令执行日志与训练/预测日志
   reports/                            {datasets,metrics,visualization}.json
   reports/visualization/              metrics.csv, source-report.json, manifest.json
-  project/outputs/networks_results/   prediction CSVs, neural history JSONs, GRNN sigma JSONs, and MFP summary JSONs
+  project/outputs/networks_results/   预测结果 CSV、神经网络训练历史 JSON、GRNN sigma 搜索 JSON 与 MFP 汇总 JSON
 output/figure/<run_id>/
   range-time.pdf, prediction-scatter.pdf, residuals-time.pdf, absolute-error-ecdf.pdf, error-metrics.pdf
-  models/<METHOD>/<model>/{training/history.pdf, test_outputs/prediction.pdf}   (history.pdf for neural models only)
-  grnn/<method-model>-sigma.pdf       (rendered when GRNN sigma search/CV is active)
+  models/<METHOD>/<model>/{training/history.pdf, test_outputs/prediction.pdf}   （history.pdf 仅针对神经网络模型生成）
+  grnn/<method-model>-sigma.pdf       （启用 GRNN sigma 交叉验证/网格搜索时生成）
 ```
 
-Runs from archived packs (ELM, joint-feature, data-scale, MoE) are filed under `archive/output/{data,figure}/<category>/`; see [archive index](../../../archive/README.md).
+已归档实验包（ELM、联合特征、数据规模、MoE）的历史运行产物存放在 `archive/output/{data,figure}/<category>/` 下；详见[归档索引](../../../archive/README.md)。
 
-## Choose a Figure
+## 图表类型说明
 
-| Figure | Contents and units |
+| 图表文件 | 内容与物理量单位 |
 |---|---|
-| `range-time.pdf` | Predicted and true range (km) vs window center time (s); unsmoothed points |
-| `prediction-scatter.pdf` / `residuals-time.pdf` | Shared-axis `y=x` scatter; signed error (km) vs time with symmetric limits |
-| `absolute-error-ecdf.pdf` / `error-metrics.pdf` | Empirical CDF of absolute errors; MAE, RMSE, and max error bars (km) |
-| `models/.../history.pdf` / `grnn/...-sigma.pdf` | Neural epoch loss/MAE/RMSE curves; GRNN CV/validation MAPE vs sigma |
+| `range-time.pdf` | 预测距离与真实距离（km）随时间窗中心时刻（s）的变化轨迹（未平滑散点） |
+| `prediction-scatter.pdf` / `residuals-time.pdf` | 共享坐标轴的 `y=x` 预测散点图；带对称坐标轴范围的有符号残差（km）随时间变化图 |
+| `absolute-error-ecdf.pdf` / `error-metrics.pdf` | 绝对误差经验累积分布函数（ECDF）；MAE、RMSE 与最大误差柱状对比图（km） |
+| `models/.../history.pdf` / `grnn/...-sigma.pdf` | 神经网络逐轮损失/MAE/RMSE 收敛曲线；GRNN 交叉验证/验证集 MAPE 随 `sigma` 变化曲线 |
 
-`base_pack` grids arrange RBD/SCM rows by canonical architecture columns (`complex_CNN`, `complex_FreqResNet`, `ResNet18`, `ResNet50`, `niu_Classifier`, `complex_FreqResNet_LD`, `aca_ResConformer`, `mtcl_Net`, `GRNN`, `Bartlett_MFP`, `LFDMFP`, filtered to the run's active selection).
+`base_pack` 组合网格图以 `RBD`/`SCM` 为行，按规范架构顺序排列各列（8 个神经网络架构 `complex_CNN`、`complex_FreqResNet`、`ResNet18`、`ResNet50`、`niu_Classifier`、`complex_FreqResNet_LD`、`aca_ResConformer`、`mtcl_Net`，外加 `GRNN` 与 2 个简正波匹配场评估器 `Bartlett_MFP`、`LFDMFP`，共 11 种架构 / 22 个模型槽位，并自动按当次运行实际启用的子集过滤）。
 
-## Render Manually on haiqin
+## 在 haiqin 上手动重新绘图
 
-First [enter a completed frozen run](remote-environment.md#manual-commands-in-a-frozen-run), then render all or selected models into a **new** directory:
+首先[进入已完成的冻结运行目录](remote-environment.md#在冻结运行目录中手动执行命令)，随后将全部或指定模型的图表渲染至一个**全新的**输出目录：
 
 ```bash
 "$SWELLEX_PYTHON" -B scripts/remote_workflow/visualization/plot_results.py \
@@ -41,13 +41,13 @@ First [enter a completed frozen run](remote-environment.md#manual-commands-in-a-
   --model RBD/complex_cnn_range --model SCM/scm_grnn_range
 ```
 
-| Option | Default | Meaning |
+| 选项 | 默认值 | 说明 |
 |---|---|---|
-| `--run PATH` | Required | Remote run directory with a PASS selected/smoke/experiment `report.json` |
-| `--output-dir PATH` | `output/figure/<run_id>/` | Must not exist |
-| `--model METHOD/MODEL` | All planned models | Repeatable filter; full-suite checks still run first |
-| `--dpi N` | `300` | Embedded raster DPI (`72..1200`) |
+| `--run PATH` | 必填 | 包含 `PASS` 状态的模型子集、`smoke` 或完整实验 `report.json` 的远程运行目录 |
+| `--output-dir PATH` | `output/figure/<run_id>/` | 输出目录路径（目标目录必须尚不存在） |
+| `--model METHOD/MODEL` | 计划内的全部模型 | 可重复指定的模型过滤项；过滤前仍会先执行完整套件一致性检查 |
+| `--dpi N` | `300` | 内嵌光栅图层分辨率 DPI（取值范围 `72..1200`） |
 
-## Input Checks and Provenance
+## 输入校验与溯源清单
 
-Before filtering, the renderer verifies plan completeness, PASS status, exactly one CSV per model and one history per neural model, finite consistent metrics (shared via `remote_workflow/metrics_contract.py`), and identical test window indices/times/labels across models within each `METHOD` (when `RBD` and multi-snapshot `SCM` have different window counts, each route is validated and annotated on its own test grid). Visualization `manifest.json` records input/output SHA256 hashes and package versions; pipeline PASS implies no scientific accuracy threshold.
+在按 `--model` 过滤前，绘图器会严格校验运行计划完整性、`PASS` 状态、每个模型唯一对应的预测 CSV、每个神经网络模型唯一对应的训练历史 JSON、有限且自洽的误差指标（由 `remote_workflow/metrics_contract.py` 统一定义），并验证同一 `METHOD` 下所有模型的测试时间窗索引、时刻与真实距离标签完全一致（当 `RBD` 与多快拍 `SCM` 的时间窗数量不同时，两条特征路线会在各自独立的测试网格上分别完成校验与标注）。可视化目录下的 `manifest.json` 会记录全部输入/输出文件的 SHA256 哈希与依赖包版本；流水线状态为 `PASS` 仅代表工程执行与校验通过，不预设科学精度阈值。

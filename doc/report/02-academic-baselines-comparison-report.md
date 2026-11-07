@@ -13,7 +13,7 @@
 
 ### 1.1 五梯队（P0–P4）代表性方法全景映射
 
-结合 [文献汇编](../papers_reference/README.md) 与 [技术演进路线图](next-stage-roadmap.md)，本次实验在不修改历史对照 [`ComplexRangeCNN`](../../scripts/network_training/neural/models/complex_cnn.py) 与主干锚点 [`ComplexFreqResNet`](../../scripts/network_training/neural/models/complex_freq_resnet.py) 任何一行源码的前提下，将学界主流水声被动测距技术路线系统归纳为 **P0–P4 五个梯队（共 11 种模型架构，`RBD` / `SCM` 双通道共计 22 个可调度实体）**：
+结合 [文献汇编](../papers_reference/README.md) 与 [多快拍 SCM 测距实验报告](01-scm-multisnapshot-report.md) 的误差正交分解结论，本次实验在不修改历史对照 [`ComplexRangeCNN`](../../scripts/network_training/neural/models/complex_cnn.py) 与主干锚点 [`ComplexFreqResNet`](../../scripts/network_training/neural/models/complex_freq_resnet.py) 任何一行源码的前提下，将学界主流水声被动测距技术路线系统归纳为 **P0–P4 五个梯队（共 11 种模型架构，`RBD` / `SCM` 双通道共计 22 个可调度实体）**：
 
 ```mermaid
 flowchart LR
@@ -37,7 +37,7 @@ flowchart LR
 | **`P1`** | `Bartlett_MFP` | Musil et al. (1999) `[1]`；Gemba et al. (2017) `[29]` | [`input_kraken.env`](../../simulation/kraken/input_kraken.env) 简正波本征求解 + 多频非相干线性模糊度表面寻峰 | `0`（零训练物理评估） | `0`（波束域投影匹配） | — | `17 s` (`S1`) / `~11 min` (`mel-64` 含缓存构建) |
 | **`P1`** | `LFDMFP` | Song et al. (*Remote Sensing* 2024) `[21]` | 有序邻近频点对（$0 < \Delta f \le 25\text{ Hz}$）差频互谱与差频拷贝场内积寻峰 | `0`（零训练物理评估） | `0`（波束域差频匹配） | — | `18 s` (`S1`) / `~11 min` (`mel-64`) |
 | **`P2a`** | `niu_Classifier` | Niu et al. (*JASA* 2017) `[2]` | 复幅值根号压缩 + 展平 `LayerNorm` 三层前馈 MLP + $K=64$ 离散锚点概率期望 | `1.35M` / `3.87M` | `149.8k` | `False` | `~44 s` |
-| **`P2b`** | `complex_FreqResNet_LD` | Ge et al. (*Applied Acoustics* 2022) **LD-TL `[31]`** | 物理双流多尺度复残差编码器 + $K=64$ 高斯软标签分布 `KLDivLoss` 引导期望读出 | `112.1k` / `112.1k` | `111.9k` | `False` | `~65 s` |
+| **`P2b`** | `complex_FreqResNet_LD` | Ge et al. (*JASA* 2022) **LD-TL `[31]`** | 物理双流多尺度复残差编码器 + $K=64$ 高斯软标签分布 `KLDivLoss` 引导期望读出 | `112.1k` / `112.1k` | `111.9k` | `False` | `~65 s` |
 | **`P3`** | `aca_ResConformer` | Vo et al. (2025) **ACA-Net `[25]`**；Yan et al. (*JASA* 2026) `[34]` | 对角对数能量（含可学习逐频 AGC）+ 软白化实值余弦/正弦相位双流 + 2 层频域 Conformer | `156.4k` / `156.5k` | `156.4k` | `False` | `~53 s` |
 | **`P4`** | `mtcl_Net` | Zhao et al. (*Remote Sensing* 2026) **MTCL-Net `[35]`** | 物理双流复残差编码器 + $\mathbb{S}^{63}$ 超球面投影头 + 批内连续物理距离亲和度 KL 对比正则 | `116.4k` / `116.4k` | `116.1k` | `False` | `~66 s` |
 
@@ -284,8 +284,10 @@ $$
    - **已知精确海区环境 + 高信噪比窄带线谱 + 零训练样本**：直接调用 [`mfp/main.py`](../../scripts/network_training/mfp/main.py) 运行 **`LFDMFP`** 或 **`Bartlett_MFP`**（`Q1` 零训练即达 `89.6 m MAE`、去偏 `RMSE 33.7–54.5 m`）。
    - **宽带未知源 + 剧烈海底斜坡跨航段外推**：**`aca_ResConformer`（`P3`）** 的逐频自适应 `AGC` + 频域 `Conformer` 跨频干涉建模在 `Q4` 展现出不可替代的抗水深失配优势（`70.0 m MAE`）。
    - **高稳定性窄带跟踪与流形正则**：**`mtcl_Net`（`P4`）** 的连续距离核对比损失显著收敛种子方差（`±1.3 m`）与近场误差（`27.2 m`）。
-3. **下一阶段（`Phase R2+`）高确定性融合方向**：
-   - **三合一架构合成**：保留 `complex_FreqResNet` 的 `[E, F]` 物理双流复残差编码器（保住正向远场垂直孔径分辨力），在瓶颈层串联 `aca_ResConformer` 的**保留空间维或分组池化频域 Conformer 模块**（注入全局宽带波导不变量条纹注意力），并在训练端同时挂载 **`mtcl_Net` 连续距离对比正则 + `GaussianLabelDistributionHead` 软标签分布读出头**，有望在不引入仿真预训练的前提下将四象限全工况 `MAE` 同步压入 `65–85 m` 区间。
+3. **下一阶段（`Phase R2+ / R3`）高确定性演进路线**：
+   - **① 三合一架构合成（空间孔径保留 + 频域注意力 + 软标签与对比复合正则）**：保留 `complex_FreqResNet` 的 `[E, F]` 物理双流复残差编码器（维持正向远场垂直孔径模态分辨力），在瓶颈层串联 `aca_ResConformer` 的**保留空间维或分组池化频域 Conformer 模块**（结合逐频可学习 `AGC` 注入全局宽带波导不变量条纹建模），并在训练端同时挂载 **`mtcl_Net` 连续距离对比正则 + `GaussianLabelDistributionHead` 高斯软标签分布读出头**，在不引入外部仿真数据的前提下将四象限全工况 `MAE` 同步压入 `65–85 m` 区间。
+   - **② 稠密频谱波导不变量伸缩增广与双时间孔径门控（`Phase R2+`）**：鉴于 `mel-64` 存储的是间隔 `8–17 Hz` 的离散 `1 Hz` DFT 切片（直接对稀疏切片插值会混叠非相邻复相位），在 `data_processing` 阶段对完整 `1 Hz` 稠密 FFT 频谱执行频率比例重采样 $f' = (1 + \eta)f$（$\eta \in [-0.05, +0.05]$）后再抽取目标频点（对标波导不变量关系 $\Delta r / r \approx \beta \Delta f / f - \gamma \Delta D / D$ `[8, 11, 18]`，在物理层面模拟 $\Delta D / D \approx \pm 7\%$ 的海底斜坡摄动）；同时引入短窗 `S1`（远场高速段抗简正波运动模糊）与长窗 `W9`（宽带协方差平滑收敛）双时间孔径自适应门控（对标 `[26]`）。
+   - **③ 多水深 KRAKEN 物理声场预训练库与两级迁移（`Phase R3`）**：面向单航段实测无法在信息论上彻底解耦 $(r, D)$ 轨迹耦合的物理边界（对标 `[7, 24, 30, 31, 32]`），基于 [`simulation/kraken/input_kraken.env`](../../simulation/kraken/input_kraken.env) 与实测声速剖面，在 `haiqin` 上扫描水深 $D \in [175, 225]\text{ m}$、声源深度 $z_s \in [9, 60]\text{ m}$、沉积层声速摄动 $\pm 30\text{ m/s}$ 与阵列倾角 $\pm 1.5^\circ$，导出符合 [`input_contract.py`](../../scripts/data_processing/input_contract.py) 契约的合成 `SCM` / `RBD` HDF5 预训练库，系统验证“多水深仿真预训练 $\to$ S5 单侧微调 $\to$ 跨侧盲测”对跨 CPA 斜坡系统偏置的消除能力（注：`Origindata/` 当前仅含 `RangeEventS59` 距离真值文本而无 S59 原始声学波形 `.mat` 文件，后续若补充 S59 波形可直接按同一契约接入跨域评测）。
 
 ---
 

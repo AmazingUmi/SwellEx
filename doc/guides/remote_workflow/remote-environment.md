@@ -1,21 +1,21 @@
-# Frozen Environment and Remote Run Files
+# 冻结环境与远程运行目录
 
-The dispatcher snapshots local source (`scripts/`, `simulation/`, `doc/`, and root project files) and executes on `haiqin` without modifying the remote checkout or `Origindata/`.
+调度器会对本地源码（`scripts/`、`simulation/`、`doc/` 及项目根目录文件）制作快照，并在远程主机 `haiqin` 上隔离执行，不修改远程代码检出目录或原始数据目录 `Origindata/`。
 
-## Configured Paths and Runtime
+## 配置路径与运行时
 
-| TOML parameter | Bundled value | Role |
+| TOML 参数 | 内置默认值 | 作用 |
 |---|---|---|
-| `remote.repository` | `/mnt/SDD/project/SwellEx` | Existing remote checkout providing `Origindata` |
-| `remote.workspace` | `/mnt/SDD/project/SwellEx_validation` | Isolated runs, uv environments, and dataset cache |
-| `remote.base_python` | `/home/yiyang-lu/miniforge3/envs/pytorch/bin/python` | Bootstrap interpreter for `uv` |
-| `remote.uv` | `/mnt/SDD/project/SwellEx_validation/runtime_profile/tools/uv-0.12.19/uv-x86_64-unknown-linux-gnu/uv` | Locked `uv` binary |
+| `remote.repository` | `/mnt/SDD/project/SwellEx` | 提供 `Origindata` 的远程既有检出目录 |
+| `remote.workspace` | `/mnt/SDD/project/SwellEx_validation` | 存放隔离运行目录、`uv` 环境与数据集缓存的工作区 |
+| `remote.base_python` | `/home/yiyang-lu/miniforge3/envs/pytorch/bin/python` | 引导 `uv` 的基础 Python 解释器 |
+| `remote.uv` | `/mnt/SDD/project/SwellEx_validation/runtime_profile/tools/uv-0.12.19/uv-x86_64-unknown-linux-gnu/uv` | 锁定版本的 `uv` 可执行文件 |
 
-Remote execution uses Linux x86-64, Python 3.14, and PyTorch CUDA 12.8 wheels via `uv run --frozen` with `UV_PROJECT_ENVIRONMENT` under `environments/<uv_lock_sha256>/.venv`. Update `pyproject.toml` and `uv.lock` together. Each run writes `environment.json` with exact OS, GPU, interpreter, and package hashes.
+远程端基于 Linux x86-64、Python 3.14 与 PyTorch CUDA 12.8 预编译轮子，通过 `uv run --frozen` 执行，并将 `UV_PROJECT_ENVIRONMENT` 指向 `environments/<uv_lock_sha256>/.venv`。修改依赖时必须同步更新 `pyproject.toml` 与 `uv.lock`。每次运行都会生成 `environment.json`，完整记录操作系统、GPU、解释器及依赖包哈希。
 
-## Manual Commands in a Frozen Run
+## 在冻结运行目录中手动执行命令
 
-Inspect `output/data/<run_id>/request.json` (`config.remote.workspace`) and `environment.json` (`uv_environment`), then enter the snapshot on `haiqin`:
+先查看本地 `output/data/<run_id>/request.json`（获取 `config.remote.workspace`）与 `environment.json`（获取 `uv_environment`），随后登录 `haiqin` 进入对应的源码快照目录：
 
 ```bash
 ssh haiqin
@@ -24,14 +24,14 @@ export SWELLEX_PYTHON='<uv_environment>/bin/python'
 cd "$SWELLEX_RUN/project"
 ```
 
-Use `"$SWELLEX_PYTHON"` for manual [neural](../network_training/neural-cli.md#manual-train-and-predict), [GRNN](../network_training/grnn-cli.md#manual-build-and-predict), or [plotting](result-visualization.md#render-manually-on-haiqin) commands; retrieve manual outputs separately.
+使用 `"$SWELLEX_PYTHON"` 可手动执行[神经网络训练与预测](../network_training/neural-cli.md#手动训练与预测)、[GRNN 构建与预测](../network_training/grnn-cli.md#手动构建与预测)（以及 `scripts/network_training/mfp/main.py` 简正波匹配场评估）或[重新绘图](result-visualization.md#在-haiqin-上手动重新绘图)命令；手动生成的产物需另行同步回本地。
 
-## Source Snapshot, Cache, and Validation
+## 源码快照、缓存与验证阶段
 
-| Path under `remote.workspace` | Contents |
+| `remote.workspace` 下的路径 | 内容说明 |
 |---|---|
-| `runs/<run_id>/project/` | Frozen source, symlink to `Origindata`, and intermediate `outputs/` |
-| `runs/<run_id>/{logs,reports,export}/` | Command logs, phase reports, and staged `export/{data,figure}/` |
-| `datasets/<METHOD>/<cache_key>/` | Per-method hash-verified HDF5 cache (`Datasets/<name>_<12hex_fingerprint>/`) and `provenance.json` |
+| `runs/<run_id>/project/` | 冻结的源码快照、指向 `Origindata` 的符号链接，以及中间产物目录 `outputs/` |
+| `runs/<run_id>/{logs,reports,export}/` | 命令执行日志、各阶段验证报告，以及待回传的暂存目录 `export/{data,figure}/` |
+| `datasets/<METHOD>/<cache_key>/` | 按特征方法隔离且经哈希校验的 HDF5 缓存（`Datasets/<name>_<12hex_fingerprint>/`）与溯源文件 `provenance.json` |
 
-Per-method dataset cache reuse requires matching generation/validation code, method-scoped config (`[rbd]` and `ctd_file` do not pollute `SCM`, `[scm]` does not pollute `RBD`, and `[mfp]` does not pollute HDF5 cache keys), `uv.lock`, package versions, and raw-file SHA256 hashes (CTD files are required and hashed only when `RBD` is active). Validation phases cover `Quick` (runtime, model forward/backward, loaders, GRNN, MFP, workflow/plot tests), `Numerical` (feature math oracles), `HDF5` (finite values, physical axes, pair order, split separation), and route/cross-method checks.
+按特征方法（`RBD` / `SCM`）复用数据集缓存时，必须严格匹配数据生成与验证源码、方法专属配置（`[rbd]` 与 `ctd_file` 不污染 `SCM` 缓存键，`[scm]` 不污染 `RBD` 缓存键，`[mfp]` 不污染任何 HDF5 缓存键）、`uv.lock`、依赖包版本以及原始数据文件 SHA256 哈希（仅在启用 `RBD` 时要求并校验 CTD 文件哈希）。验证流水线依次覆盖 `Quick`（运行时环境、模型前向/反向传播、数据加载器、GRNN、MFP 及工作流/绘图测试）、`Numerical`（特征提取数学基准校验）、`HDF5`（有限数值、物理坐标轴、阵元对顺序、训练/测试划分隔离）以及单方法/跨方法一致性检查。

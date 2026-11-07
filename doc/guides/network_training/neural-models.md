@@ -1,26 +1,28 @@
-# Trainable Model Architecture
+# 模型架构与回归契约
 
-The shared neural runtime (`scripts/network_training/neural/`) registers eight trainable neural families per route (`RBD` unprefixed; `SCM` prefixed with `scm_`) taking `[batch, 2, rows, frequency]` `(real, imag)` tensors (`GRNN` and physics-based `Bartlett_MFP` / `LFDMFP` stay outside trainable registries):
+`base_pack` 包含三大模型族（共 11 种架构）：统一神经网络运行时（`scripts/network_training/neural/`）在每条特征路线（`RBD` 无前缀，`SCM` 带 `scm_` 前缀）下注册 8 种可训练神经架构，接收 `[batch, 2, rows, frequency]` 的 `(real, imag)` 张量；独立核回归 `GRNN`（`scripts/network_training/grnn/`）与基于物理简正波的匹配场评估器 `Bartlett_MFP` / `LFDMFP`（`scripts/network_training/mfp/`）则保持在可训练模型注册表之外，通过 `catalog.py:FAMILY_BY_ARCHITECTURE` 统一编排：
 
-| Shell `--network` | Base registry name | `DATASET_INPUT_NORM` & structure |
+| Shell `--network` | 基础注册名 | `DATASET_INPUT_NORM` 与核心结构 |
 |---|---|---|
-| `complex_CNN` | `complex_cnn_range` | `True` (optional per-sample real/imag z-score, `correction=1`, floor `1e-6`); 4 two-kernel complex conv blocks (`c,2c,4c,4c`, strides `(1,2),(2,2),(2,2),(1,2)`, `c=16`, separate real/imag BatchNorm + `ComplexModReLU`), magnitude `AdaptiveAvgPool2d((1, 1))`, `Linear -> ReLU -> Dropout(0.15) -> Linear` (`125.2k` params) |
-| `complex_FreqResNet` | `complex_freq_resnet_range` | `False` (raw physical complex input); dual-stream `[E, F]` coordinate stems (`SCM` unpacks `P = E*(E+1)//2` into `_complex_sqrt_compress` multi-baseline cross-spectra `{0,1,2,4,8}` + linear/sqrt Toeplitz lag interferogram `0..E-1`; `RBD` builds wavefield + multi-baseline cross-spectra `{1,2,4}` + Toeplitz lag interferogram); two 4-stage `ComplexMultiScaleResBlock` backbones (`strides (1,1),(2,2),(2,2),(1,2)`, `3x3 + 1x5 + 1x1` shortcut), magnitude `AdaptiveAvgPool2d((1, 1))`, scalar MLP head (`108.0k` / `107.8k` params) |
-| `complex_FreqResNet_LD` | `complex_freq_resnet_ld_range` | `False`; dual-stream multi-scale complex residual encoder paired with shared `GaussianLabelDistributionHead` (`heads.py`: $K = 64$ anchors on `[-2.2, +2.2]`, soft Gaussian target $\sigma_{\text{LD}} = 0.12$, `KLDivLoss` auxiliary objective + probability-weighted expected range readout; `112.1k` / `111.9k` params) |
-| `niu_Classifier` | `niu_classifier_range` | `False` (raw physical complex input); `complex_sqrt_compress` + flattened 3-layer feedforward classifier (`Linear -> LayerNorm -> GELU -> Dropout`, widths `128 -> 128 -> 64` at `c=16`) + `GaussianLabelDistributionHead` ($K = 64$, $\sigma_{\text{cls}} = 0.08$, $\lambda_{\text{KL}} = 0.15$; `1.35M` on `SCM F=22`, `3.87M` on `SCM F=64`, `149.8k` on `RBD F=22`) |
-| `aca_ResConformer` | `aca_res_conformer_range` | `False`; real-valued log-power stream with learnable per-frequency AGC + GCC-PHAT soft-whitened real phase stream (`3` `Conv2d` residual blocks per stream), spatially pooled into `2` lightweight frequency-axis Conformer blocks (`Macaron FFN + 4-head MHSA + depthwise Conv1d`) and attention pooling (`156.4k`–`156.5k` params) |
-| `mtcl_Net` | `mtcl_net_range` | `False`; dual-stream complex residual encoder with scalar regression head + 2-layer $\ell_2$-normalized projection head ($\mathbb{S}^{63}$) trained jointly with stateless batch-wise continuous position-aware contrastive KL loss ($\tau_r = 0.08\text{ km}$, $\tau_f = 0.15$, $\lambda_{\text{cl}} = 0.25$; `116.4k` / `116.1k` params) |
-| `ResNet18` / `ResNet50` | `resnet18_range` / `resnet50_range` | `True` (optional per-sample real/imag z-score); `torchvision` ResNet (`weights=None`) with `Conv2d(2,64,3,stride=(1,2),padding=1)`, `maxpool=Identity`, and `Dropout(0.15) -> Linear(in_features, 1)` (`11.17M` / `23.50M` params) |
+| `complex_CNN` | `complex_cnn_range` | `True`（默认开启单样本实/虚部 z-score，`correction=1`，标准差下限 `1e-6`）；4 个双核复数卷积块（通道 `c,2c,4c,4c`，步幅 `(1,2),(2,2),(2,2),(1,2)`，`c=16`，实/虚部独立 BatchNorm + `ComplexModReLU`），模长 `AdaptiveAvgPool2d((1, 1))`，接 `Linear -> ReLU -> Dropout(0.15) -> Linear`（约 `125.2k` 参数） |
+| `complex_FreqResNet` | `complex_freq_resnet_range` | `False`（保留原始物理复数输入）；双流 `[E, F]` 坐标前端（`SCM` 将 `P = E*(E+1)//2` 解包为 `_complex_sqrt_compress` 多基线互谱 `{0,1,2,4,8}` 流与线性/幅值平方根 Toeplitz 空间滞后干涉谱 `0..E-1` 流；`RBD` 构建复声场 + 多基线互谱 `{1,2,4}` 流与 Toeplitz 滞后干涉流），经两个 4 阶段 `ComplexMultiScaleResBlock` 主干（步幅 `(1,1),(2,2),(2,2),(1,2)`，并行 `3x3 + 1x5` 分支与 `1x1` 残差捷径）、模长全局平均池化与标量 MLP 回归头（`SCM` `108.0k` / `RBD` `107.8k` 参数） |
+| `complex_FreqResNet_LD` | `complex_freq_resnet_ld_range` | `False`；复用双流多尺度复数残差编码器，输出端替换为共享 `GaussianLabelDistributionHead`（`heads.py`：归一化区间 `[-2.2, +2.2]` 上均匀划分 $K = 64$ 个距离锚点，高斯软标签标准差 $\sigma_{\text{LD}} = 0.12$，通过 `forward_with_aux` / `auxiliary_loss` 施加 `KLDivLoss` 辅助损失并输出概率加权期望距离；`112.1k` / `111.9k` 参数） |
+| `niu_Classifier` | `niu_classifier_range` | `False`（保留原始物理复数输入）；复数幅值平方根压缩 `complex_sqrt_compress` + 展平的 3 层前馈分类主干（`Linear -> LayerNorm -> GELU -> Dropout`，`c=16` 时宽度 `128 -> 128 -> 64`）+ `GaussianLabelDistributionHead`（$K = 64$，$\sigma_{\text{cls}} = 0.08$，$\lambda_{\text{KL}} = 0.15$；`SCM F=22` 为 `1.35M`、`SCM F=64` 为 `3.87M`、`RBD F=22` 为 `149.8k` 参数） |
+| `aca_ResConformer` | `aca_res_conformer_range` | `False`；带可学习逐频点自动增益控制（AGC）的对数功率实值流 + GCC-PHAT 软白化相位实值流（每流 `3` 个 `Conv2d` 残差块），沿空间维池化后输入 `2` 层轻量级频率轴 Conformer 块（`Macaron FFN + 4-head MHSA + depthwise Conv1d`）与注意力池化回归头（`156.4k`–`156.5k` 参数） |
+| `mtcl_Net` | `mtcl_net_range` | `False`；双流复数残差编码器同时连接标量回归头与 2 层 $\ell_2$ 归一化超球面投影头（$\mathbb{S}^{63}$），通过无状态 `forward_with_aux` / `auxiliary_loss` 联合优化主回归损失与批次内连续距离感知对比 KL 损失（温度 $\tau_r = 0.08\text{ km}$，$\tau_f = 0.15$，权重 $\lambda_{\text{cl}} = 0.25$；`116.4k` / `116.1k` 参数） |
+| `ResNet18` / `ResNet50` | `resnet18_range` / `resnet50_range` | `True`（默认开启单样本实/虚部 z-score）；基于 `torchvision` ResNet（`weights=None`），首层替换为 `Conv2d(2,64,3,stride=(1,2),padding=1)` 且 `maxpool=Identity`，输出头为 `Dropout(0.15) -> Linear(in_features, 1)`（`11.17M` / `23.50M` 参数） |
 
-Complex convolution applies `(Wr + jWi)*(xr + jxi) = (Wr*xr - Wi*xi) + j(Wr*xi + Wi*xr)`. Training (`neural/training.py`, `neural/training_utils.py`) optimizes `SmoothL1Loss` (plus `model.auxiliary_loss(aux, y_norm, y_km)` when `forward_with_aux` is implemented) via AdamW with cosine LR decay and gradient norm clipping `clip_grad_norm_(max_norm=5.0)`. Physics-based `Bartlett_MFP` and `LFDMFP` (`scripts/network_training/mfp/`) solve normal-mode `.env` boundary-value problems without trainable parameters. Retired models (`real_CNN`, scalable/MoE, joint-input) live under [`archive/`](../../../archive/README.md).
+- **复数算子与静态归一化契约**：复数卷积遵循 $(W_r + jW_i)(x_r + jx_i) = (W_r x_r - W_i x_i) + j(W_r x_i + W_i x_r)$。每个神经模型类显式声明 `DATASET_INPUT_NORM: bool`，由 `neural/model.py` 通过 `ast` 静态解析以决定数据集是否执行单样本归一化。
+- **训练目标与无状态辅助损失**：训练循环（`neural/training.py`、`neural/training_utils.py`）使用 AdamW、余弦退火学习率与梯度范数裁剪 `clip_grad_norm_(max_norm=5.0)` 最小化主回归 `SmoothL1Loss`；若模型实现了无状态钩子 `forward_with_aux(x) -> (pred_norm, aux)` 与 `auxiliary_loss(aux, y_norm, y_km)`（如 `complex_FreqResNet_LD`、`niu_Classifier`、`mtcl_Net`），训练器自动累加辅助损失。
+- **非迭代模型族与退役归档**：`GRNN`（见 [GRNN 方法说明](grnn-method.md)）与基于 `.env` 简正波边值问题求解的物理匹配场 `Bartlett_MFP` / `LFDMFP`（`scripts/network_training/mfp/`）均无梯度优化参数，通过 `build`/`predict` 运行。已退役模型（`ELM`、`real_CNN`、多尺度/MoE 及联合特征包）归档于 [`archive/`](../../../archive/README.md)。
 
-## Regression Output Contract
+## 回归输出契约
 
-All trainable models output normalized `[batch, 1]` predictions:
+所有可训练神经模型均输出归一化后的 `[batch, 1]` 距离预测值：
 
 ```text
 y_norm = (y_range_km - train_mean_km) / train_std_km
 pred_range_km = pred_norm * train_std_km + train_mean_km
 ```
 
-Population mean and SD (`train_std_km` floored to `1.0` if `< 1e-6` or nonfinite) are fitted strictly on optimizer-training labels and persisted in checkpoints. Evaluation metrics (MAE, RMSE) are always reported in km.
+总体均值 `train_mean_km` 与总体标准差 `train_std_km`（若 `< 1e-6` 或非有限则回退为 `1.0`）严格仅在进入优化器的训练集标签上拟合，并随检查点持久化保存。验证集与测试集评估指标（MAE、RMSE、MAPE）始终还原至物理距离空间（km）计算并报告。

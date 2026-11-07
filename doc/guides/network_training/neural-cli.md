@@ -1,10 +1,10 @@
-# Neural Training and Prediction
+# 神经网络与匹配场训练及预测 CLI
 
-Direct **base-pack** Python CLI reference (automated runs use `run.sh` in [remote validation](../remote_workflow/run-and-validate.md)).
+本文档提供 `base_pack` 下 Python 训练与预测 CLI 的直接调用参考（自动化实验与验证请使用 [远程运行与验证](../remote_workflow/run-and-validate.md) 中的 `./scripts/run.sh`）。
 
-## Manual Train and Predict
+## 手动训练与预测
 
-[Enter a frozen run](../remote_workflow/remote-environment.md#manual-commands-in-a-frozen-run) on `haiqin` and select a dataset from `report.json`:
+在 `haiqin` 上 [在冻结运行目录中手动执行命令](../remote_workflow/remote-environment.md#在冻结运行目录中手动执行命令)，并从 `report.json` 中选择目标数据集目录名：
 
 ```bash
 NEURAL_OUTPUT='outputs/manual_results/rbd-complex-cnn'
@@ -17,42 +17,42 @@ NEURAL_OUTPUT='outputs/manual_results/rbd-complex-cnn'
   --checkpoint '<path_to_best_checkpoint>' --output-dir "$NEURAL_OUTPUT"
 ```
 
-One entry, `scripts/network_training/neural/main.py {train,predict}`, with a required `--method`; `--model` must belong to it:
+可训练神经网络共享单一入口 `scripts/network_training/neural/main.py {train,predict}`，`--method` 为必填项且 `--model` 必须属于对应特征路线：
 
-| `--method` | `--model` choices (registry names in `scripts/network_training/catalog.py`) | Default `--output-dir` |
+| `--method` | `--model` 可选值（`scripts/network_training/catalog.py` 注册名） | 默认 `--output-dir` |
 |---|---|---|
 | `RBD` | `complex_cnn_range`, `complex_freq_resnet_range`, `resnet18_range`, `resnet50_range`, `niu_classifier_range`, `complex_freq_resnet_ld_range`, `aca_res_conformer_range`, `mtcl_net_range` | `outputs/networks_results/RBD` |
 | `SCM` | `scm_complex_cnn_range`, `scm_complex_freq_resnet_range`, `scm_resnet18_range`, `scm_resnet50_range`, `scm_niu_classifier_range`, `scm_complex_freq_resnet_ld_range`, `scm_aca_res_conformer_range`, `scm_mtcl_net_range` | `outputs/networks_results/SCM` |
 
-Shared CLI options: `--method`, `--data DATASET` (under `outputs/Datasets/` or path; `predict` reads `*_test.h5`), `--model MODEL`, `--device` (default CUDA if available), `--output-dir`, `--batch-size` (CLI default `16` train / `32` predict; workflow TOML `64`), and `--num-workers` (`0`).
+公用 CLI 参数：`--method`、`--data DATASET`（`outputs/Datasets/` 下的数据集名或路径，支持单快拍及含 `num_snapshots_per_segment` / `snapshot_overlap_count` 的多快拍数据集；`predict` 默认读取 `*_test.h5`）、`--model MODEL`、`--device`（可用时默认 `cuda`）、`--output-dir`、`--batch-size`（CLI 默认训练 `16` / 预测 `32`；工作流 TOML 默认 `64`）与 `--num-workers`（`0`）。
 
-## Train Options
+## 训练选项（`train`）
 
-| Option | Default | Meaning |
+| 选项 | 默认值 | 说明 |
 |---|---|---|
-| `--train-data GLOB ...` / `--val-data GLOB ...` | `*_train.h5` / auto | Validation order: `--val-data` → `*_val.h5` → `--val-split-mode` holdout (`--val-fraction`, default `0.25`) |
-| `--val-split-mode` / `--val-gap-s` | `random` / `0.0` | `random` seeded holdout, `blocked` chronological trailing holdout, or `periodic_blocked` multi-segment interior holdout (retaining track endpoints) with temporal buffer `>= val_gap_s` (s) |
-| `--epochs N` / `--seed N` | `100` / `2026` | Fresh or additional resume epochs; split seed (`0..2**32-1`) |
-| `--lr` / `--weight-decay` | `3e-4` / `1e-4` | AdamW hyperparameters |
-| `--base-channels` / `--dropout` | `16` / `0.15` | Fresh CNN width; fresh dropout in `[0, 1)` |
-| `--loss-space` / `--huber-beta` | `normalized` / `0.5` | `normalized` or `km` SmoothL1 (workflow TOML uses `km`); MAE/RMSE always reported in km |
-| `--no-input-norm` | Off | Disable per-sample real/imag normalization (architectures declaring `DATASET_INPUT_NORM = False`—`complex_FreqResNet`, `niu_Classifier`, `complex_FreqResNet_LD`, `aca_ResConformer`, `mtcl_Net`—always enforce `input_normalized_per_sample = False`) |
-| `--no-resume` / `--resume-checkpoint PATH` | Off / auto | Start fresh or resume a specific checkpoint (mutually exclusive) |
+| `--train-data GLOB ...` / `--val-data GLOB ...` | `*_train.h5` / 自动 | 验证集解析优先级：显式 `--val-data` → 数据集目录下的 `*_val.h5` → 按 `--val-split-mode` 从训练集切分（比例 `--val-fraction`，默认 `0.25`） |
+| `--val-split-mode` / `--val-gap-s` | `random` / `0.0` | 支持 `random`（固定种子随机留出）、`blocked`（时序末尾整块留出）或 `periodic_blocked`（保留航迹首尾端点、在内部均匀切出多段验证块），并按时间隔离带剔除验证块两侧间隔 `< val_gap_s`（秒）的训练样本以防止多快拍/滑动窗口重叠泄漏 |
+| `--epochs N` / `--seed N` | `100` / `2026` | 全新训练轮数或断点续训追加轮数；划分与训练随机种子（`0..2**32-1`） |
+| `--lr` / `--weight-decay` | `3e-4` / `1e-4` | AdamW 学习率与权重衰减 |
+| `--base-channels` / `--dropout` | `16` / `0.15` | 复数/卷积主干基础通道宽度 `c`；Dropout 比例（`[0, 1)`） |
+| `--loss-space` / `--huber-beta` | `normalized` / `0.5` | 在 `normalized` 或 `km` 空间计算主回归 SmoothL1 损失（工作流 TOML 使用 `km`）；验证与测试的 MAE/RMSE 始终以 km 报告 |
+| `--no-input-norm` | 关闭 | 禁用单样本实/虚部 z-score 归一化（声明 `DATASET_INPUT_NORM = False` 的 5 种物理保留架构——`complex_FreqResNet`、`complex_FreqResNet_LD`、`niu_Classifier`、`aca_ResConformer`、`mtcl_Net`——始终强制 `input_normalized_per_sample = False`） |
+| `--no-resume` / `--resume-checkpoint PATH` | 关闭 / 自动 | 强制从头训练或从指定检查点续训（二者互斥） |
 
-## Predict Options, Resume, and Checkpoint Lookup
+## 预测选项、断点续训与检查点查找
 
-`predict` accepts `--input-data GLOB ...` (default `*_test.h5`), `--checkpoint PATH`, `--predictions-csv PATH`, `--plot-path PATH` (`.pdf`), `--no-plot`, and `--print-first N` (`10`); custom `--predictions-csv` and `--plot-path` filenames still receive a `_MMDD_HHMMSS` suffix.
+`predict` 支持 `--input-data GLOB ...`（默认 `*_test.h5`）、`--checkpoint PATH`、`--predictions-csv PATH`、`--plot-path PATH`（`.pdf`）、`--no-plot` 与 `--print-first N`（默认 `10`）；自定义 `--predictions-csv` 与 `--plot-path` 文件名仍会自动追加 `_MMDD_HHMMSS` 时间戳后缀。
 
-- **Automatic lookup**: `train` (without `--no-resume`) checks `<dataset>_last.pt` then latest-mtime `MMDD_HHMMSS` `last` file via `network_training/common/paths.py:latest_time_suffixed_path` (starting fresh if none exists); `predict` checks `<dataset>_best.pt` then latest-mtime `best` file. Explicit missing paths fail.
-- **Resume contract**: Restores weights, config, target statistics, loss settings, optimizer state, and history after verifying `method`, `model_name`, `dataset_name`, `input_normalized_per_sample`, `input_signature`, `split_mode` (`random` / `blocked` / `periodic_blocked` or explicit validation paths), `val_gap_s`, split indices, and seed (for `random`). Each `train` call starts a fresh cosine LR decay from `--lr` to `0` over `--epochs`.
+- **自动查找规则**：`train`（未设 `--no-resume` 时）优先检查 `<dataset>_last.pt`，否则通过 `network_training/common/paths.py:latest_time_suffixed_path` 选择修改时间最新的 `MMDD_HHMMSS` `last` 检查点（若均不存在则从头训练）；`predict` 优先检查 `<dataset>_best.pt`，否则选择最新 `best` 检查点。显式传入不存在的路径将直接报错。
+- **续训校验契约**：恢复模型权重、配置 dataclass、目标距离均值/标准差、损失参数、优化器状态与训练历史前，严格校验 `method`、`model_name`、`dataset_name`、`input_normalized_per_sample`、`input_signature`、`split_mode`（`random` / `blocked` / `periodic_blocked` 或显式验证集路径）、`val_gap_s`、训练/验证样本索引及随机种子。每次调用 `train` 均在新增的 `--epochs` 上重新执行从 `--lr` 到 `0` 的余弦退火学习率调度。
 
-## Remote Artifacts and Local Delivery
+## 远端产物与本地回收路径
 
-Under `outputs/networks_results/<METHOD>/<model>/`: `train_outputs/<dataset>_{best,last,history}_MMDD_HHMMSS.{pt,json}` and `test_outputs/<dataset>_predictions_MMDD_HHMMSS.csv` (`sample,source_segment_idx,window_center_s,pred_range_km,true_range_km,abs_error_km`, plus `<dataset>_range_prediction_MMDD_HHMMSS.pdf` unless `--no-plot`). Automated `fetch` delivers CSVs/histories/logs to `output/data/<run_id>/` and PDFs to `output/figure/<run_id>/`.
+在 `outputs/networks_results/<METHOD>/<model>/` 下生成：`train_outputs/<dataset>_{best,last,history}_MMDD_HHMMSS.{pt,json}` 与 `test_outputs/<dataset>_predictions_MMDD_HHMMSS.csv`（列为 `sample,source_segment_idx,window_center_s,pred_range_km,true_range_km,abs_error_km`，未指定 `--no-plot` 时同时生成 `<dataset>_range_prediction_MMDD_HHMMSS.pdf`）。自动化工作流 `fetch` 将 CSV、训练历史 JSON 与日志回收至本地 `output/data/<run_id>/`，将 PDF 图像回收至 `output/figure/<run_id>/`。
 
-## Physics-Based MFP CLI (`Bartlett_MFP` and `LFDMFP`)
+## 基于物理简正波的匹配场 CLI（`Bartlett_MFP` 与 `LFDMFP`）
 
-Normal-mode matched-field evaluators share the same HDF5 `input_signature` and timestamped prediction CSV/PDF export contracts via `scripts/network_training/mfp/main.py {build,predict}`:
+简正波匹配场处理器通过 `scripts/network_training/mfp/main.py {build,predict}` 共享完全相同的 HDF5 物理 `input_signature` 校验与带时间戳的预测 CSV/PDF 导出契约：
 
 ```bash
 MFP_OUTPUT='outputs/manual_results/scm-lfdmfp'
@@ -65,4 +65,4 @@ MFP_OUTPUT='outputs/manual_results/scm-lfdmfp'
   --device cuda --output-dir "$MFP_OUTPUT"
 ```
 
-`build` accepts `--processor {bartlett,lfdmfp}`, `--env-file` (`simulation/kraken/input_kraken.env`), `--range-{min,max,step}-km` (`0.50` / `2.50` / `0.005`), `--depth-{min,max,step}-m` (`4.0` / `100.0` / `2.0`), `--lfd-max-delta-freq-hz` (`25.0`), and `--points-per-wavelength` (`20.0`), writing `reference_outputs/<dataset>_reference_MMDD_HHMMSS.pt` and `<dataset>_mfp_summary_MMDD_HHMMSS.json` under `outputs/networks_results/<METHOD>/{rbd,scm}_{bartlett_mfp,lfdmfp}_range/`.
+`build` 支持 `--processor {bartlett,lfdmfp}`、`--env-file`（默认 `simulation/kraken/input_kraken.env`）、`--range-{min,max,step}-km`（`0.50` / `2.50` / `0.005`）、`--depth-{min,max,step}-m`（`4.0` / `100.0` / `2.0`）、`--lfd-max-delta-freq-hz`（`25.0`）与 `--points-per-wavelength`（`20.0`），在 `outputs/networks_results/<METHOD>/{rbd,scm}_{bartlett_mfp,lfdmfp}_range/` 下输出拷贝场参考库 `reference_outputs/<dataset>_reference_MMDD_HHMMSS.pt` 与摘要 `<dataset>_mfp_summary_MMDD_HHMMSS.json`。

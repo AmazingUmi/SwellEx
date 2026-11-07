@@ -1,49 +1,50 @@
-# Documentation Index
+# 文档导航索引
 
-Module guides under `guides/` mirror the three functional layers under `scripts/` (`data_processing/`, `network_training/`, `remote_workflow/`). Quick-start commands live in the root [README](../README.md) and [remote validation](guides/remote_workflow/run-and-validate.md); decoupled Colab/local notebooks live in [01_data_processing_cpu.ipynb](../notebooks/01_data_processing_cpu.ipynb) and [02_network_training_gpu.ipynb](../notebooks/02_network_training_gpu.ipynb).
+`guides/` 目录下的技术指南与 `scripts/` 下的三层架构（`data_processing/`、`network_training/`、`remote_workflow/`）严格一一对应。常用启动命令见仓库根目录 [README](../README.md) 与[远端运行与验证指南](guides/remote_workflow/run-and-validate.md)；解耦的 Colab/本地交互式 Notebook 位于 [01_data_processing_cpu.ipynb](../notebooks/01_data_processing_cpu.ipynb) 与 [02_network_training_gpu.ipynb](../notebooks/02_network_training_gpu.ipynb)。
 
-- **Verified results & scientific boundaries**: [project-progress.md](project-progress.md)
-- **Experiment reports & roadmap**: [report/README.md](report/README.md)
-- **Reference literature**: [papers_reference/README.md](papers_reference/README.md) ([papers.xlsx](papers_reference/papers.xlsx))
+- **已验证实验结果与科学解释边界**：[project-progress.md](project-progress.md)
+- **专题实验报告索引**：[report/README.md](report/README.md)（[`01-scm-multisnapshot-report.md`](report/01-scm-multisnapshot-report.md)、[`02-academic-baselines-comparison-report.md`](report/02-academic-baselines-comparison-report.md)）
+- **下一阶段研发任务书（Phase R2+）**：[next-stage-task-spec.md](next-stage-task-spec.md)
+- **参考文献汇编与方法综述**：[papers_reference/README.md](papers_reference/README.md)（配套表格 [papers.xlsx](papers_reference/papers.xlsx)）
 
-## Experiment Pack
+## 实验包
 
-Only `base_pack` is active: generation (`scripts/data_processing/`), loaders and models (`scripts/network_training/`), and SSH workflow dispatch/plotting (`scripts/remote_workflow/`). Select it via `./scripts/run.sh base_pack ...`. Workflow run and dataset-cache manifests record `pack` identity (`status` and `fetch` reject cross-pack or pre-cleanup 13/15-model runs), while neural checkpoints, GRNN references, and MFP references enforce `method`, model, normalization, and `input_signature` contracts.
+当前仓库仅激活 `base_pack` 实验包，涵盖特征生成（`scripts/data_processing/`）、模型加载与训练评估（`scripts/network_training/`）以及 SSH 远端工作流调度与绘图（`scripts/remote_workflow/`），统一通过 `./scripts/run.sh base_pack ...` 调用。工作流运行清单与数据集缓存清单均记录 `pack` 身份标识（`status` 与 `fetch` 拒绝跨包运行或清理前的 13/15 模型旧运行），神经网络检查点、GRNN 参考库与 MFP 参考库均强制校验 `method`、模型标识、归一化标志与 `input_signature` 契约。
 
-| Pack | Feature selections | Networks | Per-method / total | Data processing | Network training | Remote workflow |
+| 实验包 | 特征通道 | 支持模型架构 | 单通道 / 总槽位数 | 数据处理指南 | 网络训练指南 | 远程工作流指南 |
 |---|---|---|---|---|---|---|
-| `base_pack` | `RBD`, `SCM` | `complex_CNN`, `complex_FreqResNet`, `ResNet18`, `ResNet50`, `niu_Classifier`, `complex_FreqResNet_LD`, `aca_ResConformer`, `mtcl_Net`, `GRNN`, `Bartlett_MFP`, `LFDMFP` | 11 / 22 | [HDF5 & splits](guides/data_processing/hdf5-datasets-and-splits.md) | [Neural](guides/network_training/neural-models.md), [GRNN](guides/network_training/grnn-method.md) | [Commands](guides/remote_workflow/run-and-validate.md), [defaults](guides/remote_workflow/workflow-config.md) |
+| `base_pack` | `RBD`, `SCM` | `complex_CNN`, `complex_FreqResNet`, `ResNet18`, `ResNet50`, `niu_Classifier`, `complex_FreqResNet_LD`, `aca_ResConformer`, `mtcl_Net`, `GRNN`, `Bartlett_MFP`, `LFDMFP` | 11 / 22 | [HDF5 与数据切分](guides/data_processing/hdf5-datasets-and-splits.md) | [神经架构](guides/network_training/neural-models.md)、[GRNN 方法](guides/network_training/grnn-method.md) | [运行与验证](guides/remote_workflow/run-and-validate.md)、[默认配置](guides/remote_workflow/workflow-config.md) |
 
-`base_pack` trains independent neural regressors per feature route (`RBD` element vectors, `SCM` `i<=j` pairs), builds standalone `GRNN` kernel references, and evaluates normal-mode `Bartlett_MFP` / `LFDMFP` ambiguity surfaces from `.env` profiles. Compare runs only under matched splits, feature selections, and seeds. The ELM feature, `real_CNN`, joint-feature, data-scale and MoE experiments (code, documents and results) are archived: see the [archive index](../archive/README.md).
+`base_pack` 按特征通道独立训练神经网络回归器（`RBD` 为阵元波束响应向量，`SCM` 为 `i<=j` 上三角互谱对），独立构建 `GRNN` 高斯核回归参考库，并基于 `.env` 简正波剖面评估 `Bartlett_MFP` / `LFDMFP` 模糊度表面。跨模型对比须固定相同的数据集切分、频点选择与随机种子。ELM 特征、`real_CNN`、联合特征、数据规模与 MoE 系列实验（含代码、文档与结果）已全部归档，详见[归档索引](../archive/README.md)。
 
-## Data Processing
+## 数据处理
 
-| Topic | Guide |
+| 主题 | 指南文档 |
 |---|---|
-| Raw inputs, HDF5 schema, feature math, windows, frequencies, and splits | [HDF5 datasets and split strategies](guides/data_processing/hdf5-datasets-and-splits.md) |
-| Bartlett peak selection, sidelobe rejection, and `/rbd` diagnostics | [RBD multipath peak detection](guides/data_processing/rbd-multipath-detection.md) |
+| 原始海试输入、HDF5 结构、特征数学定义、时间窗、频点选择与训练/测试切分 | [HDF5 数据集与切分策略](guides/data_processing/hdf5-datasets-and-splits.md) |
+| Bartlett 波束峰值搜索、旁瓣抑制与 `/rbd` 诊断字段 | [RBD 多途波束峰值检测](guides/data_processing/rbd-multipath-detection.md) |
 
-## Network Training
+## 网络训练
 
-| Topic | Guide |
+| 主题 | 指南文档 |
 |---|---|
-| Three-layer code boundaries, `DatasetBundle` contract, and adding models/loaders | [Python extension guide](guides/network_training/extension-guide.md) |
-| Complex CNN, ResNet regressors, and target normalization | [Trainable model architecture](guides/network_training/neural-models.md) |
-| Direct neural `train` / `predict` CLI, checkpoints, and resume | [Neural training and prediction](guides/network_training/neural-cli.md) |
-| Two-route flattened features, Gaussian kernel math, and sigma CV | [Feature representations and GRNN](guides/network_training/grnn-method.md) |
-| Direct GRNN `build` / `predict` CLI and reference artifacts | [GRNN CLI](guides/network_training/grnn-cli.md) |
+| 三层代码边界、`DatasetBundle` 契约及新增模型/加载器规范 | [Python 扩展指南](guides/network_training/extension-guide.md) |
+| 复值/实值神经网络架构、输出头范式与目标距离归一化 | [可训练神经网络架构](guides/network_training/neural-models.md) |
+| 神经网络 `train` / `predict` CLI、检查点校验与断点续训 | [神经网络训练与预测 CLI](guides/network_training/neural-cli.md) |
+| 双通道特征展平规则、高斯核回归数学原理与平滑因子交叉验证 | [RBD/SCM 特征表征与 GRNN 回归](guides/network_training/grnn-method.md) |
+| GRNN `build` / `predict` CLI 与参考库导出产物 | [GRNN 构建与预测 CLI](guides/network_training/grnn-cli.md) |
 
-## Remote Workflow
+## 远程工作流
 
-| Topic | Guide |
+| 主题 | 指南文档 |
 |---|---|
-| `run.sh` commands, filters, run IDs, `status`/`fetch`, and `local-grnn` | [Run models and validation on haiqin](guides/remote_workflow/run-and-validate.md) |
-| Workflow TOML parameters | [Workflow configuration defaults](guides/remote_workflow/workflow-config.md) |
-| Source snapshot, `haiqin` paths, frozen `uv`/CUDA runtime, and dataset cache | [Frozen environment and remote run files](guides/remote_workflow/remote-environment.md) |
-| Delivered `output/{data,figure}/` layout (retired results under `archive/output/`), PDF plots, and manual re-rendering | [Result figures and manual plotting](guides/remote_workflow/result-visualization.md) |
+| `run.sh` 调度命令、筛选器、运行 ID、`status`/`fetch` 与 `local-grnn` | [在 haiqin 上运行模型与验证](guides/remote_workflow/run-and-validate.md) |
+| 工作流 TOML 预设与全量参数说明 | [工作流配置默认值](guides/remote_workflow/workflow-config.md) |
+| 源码快照、`haiqin` 路径约定、冻结 `uv`/CUDA 运行时与数据集缓存 | [冻结环境与远端运行目录](guides/remote_workflow/remote-environment.md) |
+| 本地 `output/{data,figure}/` 交付布局、PDF 评估图与远端手动重绘 | [结果可视化与手动重绘](guides/remote_workflow/result-visualization.md) |
 
-## Documentation Rules
+## 文档维护规范
 
-- Keep one authority per topic inside its matching layer under `guides/` (`data_processing`, `network_training`, `remote_workflow`); link shared contracts instead of repeating tables.
-- Distinguish `run.sh` workflow defaults from direct Python CLI defaults.
-- Preserve each document's language; keep run logs in `output/data/` rather than design guides.
+- 每个技术主题在 `guides/` 对应架构层（`data_processing`、`network_training`、`remote_workflow`）内保持单一权威文档，跨层共享契约通过链接引用而非重复抄录表格。
+- 明确区分 `run.sh` 工作流默认参数与底层 Python CLI 直接调用时的默认参数。
+- 全仓文档统一采用规范中文表述；具体运行日志与指标保存在 `output/data/` 与 `doc/report/` 中，不混入模块设计指南。

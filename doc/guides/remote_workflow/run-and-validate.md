@@ -1,38 +1,39 @@
-# Run Models and Validation on haiqin
+# 在 haiqin 上运行模型与验证流水线
 
-## Common Commands
+## 常用命令
 
-Run from the **local project root**. `scripts/run.sh` invokes standard-library `scripts/remote_workflow/run.py` (`pack_cli.py`, `packs.py`), snapshots local source, executes inside the [frozen CUDA environment](remote-environment.md) on `haiqin`, survives terminal disconnection, and delivers verified outputs on completion.
+所有命令均在**本地项目根目录**下执行。`scripts/run.sh` 调用仅依赖 Python 标准库的 `scripts/remote_workflow/run.py`（配合 `pack_cli.py` 与 `packs.py`），自动打包本地源码快照，在 `haiqin` 的[冻结 CUDA 环境](remote-environment.md)中按 `neural`、`grnn`、`mfp` 三族分派执行；后台任务不受本地终端断开影响，并在完成后自动校验、回传结果产物。
 
-| Task | Command |
+| 任务 | 命令 |
 |---|---|
-| Run all 22 `base_pack` models (`train_before`) | `./scripts/run.sh base_pack --preset train_before` |
-| Run selected methods / networks | `./scripts/run.sh base_pack --preset train_before --method SCM --network complex_FreqResNet_LD mtcl_Net` |
-| Check status / fetch results of a run | `./scripts/run.sh base_pack status --run 'RUN_ID'` / `./scripts/run.sh base_pack fetch --run 'RUN_ID'` |
-| Inspect syntax without launching work | `./scripts/run.sh base_pack --help` |
+| 运行 `base_pack` 全部 22 个模型槽位（`train_before`） | `./scripts/run.sh base_pack --preset train_before` |
+| 按指定特征方法与网络架构子集运行 | `./scripts/run.sh base_pack --preset train_before --method SCM --network complex_FreqResNet_LD mtcl_Net` |
+| 使用独立协议配置运行指定架构 | `./scripts/run.sh base_pack --config scripts/remote_workflow/presets/complex_freq_resnet/before_pblock_gap60.toml --method SCM --network complex_FreqResNet_LD` |
+| 查询运行状态 / 拉取运行结果 | `./scripts/run.sh base_pack status --run 'RUN_ID'` / `./scripts/run.sh base_pack fetch --run 'RUN_ID'` |
+| 仅查看命令行语法而不启动任务 | `./scripts/run.sh base_pack --help` |
 
-Pass only `base_pack` and `RUN_ID` to `status`/`fetch` (plus `--config PATH` only if `remote.host`/`remote.workspace` was overridden). Manual `fetch` retrieves currently available exports once without blocking.
+执行 `status` 或 `fetch` 时仅需传入 `base_pack` 与 `RUN_ID`（仅当覆盖了 `remote.host` 或 `remote.workspace` 时才需附带 `--config PATH`）。手动执行 `fetch` 会单次拉取当前已生成的导出产物，不会阻塞等待。
 
-## Experiment Parameters
+## 实验参数
 
 ```text
 ./scripts/run.sh base_pack [--preset PRESET | --config PATH] [--method METHOD ...] [--network NETWORK ...] [--no-cache]
 ```
 
-| Parameter | Default | Values and purpose |
+| 参数 | 默认值 | 可选值与用途 |
 |---|---|---|
-| `PACK` | Required | `base_pack` (the only active pack; see [archive](../../../archive/README.md)) |
-| `--preset` | `full` | `full`, `train_before`, or `train_after` (`scripts/remote_workflow/presets/<preset>.toml`) |
-| `--method` | `experiment.methods` | `1..N` unique values from `RBD`, `SCM` (generates and validates only selected methods on demand) |
-| `--network` | `experiment.networks` | `1..N` unique values from `complex_CNN`, `complex_FreqResNet`, `ResNet18`, `ResNet50`, `niu_Classifier`, `complex_FreqResNet_LD`, `aca_ResConformer`, `mtcl_Net`, `GRNN`, `Bartlett_MFP`, `LFDMFP` |
-| `--config PATH` | Preset TOML | Complete custom or study TOML (e.g., `scripts/remote_workflow/presets/{scm_multisnapshot,complex_freq_resnet,academic_baselines}/...`, mutually exclusive with `--preset`; unknown/missing fields fail); see [configuration defaults](workflow-config.md) |
-| `--no-cache` | Off | Force fresh HDF5 generation instead of reusing verified cached datasets |
+| `PACK` | 必填 | `base_pack`（当前唯一启用的实验包；历史包见[归档目录](../../../archive/README.md)） |
+| `--preset` | `full` | `full`、`train_before` 或 `train_after`（对应 `scripts/remote_workflow/presets/<preset>.toml`，与 `--config` 互斥） |
+| `--config PATH` | 预设 TOML | 完整的自定义或专题实验 TOML 路径（如 `scripts/remote_workflow/presets/{scm_multisnapshot,complex_freq_resnet,academic_baselines}/...`，与 `--preset` 互斥；存在未知或缺失字段时直接报错）；详见[默认配置说明](workflow-config.md) |
+| `--method` | `experiment.methods` | 从 `RBD`、`SCM` 中选择 `1..N` 个不重复项（仅按需生成并校验所选特征方法的数据集） |
+| `--network` | `experiment.networks` | 从 11 种注册架构中选择 `1..N` 个不重复项：8 个神经网络架构（`complex_CNN`、`complex_FreqResNet`、`ResNet18`、`ResNet50`、`niu_Classifier`、`complex_FreqResNet_LD`、`aca_ResConformer`、`mtcl_Net`）、`GRNN` 以及 2 个简正波匹配场评估器（`Bartlett_MFP`、`LFDMFP`） |
+| `--no-cache` | 关闭 | 强制重新生成 HDF5 特征数据集，不复用已校验的远程缓存 |
 
-For a fast pipeline smoke test, copy `presets/full.toml`, set `dataset.segment_end_s = 59.0` and `training.epochs = 1`, and pass `--config` to `validate` (`range_overlap` requires spanning closest approach, so `0–59 s` is invalid there).
+若需快速执行流水线冒烟测试，可复制 `presets/full.toml`，将 `dataset.segment_end_s = 59.0` 且 `training.epochs = 1`，再通过 `--config` 传给 `validate`（注意 `range_overlap` 要求时间段跨越最近通过点 CPA，因此 `0–59 s` 不能用于 `range_overlap`）。
 
-## Task ID, Status, and Fetch
+## 任务 ID、状态码与结果回传
 
-Experiment and validation launches print `Run:` with a descriptive ID (pack tag `base`; multi-item subsets join canonical names with `+`, and full sets use `all`):
+启动实验或验证任务时会打印 `Run:` 及描述性运行 ID（包标识为 `base`；多选子集使用 `+` 拼接规范名称，全选则标记为 `all`）：
 
 ```text
 UTC_timestamp-pack-split-method-network-8hex
@@ -40,25 +41,25 @@ UTC_timestamp-pack-split-method-network-8hex
 20261013T120000Z-base-after-all-GRNN-a1b2c3d4
 ```
 
-Runs recorded before the cleanup (15-model plan with ELM and `real_CNN`, or other pack tags) are historical evidence: active `status`/`fetch`/visualization validate against the active 22-model `base_pack` catalog (and `selected` subsets recorded in `report.json`) and reject unregistered legacy models.
+架构清理前记录的历史运行（含 ELM 与 `real_CNN` 的 13/15 模型方案或其他实验包标签）仅作历史留档：当前的 `status`、`fetch` 与可视化流程均严格对照 `base_pack` 现行 11 种架构 / 22 个模型槽位目录（以及 `report.json` 中记录的 `selected` 子集）进行校验，并拒绝未注册的旧模型。
 
-| Status | Exit code | Meaning |
+| 状态 | 退出码 | 含义 |
 |---|---:|---|
-| `STARTING` / `WAITING_FOR_RESOURCE` / `RUNNING` / `EXPORTING` | `2` | Active or queued behind the remote GPU lock |
-| `PASS` | `0` | Pipeline completed |
-| `FAIL` | `1` | Failed; run `fetch` to inspect `report.json` and `logs/` |
+| `STARTING` / `WAITING_FOR_RESOURCE` / `RUNNING` / `EXPORTING` | `2` | 正在运行，或在远程 GPU 锁队列中等待 |
+| `PASS` | `0` | 流水线全部阶段成功完成 |
+| `FAIL` | `1` | 运行失败；可执行 `fetch` 拉取并检查 `report.json` 与 `logs/` |
 
-## Maintenance Commands
+## 维护命令
 
-| Command | Scope and options |
+| 命令 | 适用范围与选项 |
 |---|---|
-| `check` | Preflight SSH, remote paths, `Origindata`, and `uv` (`--config` optional; skips CUDA execution) |
-| `validate` | `--suite smoke` (default), `quick`, or `experiment`; accepts `--preset`/`--config` and `--no-cache` (`smoke` keeps configured intervals/epochs) |
-| `status` / `fetch` | Requires `--run RUN_ID`; verifies retrieved files via `rsync` checksums and manifest SHA256 |
-| `local-grnn` | `base_pack` only (`scripts/remote_workflow/local_grnn.py`): foreground local CPU `range_overlap` GRNN (`--method RBD\|SCM`, `--python PATH` for any local Python 3.11+ env with `numpy`/`scipy`/`h5py`/`torch`/`matplotlib` since `pyproject.toml` locks `uv` to Linux x86-64, `--preset train_before\|train_after` or `--config PATH`, optional `--data PATH`, `--output-root PATH`, `--no-plot`); see [standalone GRNN](../network_training/grnn-cli.md) |
+| `check` | 预检 SSH 连通性、远程目录、`Origindata` 与 `uv` 环境（可选传 `--config`；不执行 CUDA 训练） |
+| `validate` | 支持 `--suite smoke`（默认）、`quick` 或 `experiment`；可配合 `--preset`/`--config` 与 `--no-cache`（`smoke` 保持配置文件设定的时间段与训练轮数） |
+| `status` / `fetch` | 需指定 `--run RUN_ID`；通过 `rsync` 校验和及清单文件 SHA256 严格验证回传文件 |
+| `local-grnn` | 仅限 `base_pack`（`scripts/remote_workflow/local_grnn.py`）：在本地 CPU 前台运行 `range_overlap` GRNN（支持 `--method RBD\|SCM`、通过 `--python PATH` 指定装有 `numpy`/`scipy`/`h5py`/`torch`/`matplotlib` 的本地 Python 3.11+ 解释器以绕过 `pyproject.toml` 对 Linux x86-64 `uv` 环境的锁定、指定 `--preset train_before\|train_after` 或 `--config PATH`，以及可选的 `--data PATH`、`--output-root PATH`、`--no-plot`）；详见[独立 GRNN 指南](../network_training/grnn-cli.md) |
 
-## Results and Offline Comparison
+## 结果目录与离线汇总对比
 
-- `output/data/<run_id>/`: `report.json`, `request.json`, `manifest.json`, `logs/`, CSVs/histories, and `delivery-verification.json` (archived studies live under `archive/output/`).
-- `output/figure/<run_id>/`: Rendered PDFs (see [result visualization](result-visualization.md)). Raw HDF5, neural checkpoints, GRNN references, and MFP references stay on `haiqin`.
-- Merge saved local `base_pack` run summaries offline without SSH via `python3 -B -m scripts.remote_workflow.compare_results [--input-dir output/data] [--output-dir output/data/comparison]` (`compare_results` enforces the active 22-model catalog, so pass an `--input-dir` excluding pre-cleanup 13/15-model runs `8574007c` and `a7b8f27d`).
+- `output/data/<run_id>/`：包含 `report.json`、`request.json`、`manifest.json`、`logs/`、预测 CSV / 训练历史 JSON 以及 `delivery-verification.json`（已归档专题实验位于 `archive/output/` 下）。
+- `output/figure/<run_id>/`：渲染生成的 PDF 图表（详见[结果可视化](result-visualization.md)）。原始 HDF5 数据集、神经网络检查点、GRNN 参考库与 MFP 拷贝场参考文件均保留在 `haiqin` 上。
+- 无需 SSH 即可在本地离线合并多次 `base_pack` 运行的指标汇总：`python3 -B -m scripts.remote_workflow.compare_results [--input-dir output/data] [--output-dir output/data/comparison]`（`compare_results` 强制校验现行 22 模型目录，因此传入的 `--input-dir` 需排除清理前的 13/15 模型旧运行 `8574007c` 与 `a7b8f27d`）。
