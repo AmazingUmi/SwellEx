@@ -9,9 +9,10 @@ from pathlib import Path
 
 import torch
 from torch import nn
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Subset
 
 from scripts.network_training.common.h5_utils import resolve_h5_paths
+from .data import DatasetBundle
 from .training_utils import (
     resolve_resume_checkpoint,
     run_epoch,
@@ -28,11 +29,48 @@ from scripts.network_training.common.paths import (
 )
 
 
-def train(args: argparse.Namespace, bindings: MethodBindings) -> None:
+def subsample_train_bundle(bundle: DatasetBundle, stride: int) -> DatasetBundle:
+    """Deterministically subsample post-split training windows while preserving endpoints and validation split."""
+    if type(stride) is not int or stride < 1:
+        raise ValueError("train_subsample_stride must be a positive integer.")
+    if stride == 1:
+        return bundle
+    if len(bundle.train_idx) < 1:
+        raise ValueError("Cannot subsample an empty training split.")
+
+    ordered = sorted(
+        bundle.train_idx,
+        key=lambda idx: (bundle.dataset.window_center_s[idx], idx),
+    )
+    sub_idx = ordered[::stride]
+    if ordered[-1] != sub_idx[-1]:
+        sub_idx.append(ordered[-1])
+    sub_labels = torch.tensor(
+        [bundle.dataset.labels[i] for i in sub_idx],
+        dtype=torch.float32,
+    ).view(-1, 1)
+    return DatasetBundle(
+        dataset=bundle.dataset,
+        train_dataset=Subset(bundle.dataset, sub_idx),
+        val_dataset=bundle.val_dataset,
+        train_idx=sub_idx,
+        val_idx=bundle.val_idx,
+        train_labels=sub_labels,
+        input_shape=bundle.input_shape,
+        split_mode=bundle.split_mode,
+        source_paths=bundle.source_paths,
+        input_signature=bundle.input_signature,
+    )
+
+
+def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, object]:
     if args.no_resume and args.resume_checkpoint is not None:
         raise ValueError("--no-resume and --resume-checkpoint are mutually exclusive.")
     if args.epochs <= 0 or args.batch_size <= 0 or args.num_workers < 0:
         raise ValueError("epochs/batch_size must be positive and num_workers nonnegative.")
+    train_subsample_stride = getattr(args, "train_subsample_stride", 1)
+    if type(train_subsample_stride) is not int or train_subsample_stride < 1:
+        raise ValueError("train_subsample_stride must be a positive integer.")
     if not math.isfinite(args.val_fraction) or not 0 < args.val_fraction < 1:
         raise ValueError("val_fraction must be finite and strictly between 0 and 1.")
     val_split_mode = getattr(args, "val_split_mode", "random")
@@ -137,10 +175,14 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> None:
             normalize_input=input_normalized,
             split_mode=split_mode,
         )
+    data_bundle = subsample_train_bundle(data_bundle, train_subsample_stride)
     input_shape = data_bundle.input_shape
     if resume_checkpoint is not None:
         require_matching_input_signature(resume_checkpoint["input_signature"],
                                          data_bundle.input_signature, "Resume checkpoint/data")
+        ckpt_stride = resume_checkpoint.get("train_subsample_stride", 1)
+        if ckpt_stride != train_subsample_stride:
+            raise ValueError("Resume data split differs from checkpoint: train_subsample_stride.")
         for key, actual in (("train_indices", data_bundle.train_idx),
                             ("val_indices", data_bundle.val_idx),
                             ("split_mode", data_bundle.split_mode), ("seed", args.seed)):
@@ -166,10 +208,15 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> None:
                 f"{loss_space} (CLI requested {args.loss_space})"
             )
 
+    drop_last = (
+        len(data_bundle.train_dataset) > args.batch_size
+        and len(data_bundle.train_dataset) % args.batch_size == 1
+    )
     train_loader = DataLoader(
         data_bundle.train_dataset,
         batch_size=args.batch_size,
         shuffle=True,
+        drop_last=drop_last,
         num_workers=args.num_workers,
         pin_memory=torch.cuda.is_available(),
     )
@@ -236,6 +283,7 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> None:
     best_path = with_time_suffix(output_dir / f"{dataset_name}_best.pt", run_suffix)
     last_path = with_time_suffix(output_dir / f"{dataset_name}_last.pt", run_suffix)
     history_path = with_time_suffix(output_dir / f"{dataset_name}_history.json", run_suffix)
+    summary_path = with_time_suffix(output_dir / f"{dataset_name}_summary.json", run_suffix)
     actual_best_path = best_path
     if resume_checkpoint is not None:
         actual_best_path = Path(resume_checkpoint["best_checkpoint_path"])
@@ -251,7 +299,7 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> None:
     print(f"Source files: {len(source_paths)}")
     print(f"Dataset: {args.data}")
     print(f"Model: {model_name}")
-    print(f"Train/val samples: {train_count}/{val_count}")
+    print(f"Train/val samples: {train_count}/{val_count} (train_subsample_stride={train_subsample_stride})")
     print(f"Input: 2 x {feature_count} x {freq_bins} ({bindings.method})")
     print(f"Target normalization: mean={y_mean:.4f} km, std={y_std:.4f} km")
     print(f"Loss space: {loss_space} (SmoothL1 beta={huber_beta:g})")
@@ -318,6 +366,7 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> None:
             "split_mode": split_mode,
             "val_split_mode": val_split_mode,
             "val_gap_s": val_gap_s,
+            "train_subsample_stride": train_subsample_stride,
             "source_h5_paths": [str(p) for p in source_paths],
             "val_fraction": args.val_fraction,
             "train_indices": data_bundle.train_idx,
@@ -338,5 +387,33 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> None:
         with history_path.open("w", encoding="utf-8") as f:
             json.dump(history, f, indent=2)
 
+    summary: dict[str, object] = {
+        "method": bindings.method,
+        "model_name": model_name,
+        "dataset_name": args.data,
+        "split_mode": split_mode,
+        "val_split_mode": val_split_mode,
+        "val_gap_s": val_gap_s,
+        "val_fraction": float(args.val_fraction),
+        "train_subsample_stride": train_subsample_stride,
+        "train_sample_count": train_count,
+        "val_sample_count": val_count,
+        "drop_last_singleton_tail": drop_last,
+        "target_mean_km": y_mean,
+        "target_std_km": y_std,
+        "loss_space": loss_space,
+        "huber_beta": float(huber_beta),
+        "seed": int(args.seed),
+        "start_epoch": start_epoch,
+        "end_epoch": end_epoch,
+        "best_rmse_km": best_rmse if math.isfinite(best_rmse) else None,
+        "best_checkpoint_path": str(actual_best_path.resolve()),
+        "last_checkpoint_path": str(last_path.resolve()),
+        "history_path": str(history_path.resolve()),
+    }
+    with summary_path.open("w", encoding="utf-8") as f:
+        json.dump(summary, f, indent=2)
+
     print(f"Best checkpoint: {actual_best_path}")
     print(f"Last checkpoint: {last_path}")
+    return summary

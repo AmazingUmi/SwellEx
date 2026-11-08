@@ -35,8 +35,8 @@ class PredictionGridTests(unittest.TestCase):
     def test_full_plan_keeps_each_feature_in_one_row(self):
         models = self.models(model_plan("experiment"))
         self.assertEqual(prediction_grid_layout(models), [
-            [0, 1, 2, 3, 4, 5, 6, 7, 16, 18, 19],
-            [8, 9, 10, 11, 12, 13, 14, 15, 17, 20, 21],
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 20, 22, 23],
+            [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 24, 25],
         ])
 
     def test_smoke_plan_has_a_grnn_for_each_feature(self):
@@ -267,13 +267,13 @@ class ResultsTests(unittest.TestCase):
         return planned
 
     def test_complete_current_and_historical_suite_plans(self):
-        for suite, expected in (("smoke", 4), ("experiment", 22)):
+        for suite, expected in (("smoke", 4), ("experiment", 26)):
             self.report.update(suite=suite, model_plan=model_plan(suite))
             self.populate_plan(model_plan(suite))
             self.save_report()
             self.assertEqual(len(load_run(self.run).models), expected)
             self.assertEqual(sum(bool(model.sigma_search) for model in load_run(self.run).models), 2)
-        for suite, expected in (("smoke", 3), ("experiment", 21)):
+        for suite, expected in (("smoke", 3), ("experiment", 25)):
             self.use_historical_plan(suite)
             self.assertEqual(len(load_run(self.run).models), expected)
             self.report["metrics"].pop()

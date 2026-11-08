@@ -13,6 +13,8 @@ networks = [
     "complex_FreqResNet_LD",
     "aca_ResConformer",
     "mtcl_Net",
+    "complex_FreqResNet_LD_MTCL",
+    "complex_FreqConformer_LD",
     "GRNN",
     "Bartlett_MFP",
     "LFDMFP",

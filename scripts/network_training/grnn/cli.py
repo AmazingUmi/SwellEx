@@ -36,6 +36,30 @@ def default_sigma_candidates() -> list[float]:
     ]
 
 
+def subsample_grnn_bundle(bundle: GrnnFeatureBundle, stride: int) -> GrnnFeatureBundle:
+    """Deterministically subsample GRNN reference windows chronologically while preserving endpoints."""
+    if type(stride) is not int or stride < 1:
+        raise ValueError("--reference-subsample-stride must be a positive integer.")
+    if stride == 1:
+        return bundle
+    if len(bundle.window_center_s) < 1:
+        raise ValueError("Cannot subsample an empty GRNN reference bundle.")
+    ordered = sorted(range(len(bundle.window_center_s)), key=lambda i: (bundle.window_center_s[i], i))
+    sub_idx = ordered[::stride]
+    if ordered[-1] != sub_idx[-1]:
+        sub_idx.append(ordered[-1])
+    idx_tensor = torch.tensor(sub_idx, dtype=torch.long)
+    return GrnnFeatureBundle(
+        x=bundle.x[idx_tensor],
+        y_range_km=bundle.y_range_km[idx_tensor],
+        source_segment_idx=[bundle.source_segment_idx[i] for i in sub_idx],
+        window_center_s=[bundle.window_center_s[i] for i in sub_idx],
+        input_shape=bundle.input_shape,
+        source_paths=bundle.source_paths,
+        input_signature=bundle.input_signature,
+    )
+
+
 def resolve_reference_path(args: argparse.Namespace) -> Path:
     if args.reference is not None:
         path = args.reference
@@ -114,6 +138,10 @@ def load_artifact(path: Path, device: torch.device, *, method: str) -> dict[str,
     count = artifact["reference_sample_count"]
     if type(count) is not int or count <= 0 or tuple(x.shape) != (count, expected_dim):
         raise ValueError("GRNN artifact reference_sample_count/feature_dim disagree with x_reference.")
+    if "reference_subsample_stride" in artifact:
+        stride = artifact["reference_subsample_stride"]
+        if type(stride) is not int or stride < 1:
+            raise ValueError("GRNN artifact reference_subsample_stride must be a positive integer.")
     return artifact
 
 
@@ -216,10 +244,13 @@ def select_sigma_by_cv(
     return float(best["sigma"]), results
 
 
-def build_command(args: argparse.Namespace) -> None:
+def build_command(args: argparse.Namespace) -> dict[str, object]:
     args.method = validate_method(args.method)
     if args.output_dir is None:
         args.output_dir = default_output_dir(args.method)
+    reference_subsample_stride = getattr(args, "reference_subsample_stride", 1)
+    if type(reference_subsample_stride) is not int or reference_subsample_stride < 1:
+        raise ValueError("--reference-subsample-stride must be positive.")
     device = torch.device(args.device)
     train_paths = resolve_h5_paths(
         args.train_data if args.train_data is not None else [dataset_train_glob(args.data)]
@@ -237,6 +268,7 @@ def build_command(args: argparse.Namespace) -> None:
         per_sample_channel_norm=args.per_sample_channel_norm,
         max_samples=args.max_reference_samples,
     )
+    train_bundle = subsample_grnn_bundle(train_bundle, reference_subsample_stride)
 
     sigma = float(args.spread)
     search_results: list[dict[str, float]] = []
@@ -299,6 +331,7 @@ def build_command(args: argparse.Namespace) -> None:
         "input_signature": train_bundle.input_signature,
         "feature_dim": int(train_bundle.x.size(1)),
         "reference_sample_count": int(train_bundle.x.size(0)),
+        "reference_subsample_stride": reference_subsample_stride,
         "source_h5_paths": [str(path) for path in train_bundle.source_paths],
         "per_sample_channel_norm": bool(args.per_sample_channel_norm),
         "sigma_source": sigma_source,
@@ -313,6 +346,25 @@ def build_command(args: argparse.Namespace) -> None:
     reference_path = with_time_suffix(ref_dir / f"{dataset_name}_reference.pt", run_suffix)
     torch.save(artifact, reference_path)
 
+    summary: dict[str, object] = {
+        "artifact_type": artifact["artifact_type"],
+        "method": args.method,
+        "model_name": artifact["method"],
+        "dataset_name": args.data,
+        "input_shape": list(train_bundle.input_shape),
+        "feature_dim": artifact["feature_dim"],
+        "reference_sample_count": artifact["reference_sample_count"],
+        "reference_subsample_stride": reference_subsample_stride,
+        "spread": sigma,
+        "sigma_source": sigma_source,
+        "standardize_input": bool(args.standardize_input),
+        "per_sample_channel_norm": bool(args.per_sample_channel_norm),
+        "reference_path": str(reference_path.resolve()),
+    }
+    summary_path = with_time_suffix(ref_dir / f"{dataset_name}_summary.json", run_suffix)
+    with summary_path.open("w", encoding="utf-8") as f:
+        json.dump(summary, f, indent=2)
+
     if search_results:
         search_path = with_time_suffix(ref_dir / f"{dataset_name}_sigma_search.json", run_suffix)
         with search_path.open("w", encoding="utf-8") as f:
@@ -326,14 +378,16 @@ def build_command(args: argparse.Namespace) -> None:
         f"2 x {feature_count} {feature_axis} x {freq_bins} freq bins "
         f"= {artifact['feature_dim']} GRNN input nodes"
     )
-    print(f"Pattern layer size: {artifact['reference_sample_count']}")
+    print(f"Pattern layer size: {artifact['reference_sample_count']} (stride={reference_subsample_stride})")
     print("Summation layer: 1 weighted S node + 1 unweighted D node")
     print("Output layer: 1 range value in km")
     print(f"Spread sigma: {sigma:g} ({sigma_source})")
     print(f"Feature standardization: {args.standardize_input}")
     print(f"Per-sample channel normalization: {args.per_sample_channel_norm}")
     print(f"Device: {device}")
+    print(f"Wrote GRNN summary: {summary_path}")
     print(f"Wrote reference artifact: {reference_path}")
+    return summary
 
 
 def predict_command(args: argparse.Namespace) -> None:
@@ -440,6 +494,15 @@ def build_parser() -> argparse.ArgumentParser:
     build_parser_.add_argument("--per-sample-channel-norm", action="store_true")
     build_parser_.add_argument("--max-reference-samples", type=int, default=None)
     build_parser_.add_argument("--max-validation-samples", type=int, default=None)
+    build_parser_.add_argument(
+        "--reference-subsample-stride",
+        type=int,
+        default=1,
+        help=(
+            "Deterministic chronological endpoint-preserving subsampling stride "
+            "for reference training windows before sigma selection and fitting."
+        ),
+    )
     build_parser_.set_defaults(func=build_command)
 
     predict_parser = subparsers.add_parser(
@@ -464,35 +527,44 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def validate_arguments(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+def validate_arguments(args: argparse.Namespace, parser: argparse.ArgumentParser | None = None) -> None:
+    def _fail(message: str) -> None:
+        if parser is not None:
+            parser.error(message)
+        raise ValueError(message)
+
     try:
         args.method = validate_method(args.method)
     except ValueError as exc:
-        parser.error(str(exc))
+        _fail(str(exc))
     if args.output_dir is None:
         args.output_dir = default_output_dir(args.method)
     for name in ("batch_size", "max_reference_samples", "max_validation_samples", "max_predict_samples"):
         value = getattr(args, name, None)
         if value is not None and value <= 0:
-            parser.error(f"--{name.replace('_', '-')} must be positive")
+            _fail(f"--{name.replace('_', '-')} must be positive")
     if getattr(args, "print_first", 0) < 0:
-        parser.error("--print-first must be nonnegative")
+        _fail("--print-first must be nonnegative")
     if args.command == "build":
+        stride = getattr(args, "reference_subsample_stride", 1)
+        if type(stride) is not int or stride < 1:
+            _fail("--reference-subsample-stride must be positive.")
         if args.cv_folds < 0 or args.cv_folds == 1:
-            parser.error("--cv-folds must be 0 or at least 2")
+            _fail("--cv-folds must be 0 or at least 2")
         for name, values in (("spread", [args.spread]), ("sigma-candidates", args.sigma_candidates or [])):
             for value in values:
                 try:
                     kernel_scale(value)
                 except ValueError as exc:
-                    parser.error(f"--{name}: {exc}")
+                    _fail(f"--{name}: {exc}")
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = build_parser()
-    if len(sys.argv) == 1:
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv:
         parser.print_help()
         raise SystemExit(2)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     validate_arguments(args, parser)
     args.func(args)

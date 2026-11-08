@@ -17,7 +17,11 @@ if str(PROJECT) not in sys.path:
 
 from scripts.network_training.grnn.bindings import model_name
 from scripts.network_training.mfp.bindings import is_mfp
-from scripts.remote_workflow.config import mfp_config
+from scripts.remote_workflow.config import (
+    grnn_reference_subsample_stride,
+    mfp_config,
+    subsampled_endpoint_count,
+)
 from scripts.remote_workflow.metrics_contract import (
     compute_prediction_metrics,
     parse_prediction_file,
@@ -199,7 +203,8 @@ def run_records(run: Path, sources: dict) -> list[dict]:
                 if len(train) != 1:
                     raise ValueError(f"Ambiguous GRNN reference count: {run}")
                 max_ref = config["grnn"].get("max_reference_samples", 0)
-                count = min(train[0], max_ref) if isinstance(max_ref, int) and max_ref > 0 else train[0]
+                base_count = min(train[0], max_ref) if isinstance(max_ref, int) and max_ref > 0 else train[0]
+                count = subsampled_endpoint_count(base_count, grnn_reference_subsample_stride(config))
             if cv_folds == 0:
                 configured_spread = config["grnn"].get("spread")
                 if configured_spread is not None and not math.isclose(sigma, float(configured_spread), rel_tol=1e-9, abs_tol=1e-12):

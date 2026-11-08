@@ -78,6 +78,14 @@ class ConfigurationTests(unittest.TestCase):
             ("grnn", "cv_folds", 1),
             ("grnn", "sigma_candidates", [0.0]),
             ("grnn", "max_reference_samples", -1),
+            ("training", "train_subsample_stride", 0),
+            ("training", "train_subsample_stride", -2),
+            ("training", "train_subsample_stride", 1.5),
+            ("training", "train_subsample_stride", True),
+            ("grnn", "reference_subsample_stride", 0),
+            ("grnn", "reference_subsample_stride", -1),
+            ("grnn", "reference_subsample_stride", 2.5),
+            ("grnn", "reference_subsample_stride", False),
         ]
         for table, key, value in cases:
             with self.subTest(table=table, key=key, value=value):
@@ -117,6 +125,26 @@ class ConfigurationTests(unittest.TestCase):
             candidate[table][field] = "obsolete"
             with self.subTest(table=table, field=field), self.assertRaises(ValueError):
                 config.validate_config(candidate)
+
+    def test_optional_subsample_strides_and_endpoint_count(self):
+        baseline = valid_config()
+        self.assertEqual(config.train_subsample_stride(baseline), 1)
+        self.assertEqual(config.grnn_reference_subsample_stride(baseline), 1)
+        for stride in (1, 2, 4, 8):
+            candidate = valid_config()
+            candidate["training"]["train_subsample_stride"] = stride
+            candidate["grnn"]["reference_subsample_stride"] = stride
+            validated = config.validate_config(copy.deepcopy(candidate))
+            self.assertEqual(validated, candidate)
+            self.assertEqual(config.train_subsample_stride(validated), stride)
+            self.assertEqual(config.grnn_reference_subsample_stride(validated), stride)
+        self.assertEqual(config.subsampled_endpoint_count(800, 1), 800)
+        self.assertEqual(config.subsampled_endpoint_count(800, 2), 401)
+        self.assertEqual(config.subsampled_endpoint_count(800, 4), 201)
+        self.assertEqual(config.subsampled_endpoint_count(800, 8), 101)
+        self.assertEqual(config.subsampled_endpoint_count(9, 4), 3)
+        self.assertEqual(config.subsampled_endpoint_count(1, 8), 1)
+        self.assertEqual(config.subsampled_endpoint_count(0, 4), 0)
 
     def test_expanded_generation_training_and_grnn_schema_contracts(self):
         cfg = valid_config()

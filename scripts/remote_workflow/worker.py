@@ -24,7 +24,9 @@ from scripts.network_training.mfp.bindings import processor_from_architecture
 from scripts.remote_workflow.config import (
     generation_methods,
     generation_payload,
+    grnn_reference_subsample_stride,
     mfp_config,
+    train_subsample_stride,
     validate_config,
 )
 from scripts.remote_workflow.metrics_contract import (
@@ -568,6 +570,9 @@ class Worker:
         ]
         if not cfg["normalize_input"]:
             train_args.append("--no-input-norm")
+        t_stride = train_subsample_stride(self.config)
+        if t_stride > 1:
+            train_args.extend(["--train-subsample-stride", str(t_stride)])
         self.phase(f"train_{name}", lambda: self.command(f"train_{name}", train_args, v["training_timeout_s"]))
         checkpoints = sorted((output / model / "train_outputs").glob("*_best_*.pt"))
         if len(checkpoints) != 1:
@@ -656,6 +661,9 @@ class Worker:
             build_args.extend(["--max-reference-samples", str(g["max_reference_samples"])])
         if g["max_validation_samples"] > 0:
             build_args.extend(["--max-validation-samples", str(g["max_validation_samples"])])
+        g_stride = grnn_reference_subsample_stride(self.config)
+        if g_stride > 1:
+            build_args.extend(["--reference-subsample-stride", str(g_stride)])
         self.phase(build_name, lambda: self.command(build_name, build_args, v["training_timeout_s"]))
         references = list((output / model / "reference_outputs").glob("*_reference_*.pt"))
         if len(references) != 1:
@@ -859,6 +867,9 @@ class Worker:
         ]
         if not cfg["normalize_input"]:
             resume_args.append("--no-input-norm")
+        t_stride = train_subsample_stride(self.config)
+        if t_stride > 1:
+            resume_args.extend(["--train-subsample-stride", str(t_stride)])
         self.command("checkpoint_resume", resume_args, v["training_timeout_s"])
         import torch
         resumed_paths = list(target.rglob("*_last_*.pt"))

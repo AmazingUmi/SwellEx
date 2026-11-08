@@ -159,7 +159,7 @@ class SelectedWorkerTests(unittest.TestCase):
 
     def test_independent_filters_execute_the_complete_selected_plan(self):
         for method, network, neural_count, grnn_count, mfp_count in (
-            ("SCM", None, 8, 1, 2),
+            ("SCM", None, 10, 1, 2),
             (None, "GRNN", 0, 2, 0),
             (None, "Bartlett_MFP", 0, 0, 2),
         ):
@@ -183,7 +183,7 @@ class SelectedWorkerTests(unittest.TestCase):
         for suite, neural_count, grnn_count, mfp_count, resume_count in (
             ("quick", 0, 0, 0, 0),
             ("smoke", 2, 2, 0, 1),
-            ("experiment", 16, 2, 4, 1),
+            ("experiment", 20, 2, 4, 1),
         ):
             with self.subTest(suite=suite):
                 self.select(suite=suite)
@@ -320,10 +320,78 @@ class SelectedWorkerTests(unittest.TestCase):
         self.assertEqual(train[train.index("--device") + 1], "cuda")
         self.assertEqual(predict[predict.index("--checkpoint") + 1], str(best))
         self.assertEqual(predict[predict.index("--batch-size") + 1], str(self.config["training"]["batch_size"]))
+        self.assertNotIn("--train-subsample-stride", train)
         self.assertIn("--no-plot", predict)
         self.assertFalse(list(output.rglob("*.pdf")))
         self.assertEqual(result["checkpoint"], str(best))
         self.assertEqual(result["mae_km"], 0.25)
+
+    def test_subsample_strides_forwarded_for_neural_and_grnn(self):
+        self.select("SCM", "complex_FreqConformer_LD")
+        self.config["training"]["train_subsample_stride"] = 4
+        self.request["config"] = copy.deepcopy(self.config)
+        self.manifest["config_sha256"] = hashlib.sha256(
+            json.dumps(self.config, sort_keys=True).encode()
+        ).hexdigest()
+        worker.write_json(self.run / "request.json", self.request)
+        worker.write_json(self.run / "manifest.json", self.manifest)
+        instance = self.prepare_operation()
+        model = tasks.resolve_selection("SCM", "complex_FreqConformer_LD")["model"]
+        output = self.project / "outputs/networks_results/SCM" / model
+        best = output / "train_outputs/fixture_best_1008_120000.pt"
+
+        def neural_cmd(name, argv, timeout):
+            if name.startswith("train_"):
+                best.parent.mkdir(parents=True)
+                best.write_bytes(b"checkpoint fixture")
+                history = [
+                    {
+                        "epoch": e,
+                        "train_loss": 0.1,
+                        "val_loss": 0.2,
+                        "train_mae_km": 0.1,
+                        "val_mae_km": 0.2,
+                        "val_rmse_km": 0.3,
+                    }
+                    for e in range(1, self.config["training"]["epochs"] + 1)
+                ]
+                worker.write_json(best.parent / "fixture_history_1008_120000.json", history)
+            else:
+                self.predictions(output / "test_outputs")
+
+        with mock.patch.object(instance, "command", side_effect=neural_cmd) as commands, mock.patch.object(
+            instance, "test_rows", return_value=[(5, 4.5, 2.0)]
+        ):
+            instance.train_predict("SCM", model)
+        train_argv = commands.call_args_list[0].args[1]
+        self.assertEqual(train_argv[train_argv.index("--train-subsample-stride") + 1], "4")
+
+        self.select("SCM", "GRNN")
+        self.config["grnn"]["reference_subsample_stride"] = 8
+        self.request["config"] = copy.deepcopy(self.config)
+        self.manifest["config_sha256"] = hashlib.sha256(
+            json.dumps(self.config, sort_keys=True).encode()
+        ).hexdigest()
+        worker.write_json(self.run / "request.json", self.request)
+        worker.write_json(self.run / "manifest.json", self.manifest)
+        grnn_instance = self.prepare_operation()
+        grnn_model = tasks.resolve_selection("SCM", "GRNN")["model"]
+        grnn_out = self.project / "outputs/networks_results/SCM" / grnn_model
+        reference = grnn_out / "reference_outputs/fixture_reference_1008_120000.pt"
+
+        def grnn_cmd(name, argv, timeout):
+            if name == "grnn_SCM_build":
+                reference.parent.mkdir(parents=True)
+                reference.write_bytes(b"reference fixture")
+            else:
+                self.predictions(grnn_out / "test_outputs")
+
+        with mock.patch.object(grnn_instance, "command", side_effect=grnn_cmd) as grnn_commands, mock.patch.object(
+            grnn_instance, "test_rows", return_value=[(5, 4.5, 2.0)]
+        ):
+            grnn_instance.grnn("SCM")
+        build_argv = grnn_commands.call_args_list[0].args[1]
+        self.assertEqual(build_argv[build_argv.index("--reference-subsample-stride") + 1], "8")
 
     def test_grnn_commands_only_build_and_predict_explicit_reference(self):
         for method in tasks.METHODS:

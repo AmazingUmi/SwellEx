@@ -29,7 +29,7 @@ def valid_config():
 
 
 class PlanTests(unittest.TestCase):
-    def test_all_eight_mappings_follow_the_catalog_naming_rule(self):
+    def test_all_ten_mappings_follow_the_catalog_naming_rule(self):
         # The runtime registry itself is compared in the remote quick validation (workflow.model_registry).
         selections = []
         for method in tasks.METHODS:
@@ -54,7 +54,7 @@ class PlanTests(unittest.TestCase):
                 self.assertEqual(tasks.entry_script(mfp), "scripts/network_training/mfp/main.py")
                 self.assertEqual(tasks.validate_selection(mfp), mfp)
                 selections.append(mfp)
-        self.assertEqual(len({item["model"] for item in selections}), 22)
+        self.assertEqual(len({item["model"] for item in selections}), 26)
 
     def test_noncanonical_and_malformed_selections_rejected(self):
         for method, architecture in (("rbd", "complex_CNN"), ("RBD", "complex_cnn"), ("RBD", "ResNet34"), (None, "ResNet18"), ("SCM", [])):
@@ -70,9 +70,9 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(tasks.model_plan("quick"), [])
         self.assertEqual(tasks.model_plan("smoke"), [tasks.resolve_selection(method, "complex_CNN") for method in tasks.METHODS] + [tasks.resolve_selection(method, "GRNN") for method in tasks.METHODS])
         experiment = tasks.model_plan("experiment")
-        self.assertEqual(len(experiment), 22)
+        self.assertEqual(len(experiment), 26)
         self.assertEqual(experiment[-1], tasks.resolve_selection("SCM", "LFDMFP"))
-        self.assertEqual(len({item["model"] for item in experiment}), 22)
+        self.assertEqual(len({item["model"] for item in experiment}), 26)
         for suite, selection in (("unknown", None), ("selected", None), ("smoke", experiment[0]), ("quick", experiment[0]), ("experiment", experiment[0])):
             with self.subTest(suite=suite), self.assertRaises(ValueError):
                 tasks.model_plan(suite, selection)

@@ -17,15 +17,19 @@ from scripts.network_training.catalog import NEURAL_MODELS, neural_model_name
 from .models.configs import (
     RbdAcaResConformerConfig,
     RbdCnnConfig,
+    RbdFreqConformerLdConfig,
     RbdFreqResNetConfig,
     RbdFreqResNetLdConfig,
+    RbdFreqResNetLdMtclConfig,
     RbdMtclNetConfig,
     RbdNiuClassifierConfig,
     RbdResNetConfig,
     ScmAcaResConformerConfig,
     ScmCnnConfig,
+    ScmFreqConformerLdConfig,
     ScmFreqResNetConfig,
     ScmFreqResNetLdConfig,
+    ScmFreqResNetLdMtclConfig,
     ScmMtclNetConfig,
     ScmNiuClassifierConfig,
     ScmResNetConfig,
@@ -51,6 +55,16 @@ _MODEL_SPECS: dict[str, _ModelSpec] = {
     "complex_FreqResNet_LD": _ModelSpec(".models.complex_freq_resnet_ld", "ComplexFreqResNetLD", False),
     "aca_ResConformer": _ModelSpec(".models.aca_res_conformer", "AcaResConformer", False),
     "mtcl_Net": _ModelSpec(".models.mtcl_net", "MtclNet", False),
+    "complex_FreqResNet_LD_MTCL": _ModelSpec(
+        ".models.complex_freq_resnet_ld_mtcl",
+        "ComplexFreqResNetLDMTCL",
+        False,
+    ),
+    "complex_FreqConformer_LD": _ModelSpec(
+        ".models.complex_freq_conformer_ld",
+        "ComplexFreqConformerLD",
+        False,
+    ),
 }
 _CONFIG_CLASSES: dict[str, dict[str, type]] = {
     "RBD": {
@@ -62,6 +76,8 @@ _CONFIG_CLASSES: dict[str, dict[str, type]] = {
         "complex_FreqResNet_LD": RbdFreqResNetLdConfig,
         "aca_ResConformer": RbdAcaResConformerConfig,
         "mtcl_Net": RbdMtclNetConfig,
+        "complex_FreqResNet_LD_MTCL": RbdFreqResNetLdMtclConfig,
+        "complex_FreqConformer_LD": RbdFreqConformerLdConfig,
     },
     "SCM": {
         "complex_CNN": ScmCnnConfig,
@@ -72,6 +88,8 @@ _CONFIG_CLASSES: dict[str, dict[str, type]] = {
         "complex_FreqResNet_LD": ScmFreqResNetLdConfig,
         "aca_ResConformer": ScmAcaResConformerConfig,
         "mtcl_Net": ScmMtclNetConfig,
+        "complex_FreqResNet_LD_MTCL": ScmFreqResNetLdMtclConfig,
+        "complex_FreqConformer_LD": ScmFreqConformerLdConfig,
     },
 }
 

@@ -27,8 +27,8 @@ from scripts.network_training.common.h5_utils import (
     split_indices,
 )
 from scripts.data_processing.input_contract import read_input_signature
-from scripts.network_training.neural.training import train
-from scripts.network_training.neural.training_utils import run_epoch
+from scripts.network_training.neural.training import subsample_train_bundle, train
+from scripts.network_training.neural.training_utils import run_epoch, target_stats
 
 
 def fixture(path: Path, method: str, *, frequency_offset=0, reverse=False):
@@ -461,6 +461,8 @@ from scripts.network_training.neural.cli import build_parser
 expected = [
     "aca_res_conformer_range",
     "complex_cnn_range",
+    "complex_freq_conformer_ld_range",
+    "complex_freq_resnet_ld_mtcl_range",
     "complex_freq_resnet_ld_range",
     "complex_freq_resnet_range",
     "mtcl_net_range",
@@ -469,6 +471,8 @@ expected = [
     "resnet50_range",
     "scm_aca_res_conformer_range",
     "scm_complex_cnn_range",
+    "scm_complex_freq_conformer_ld_range",
+    "scm_complex_freq_resnet_ld_mtcl_range",
     "scm_complex_freq_resnet_ld_range",
     "scm_complex_freq_resnet_range",
     "scm_mtcl_net_range",
@@ -477,13 +481,15 @@ expected = [
     "scm_resnet50_range",
 ]
 assert sorted(MODEL_REGISTRY) == expected
-assert len(MODEL_REGISTRY) == 16
+assert len(MODEL_REGISTRY) == 20
 assert "resnet18_range" in MODEL_REGISTRY
 assert "complex_freq_resnet_range" in MODEL_REGISTRY
 assert "scm_mtcl_net_range" in MODEL_REGISTRY
+assert "scm_complex_freq_resnet_ld_mtcl_range" in MODEL_REGISTRY
+assert "scm_complex_freq_conformer_ld_range" in MODEL_REGISTRY
 assert "unknown_model" not in MODEL_REGISTRY
 assert list(MODEL_REGISTRY.keys()) == list(MODEL_REGISTRY)
-assert len(models_for("RBD")) == 8 and len(models_for("SCM")) == 8
+assert len(models_for("RBD")) == 10 and len(models_for("SCM")) == 10
 for norm_true in ("complex_cnn_range", "scm_complex_cnn_range", "resnet18_range", "scm_resnet50_range"):
     assert model_uses_dataset_input_norm(norm_true) is True
 for norm_false in (
@@ -497,12 +503,18 @@ for norm_false in (
     "scm_aca_res_conformer_range",
     "mtcl_net_range",
     "scm_mtcl_net_range",
+    "complex_freq_resnet_ld_mtcl_range",
+    "scm_complex_freq_resnet_ld_mtcl_range",
+    "complex_freq_conformer_ld_range",
+    "scm_complex_freq_conformer_ld_range",
 ):
     assert model_uses_dataset_input_norm(norm_false) is False
 build_model_config("resnet18_range", (2, 21, 23))
 build_model_config("scm_complex_freq_resnet_range", (2, 231, 23), base_channels=1)
 build_model_config("scm_aca_res_conformer_range", (2, 231, 64), base_channels=16)
 build_model_config("scm_mtcl_net_range", (2, 231, 64), base_channels=16)
+build_model_config("scm_complex_freq_resnet_ld_mtcl_range", (2, 231, 64), base_channels=16)
+build_model_config("scm_complex_freq_conformer_ld_range", (2, 231, 64), base_channels=16)
 build_parser()
 for deferred in (
     "resnet",
@@ -512,6 +524,8 @@ for deferred in (
     "complex_freq_resnet_ld",
     "aca_res_conformer",
     "mtcl_net",
+    "complex_freq_resnet_ld_mtcl",
+    "complex_freq_conformer_ld",
 ):
     assert f"scripts.network_training.neural.models.{deferred}" not in sys.modules
 
@@ -582,6 +596,261 @@ assert "scripts.network_training.neural.models.resnet" in sys.modules
                 )
                 self.assertTrue(all(np.isfinite(v) for v in stats.values()))
                 self.assertFalse(any(k.startswith("_last") for k in model.__dict__))
+
+    def test_phase_r2_models_frequency_invariance_budgets_and_gradients(self):
+        from scripts.network_training.neural.model import MODEL_REGISTRY, build_model, build_model_config
+
+        arch_cases = (
+            ("RBD", 21, "complex_freq_resnet_ld_mtcl_range", "ComplexFreqResNetLDMTCL"),
+            ("SCM", 231, "scm_complex_freq_resnet_ld_mtcl_range", "ComplexFreqResNetLDMTCL"),
+            ("RBD", 21, "complex_freq_conformer_ld_range", "ComplexFreqConformerLD"),
+            ("SCM", 231, "scm_complex_freq_conformer_ld_range", "ComplexFreqConformerLD"),
+        )
+        for method, spatial_dim, model_name, expected_cls_name in arch_cases:
+            _, reg_cls = MODEL_REGISTRY[model_name]
+            self.assertEqual(reg_cls.__name__, expected_cls_name)
+            self.assertIs(reg_cls.DATASET_INPUT_NORM, False)
+
+            param_counts_by_f: list[int] = []
+            for freq_bins in (5, 22, 64):
+                with self.subTest(method=method, model=model_name, freq_bins=freq_bins):
+                    torch.manual_seed(2026)
+                    cfg = build_model_config(
+                        model_name,
+                        (2, spatial_dim, freq_bins),
+                        base_channels=16,
+                        dropout=0.0,
+                    )
+                    model = build_model(model_name, cfg)
+                    param_count = sum(p.numel() for p in model.parameters())
+                    param_counts_by_f.append(param_count)
+                    self.assertLessEqual(param_count, 180_000)
+
+                    if expected_cls_name == "ComplexFreqConformerLD":
+                        self.assertGreaterEqual(param_count, 135_000)
+                        self.assertLessEqual(param_count, 175_000)
+                        self.assertTrue(hasattr(model, "striation_gate"))
+                        self.assertAlmostEqual(float(model.striation_gate.detach().item()), 0.0, places=9)
+
+                    model.train()
+                    x = torch.randn(4, 2, spatial_dim, freq_bins, requires_grad=True)
+                    pred_plain = model(x)
+                    self.assertEqual(tuple(pred_plain.shape), (4, 1))
+                    self.assertTrue(bool(torch.isfinite(pred_plain).all()))
+
+                    model.zero_grad(set_to_none=True)
+                    x_aux = torch.randn(4, 2, spatial_dim, freq_bins, requires_grad=True)
+                    pred_aux, aux = model.forward_with_aux(x_aux)
+                    self.assertEqual(tuple(pred_aux.shape), (4, 1))
+                    self.assertTrue(bool(torch.isfinite(pred_aux).all()))
+                    self.assertIn("logits", aux)
+                    self.assertIn("proj", aux)
+                    y_norm = torch.tensor([[-1.1], [-0.3], [0.4], [1.2]], dtype=torch.float32)
+                    y_km = torch.tensor([[0.9], [1.3], [1.7], [2.1]], dtype=torch.float32)
+                    aux_loss = model.auxiliary_loss(aux, y_norm, y_km)
+                    self.assertTrue(bool(torch.isfinite(aux_loss).all()))
+                    total_loss = nn.functional.smooth_l1_loss(pred_aux, y_norm, beta=0.5) + aux_loss
+                    total_loss.backward()
+                    self.assertIsNotNone(x_aux.grad)
+                    self.assertTrue(bool(torch.isfinite(x_aux.grad).all()))
+                    for p_name, param in model.named_parameters():
+                        if param.requires_grad:
+                            self.assertIsNotNone(param.grad, f"Missing gradient on {model_name}.{p_name}")
+                            self.assertTrue(
+                                bool(torch.isfinite(param.grad).all()),
+                                f"Nonfinite gradient on {model_name}.{p_name}",
+                            )
+                    self.assertFalse(any(k.startswith("_last") for k in model.__dict__))
+
+            self.assertEqual(len(set(param_counts_by_f)), 1)
+
+    def test_subsample_train_bundle_cli_resume_and_singleton_tail_guard(self):
+        import json
+        from scripts.network_training.neural.bindings import bindings_for
+        from scripts.network_training.neural.cli import build_parser
+        from scripts.network_training.neural.data import RbdRangeH5Dataset, periodic_blocked_split_bundle
+        from scripts.network_training.neural.model import models_for
+
+        parser = build_parser()
+        rbd_model = models_for("RBD")[0]
+        default_parsed = parser.parse_args(["train", "--method", "RBD", "--model", rbd_model, "--data", "test"])
+        self.assertEqual(default_parsed.train_subsample_stride, 1)
+        stride_parsed = parser.parse_args([
+            "train", "--method", "RBD", "--model", rbd_model, "--data", "test",
+            "--train-subsample-stride", "8",
+        ])
+        self.assertEqual(stride_parsed.train_subsample_stride, 8)
+        for bad_cli_stride in ("0", "-1", "1.5", "abc"):
+            with self.subTest(bad_cli_stride=bad_cli_stride), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                parser.parse_args([
+                    "train", "--method", "RBD", "--model", rbd_model, "--data", "test",
+                    "--train-subsample-stride", bad_cli_stride,
+                ])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            h5_25 = root / "traj_25.h5"
+            fixture(h5_25, "RBD")
+            with h5py.File(h5_25, "r+") as handle:
+                del handle["X"], handle["y_range_km"], handle["split/source_segment_idx"], handle["time/window_center_s"]
+                x_vals = np.random.default_rng(2026).standard_normal((25, 3, 5, 2)).astype(np.float32)
+                x_ds = handle.create_dataset("X", data=x_vals)
+                x_ds.attrs["axis_order"] = "sample,element,frequency,real_imag"
+                x_ds.attrs["storage_axis_order"] = "sample,element,frequency,real_imag"
+                # Monotonic quadratic range profile so subsampled mean/std differ from full mean/std.
+                t_vals = np.arange(25, dtype=np.float64)
+                y_vals = 0.8 + 0.05 * t_vals + 0.002 * (t_vals ** 2)
+                handle["y_range_km"] = y_vals
+                handle["split/source_segment_idx"] = np.arange(25, dtype=np.int64) + 1
+                handle["time/window_center_s"] = t_vals
+
+            base_bundle = periodic_blocked_split_bundle(
+                RbdRangeH5Dataset,
+                [h5_25],
+                normalize_input=False,
+                val_fraction=0.2,
+                val_gap_s=1.0,
+                split_mode="dataset_train_periodic_blocked_split",
+            )
+            try:
+                for bad_stride in (0, -1, True, False, 1.5, "2"):
+                    with self.subTest(bad_stride=bad_stride), self.assertRaises(ValueError):
+                        subsample_train_bundle(base_bundle, bad_stride)  # type: ignore[arg-type]
+
+                orig_train_idx = list(base_bundle.train_idx)
+                orig_val_idx = list(base_bundle.val_idx)
+                orig_r_min = float(base_bundle.train_labels.min().item())
+                orig_r_max = float(base_bundle.train_labels.max().item())
+
+                self.assertIs(subsample_train_bundle(base_bundle, 1), base_bundle)
+                for stride in (1, 2, 4, 8):
+                    with self.subTest(stride=stride):
+                        sub = subsample_train_bundle(base_bundle, stride)
+                        self.assertEqual(sub.val_idx, orig_val_idx)
+                        self.assertIs(sub.val_dataset, base_bundle.val_dataset)
+                        self.assertEqual(sub.train_idx[0], orig_train_idx[0])
+                        self.assertEqual(sub.train_idx[-1], orig_train_idx[-1])
+                        self.assertAlmostEqual(float(sub.train_labels.min().item()), orig_r_min, places=6)
+                        self.assertAlmostEqual(float(sub.train_labels.max().item()), orig_r_max, places=6)
+                        self.assertEqual(len(sub.train_dataset), len(sub.train_idx))
+            finally:
+                base_bundle.dataset.close()
+
+            # Verify target_stats on subsampled labels, summary JSON, and resume stride mismatch rejection.
+            bindings = bindings_for("RBD")
+            out_s4 = root / "out_s4"
+            args_s4 = argparse.Namespace(
+                seed=2026,
+                no_resume=True,
+                resume_checkpoint=None,
+                train_data=[str(h5_25)],
+                val_data=None,
+                data="traj25",
+                no_input_norm=False,
+                model="complex_cnn_range",
+                val_fraction=0.2,
+                val_split_mode="periodic_blocked",
+                val_gap_s=1.0,
+                train_subsample_stride=4,
+                loss_space="normalized",
+                batch_size=4,
+                num_workers=0,
+                device="cpu",
+                base_channels=2,
+                dropout=0.0,
+                huber_beta=0.5,
+                lr=1.0e-3,
+                weight_decay=0.0,
+                epochs=1,
+                output_dir=out_s4,
+            )
+            with patch("scripts.network_training.neural.training.time_suffix", return_value="0101_000020"), patch("sys.stdout", io.StringIO()):
+                summary_s4 = train(args_s4, bindings)
+            self.assertEqual(summary_s4["train_subsample_stride"], 4)
+
+            ckpt_s4_path = out_s4 / "complex_cnn_range/train_outputs/traj25_last_0101_000020.pt"
+            summary_s4_path = out_s4 / "complex_cnn_range/train_outputs/traj25_summary_0101_000020.json"
+            ckpt_s4 = torch.load(ckpt_s4_path, map_location="cpu", weights_only=True)
+            saved_summary_s4 = json.loads(summary_s4_path.read_text(encoding="utf-8"))
+            self.assertEqual(ckpt_s4["train_subsample_stride"], 4)
+            self.assertEqual(saved_summary_s4["train_subsample_stride"], 4)
+
+            ref_bundle = periodic_blocked_split_bundle(
+                RbdRangeH5Dataset,
+                [h5_25],
+                normalize_input=True,
+                val_fraction=0.2,
+                val_gap_s=1.0,
+                split_mode="explicit_train_data_periodic_blocked_split",
+            )
+            try:
+                full_mean, full_std = target_stats(ref_bundle.train_labels)
+                sub4 = subsample_train_bundle(ref_bundle, 4)
+                exp_mean, exp_std = target_stats(sub4.train_labels)
+                self.assertEqual(ckpt_s4["train_indices"], sub4.train_idx)
+                self.assertEqual(ckpt_s4["val_indices"], ref_bundle.val_idx)
+                self.assertAlmostEqual(ckpt_s4["target_mean_km"], exp_mean, places=6)
+                self.assertAlmostEqual(ckpt_s4["target_std_km"], exp_std, places=6)
+                self.assertNotAlmostEqual(ckpt_s4["target_mean_km"], full_mean, places=3)
+                del full_std
+            finally:
+                ref_bundle.dataset.close()
+
+            args_mismatch = argparse.Namespace(**{**vars(args_s4), "no_resume": False, "resume_checkpoint": ckpt_s4_path, "train_subsample_stride": 2})
+            with self.assertRaisesRegex(ValueError, "train_subsample_stride"):
+                train(args_mismatch, bindings)
+
+            # Singleton tail-batch guard: train_count = 65 with batch_size = 64 sets drop_last = True
+            # and trains BatchNorm2d/ComplexBatchNorm2d models in train() mode without B=1 crash.
+            h5_train65 = root / "train_65.h5"
+            h5_val8 = root / "val_8.h5"
+            for p_h5, n_win in ((h5_train65, 65), (h5_val8, 8)):
+                fixture(p_h5, "RBD")
+                with h5py.File(p_h5, "r+") as handle:
+                    del handle["X"], handle["y_range_km"], handle["split/source_segment_idx"], handle["time/window_center_s"]
+                    del handle["array/depth_m"], handle["array/element_idx"]
+                    x_vals = np.random.default_rng(42 + n_win).standard_normal((n_win, 21, 5, 2)).astype(np.float32)
+                    x_ds = handle.create_dataset("X", data=x_vals)
+                    x_ds.attrs["axis_order"] = "sample,element,frequency,real_imag"
+                    x_ds.attrs["storage_axis_order"] = "sample,element,frequency,real_imag"
+                    handle["array/depth_m"] = np.linspace(94.0, 212.0, 21)
+                    handle["array/element_idx"] = np.arange(1, 22, dtype=np.int64)
+                    handle["y_range_km"] = np.linspace(0.9, 2.2, n_win, dtype=np.float64)
+                    handle["split/source_segment_idx"] = np.arange(1, n_win + 1, dtype=np.int64)
+                    handle["time/window_center_s"] = np.arange(n_win, dtype=np.float64)
+
+            for bn_model in ("complex_cnn_range", "complex_freq_conformer_ld_range"):
+                out_bn = root / f"out_{bn_model}"
+                args_bn = argparse.Namespace(
+                    seed=2026,
+                    no_resume=True,
+                    resume_checkpoint=None,
+                    train_data=[str(h5_train65)],
+                    val_data=[str(h5_val8)],
+                    data="tail65",
+                    no_input_norm=False,
+                    model=bn_model,
+                    val_fraction=0.25,
+                    val_split_mode="periodic_blocked",
+                    val_gap_s=0.0,
+                    train_subsample_stride=1,
+                    loss_space="normalized",
+                    batch_size=64,
+                    num_workers=0,
+                    device="cpu",
+                    base_channels=4,
+                    dropout=0.0,
+                    huber_beta=0.5,
+                    lr=1.0e-3,
+                    weight_decay=0.0,
+                    epochs=1,
+                    output_dir=out_bn,
+                )
+                with patch("scripts.network_training.neural.training.time_suffix", return_value="0101_000030"), patch("sys.stdout", io.StringIO()):
+                    summary_bn = train(args_bn, bindings)
+                self.assertEqual(summary_bn["train_sample_count"], 65)
+                self.assertTrue(summary_bn["drop_last_singleton_tail"])
+                self.assertIsNotNone(summary_bn["best_rmse_km"])
 
 
 if __name__ == "__main__":

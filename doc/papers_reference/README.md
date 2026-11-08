@@ -2,6 +2,22 @@
 
 本文档与配套汇总表 [`papers.xlsx`](papers.xlsx) 按统一编号顺序（`[1]`–`[35]`）同步维护：在原 28 篇核心文献（`[1]`–`[28]`）逐篇核查勘误的基础上，增补 7 篇 2017–2026 年高相关水声测距代表作（`[29]`–`[35]`），系统整理各文献的规范引文、核心方法、实验范式、宣称定位精度与五大技术路线演进规律，并与本仓库 [`project-progress.md`](../project-progress.md)、[`01-scm-multisnapshot-report.md`](../report/01-scm-multisnapshot-report.md) 及 [`02-academic-baselines-comparison-report.md`](../report/02-academic-baselines-comparison-report.md) 中的同协议实测结果进行坐标对齐。
 
+## 本地已收集原文
+
+[`selected_papers/`](selected_papers/) 为本地论文资料目录，由 Git 忽略，PDF 不随仓库提交；克隆仓库后需自行补齐，以下链接在原文文件就位后可用。目前已收集 9 份 PDF，文献编号沿用下文。**已收集原文不代表已完成原论文方法的忠实复现。**
+
+| 文献编号 | 本地原文 | 对应方法或参照方向 |
+|---|---|---|
+| `[1]` | [Range-dependent matched-field inversion of SWellEX-96 data using the downhill simplex algorithm](<selected_papers/Range-dependent matched-field inversion of SWellEX-96 data using the downhill simplex algorithm.pdf>) | 距离相关匹配场反演（MFI） |
+| `[2]` | [Source localization in an ocean waveguide using supervised machine learning](<selected_papers/Source localization in an ocean waveguide using supervised machine learning.pdf>) | SCM 监督学习；`niu_Classifier` 方法参照 |
+| `[4]` | [Underwater acoustic source localization using generalized regression neural network](<selected_papers/Underwater acoustic source localization using generalized regression neural network.pdf>) | `GRNN` |
+| `[7]` | [Deep-learning source localization using multi-frequency magnitude-only data](<selected_papers/Deep-learning source localization using multi-frequency magnitude-only data.pdf>) | 多频幅度谱与 ResNet50 测距 |
+| `[21]` | [Source range estimation using linear frequency-difference matched field processing in a shallow water waveguide](<selected_papers/Source range estimation using linear frequency-difference matched field processing in a shallow water waveguide.pdf>) | 线性频差匹配场（`LFDMFP`） |
+| `[25]` | [Adaptive control attention network for underwater acoustic localization and domain adaptation](<selected_papers/Adaptive control attention network for underwater acoustic localization and domain adaptation.pdf>) | ACA-Net；`aca_ResConformer` 方法参照 |
+| `[29]` | [Multi-frequency sparse Bayesian learning for robust matched field processing](<selected_papers/Multi-frequency sparse Bayesian learning for robust matched field processing.pdf>) | 多频稀疏贝叶斯学习（SBL）匹配场 |
+| `[31]` | [Label distribution-guided transfer learning for underwater source localization](<selected_papers/Label distribution-guided transfer learning for underwater source localization.pdf>) | 标签分布引导迁移学习；LD 读出头方法参照 |
+| `[35]` | [MTCL-Net: A multi-task contrastive learning network for underwater acoustic source ranging](<selected_papers/MTCL-Net A multi-task contrastive learning network for underwater acoustic source ranging.pdf>) | MTCL-Net；`mtcl_Net` 方法参照 |
+
 ## 表格核查与勘误记录
 
 经逐篇核对原始出版物、DOI 与预印本记录，已在本文档与 [`papers.xlsx`](papers.xlsx)（共 35 条记录）中同步完成以下补全与修正：

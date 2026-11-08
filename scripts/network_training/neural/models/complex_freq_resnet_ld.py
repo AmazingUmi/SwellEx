@@ -1,7 +1,7 @@
 """Complex residual encoder with Gaussian label-distribution head (`complex_FreqResNet_LD`).
 
-Implements the label-distribution-learning (LDL) localization paradigm (Ge et al., Applied
-Acoustics 2022) on top of the dual-stream physical complex residual encoder so point-wise
+Implements the label-distribution-learning (LDL) localization paradigm (Ge et al., JASA
+2022, 151(6), 4140-4149) on top of the dual-stream physical complex residual encoder so point-wise
 `SmoothL1` regression (`complex_FreqResNet`) vs soft multi-modal Gaussian label-distribution
 supervision can be compared under strictly matched backbone capacity (~112k parameters).
 """

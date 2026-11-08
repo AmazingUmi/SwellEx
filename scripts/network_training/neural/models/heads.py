@@ -290,6 +290,54 @@ def make_compact_complex_stream(in_channels: int, base_channels: int) -> nn.Sequ
     )
 
 
+def make_split_complex_stream(
+    in_ch: int,
+    c: int,
+) -> tuple[nn.Sequential, nn.Sequential]:
+    """Build `(early, late)` complex residual stages keeping 100% frequency resolution in `early`."""
+    h1 = max(1, c // 2)
+    h2 = c
+    h3 = 2 * c
+    early = nn.Sequential(
+        ComplexMultiScaleResBlock(in_ch, h1, stride=(1, 1)),
+        ComplexMultiScaleResBlock(h1, h2, stride=(2, 1)),
+    )
+    late = nn.Sequential(
+        ComplexMultiScaleResBlock(h2, h3, stride=(2, 2)),
+        ComplexMultiScaleResBlock(h3, h3, stride=(1, 2)),
+    )
+    return early, late
+
+
+def mtcl_contrastive_loss(
+    proj: torch.Tensor,
+    y_km: torch.Tensor,
+    *,
+    tau_r: float = 0.08,
+    tau_f: float = 0.15,
+    training: bool = True,
+) -> torch.Tensor:
+    """Continuous range-kernel soft contrastive KL loss on L2-normalized hyperspherical embeddings."""
+    b = proj.shape[0]
+    if not training or b < 4:
+        return proj.sum() * 0.0
+
+    y_col = y_km.detach().reshape(b, 1).to(dtype=proj.dtype)
+    dist_km = torch.abs(y_col - y_col.transpose(0, 1))
+    eye_mask = torch.eye(b, dtype=torch.bool, device=proj.device)
+
+    target_logits = (-dist_km / tau_r).masked_fill(eye_mask, float("-inf"))
+    p_target = F_nn.softmax(target_logits, dim=-1)
+
+    sim_logits = (torch.matmul(proj, proj.transpose(0, 1)) / tau_f).masked_fill(eye_mask, float("-inf"))
+    log_q = F_nn.log_softmax(sim_logits, dim=-1)
+
+    p_off = p_target.masked_fill(eye_mask, 0.0)
+    log_q_off = log_q.masked_fill(eye_mask, 0.0)
+    log_p_off = torch.log(p_off.clamp_min(1.0e-12)).masked_fill(eye_mask, 0.0)
+    return (p_off * (log_p_off - log_q_off)).sum(dim=-1).mean()
+
+
 class GaussianLabelDistributionHead(nn.Module):
     """Discrete range-bin probability head with continuous soft expectation & Gaussian KL loss."""
 

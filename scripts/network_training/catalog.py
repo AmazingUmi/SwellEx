@@ -18,6 +18,8 @@ NEURAL_MODELS = {
     "complex_FreqResNet_LD": "complex_freq_resnet_ld_range",
     "aca_ResConformer": "aca_res_conformer_range",
     "mtcl_Net": "mtcl_net_range",
+    "complex_FreqResNet_LD_MTCL": "complex_freq_resnet_ld_mtcl_range",
+    "complex_FreqConformer_LD": "complex_freq_conformer_ld_range",
 }
 ARCHITECTURES = (
     *NEURAL_MODELS.keys(),

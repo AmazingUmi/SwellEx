@@ -28,6 +28,7 @@ GRNN_OUTPUT='outputs/manual_results/grnn'
 | `--cv-folds N` / `--seed N` | `0` / `2026` | 当 `N >= 2` 时在参考集上执行 $k$ 折交叉验证；折划分随机种子 |
 | `--sigma-candidates VALUE ...` | `0.01..0.10`（步长 `0.01`），`0.20..2.00`（步长 `0.10`） | 默认 29 个候选带宽；要求为正数且 `2*sigma^2` 在 `float32` 有限正规数范围内 |
 | `--standardize-input` / `--per-sample-channel-norm` | 关闭 / 关闭 | 按参考集拟合逐坐标 z-score 标准化；单样本内实部/虚部通道独立 z-score 归一化 |
+| `--reference-subsample-stride N` | `1` | 正整数参考库下采样步幅：在执行交叉验证优选带宽 $\sigma$ 及写入模式层参考库前，对参考集时间窗应用与神经网络 `--train-subsample-stride` 完全一致的保端点均匀下采样（`subsample_endpoint_preserving_indices`），对齐小样本条件下 GRNN 与可训练神经网络的样本密度及距离凸包 `[r_min, r_max]` |
 | `--max-reference-samples N` / `--max-validation-samples N` | 无限制 | 用于调试的正整数样本数上限 |
 
 ## 预测选项（`predict`）与导出产物

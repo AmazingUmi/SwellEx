@@ -3,8 +3,8 @@
 `guides/` 目录下的技术指南与 `scripts/` 下的三层架构（`data_processing/`、`network_training/`、`remote_workflow/`）严格一一对应。常用启动命令见仓库根目录 [README](../README.md) 与[远端运行与验证指南](guides/remote_workflow/run-and-validate.md)；解耦的 Colab/本地交互式 Notebook 位于 [01_data_processing_cpu.ipynb](../notebooks/01_data_processing_cpu.ipynb) 与 [02_network_training_gpu.ipynb](../notebooks/02_network_training_gpu.ipynb)。
 
 - **已验证实验结果与科学解释边界**：[project-progress.md](project-progress.md)
-- **专题实验报告索引**：[report/README.md](report/README.md)（[`01-scm-multisnapshot-report.md`](report/01-scm-multisnapshot-report.md)、[`02-academic-baselines-comparison-report.md`](report/02-academic-baselines-comparison-report.md)）
-- **下一阶段研发任务书（Phase R2+）**：[next-stage-task-spec.md](next-stage-task-spec.md)
+- **专题实验报告索引**：[report/README.md](report/README.md)（[`01-scm-multisnapshot-report.md`](report/01-scm-multisnapshot-report.md)、[`02-academic-baselines-comparison-report.md`](report/02-academic-baselines-comparison-report.md)、[`03-small-sample-architecture-report.md`](report/03-small-sample-architecture-report.md)）
+- **下一阶段研发任务书（Phase R2+）**：[next-stage-task-spec.md](next-stage-task-spec.md)（配套小样本抽稀协议预设位于 [`scripts/remote_workflow/presets/small_sample_generalization/protocols/`](../scripts/remote_workflow/presets/small_sample_generalization/protocols/)，含 `Q1–Q5 × 3 seeds` 在 `50% / 25% / 12.5%` 下的 15 份协议 TOML）
 - **参考文献汇编与方法综述**：[papers_reference/README.md](papers_reference/README.md)（配套表格 [papers.xlsx](papers_reference/papers.xlsx)）
 
 ## 实验包
@@ -13,9 +13,9 @@
 
 | 实验包 | 特征通道 | 支持模型架构 | 单通道 / 总槽位数 | 数据处理指南 | 网络训练指南 | 远程工作流指南 |
 |---|---|---|---|---|---|---|
-| `base_pack` | `RBD`, `SCM` | `complex_CNN`, `complex_FreqResNet`, `ResNet18`, `ResNet50`, `niu_Classifier`, `complex_FreqResNet_LD`, `aca_ResConformer`, `mtcl_Net`, `GRNN`, `Bartlett_MFP`, `LFDMFP` | 11 / 22 | [HDF5 与数据切分](guides/data_processing/hdf5-datasets-and-splits.md) | [神经架构](guides/network_training/neural-models.md)、[GRNN 方法](guides/network_training/grnn-method.md) | [运行与验证](guides/remote_workflow/run-and-validate.md)、[默认配置](guides/remote_workflow/workflow-config.md) |
+| `base_pack` | `RBD`, `SCM` | `complex_CNN`, `complex_FreqResNet`, `ResNet18`, `ResNet50`, `niu_Classifier`, `complex_FreqResNet_LD`, `complex_FreqResNet_LD_MTCL`, `complex_FreqConformer_LD`, `aca_ResConformer`, `mtcl_Net`, `GRNN`, `Bartlett_MFP`, `LFDMFP` | 13 / 26 | [HDF5 与数据切分](guides/data_processing/hdf5-datasets-and-splits.md) | [神经架构](guides/network_training/neural-models.md)、[GRNN 方法](guides/network_training/grnn-method.md) | [运行与验证](guides/remote_workflow/run-and-validate.md)、[默认配置](guides/remote_workflow/workflow-config.md) |
 
-`base_pack` 按特征通道独立训练神经网络回归器（`RBD` 为阵元波束响应向量，`SCM` 为 `i<=j` 上三角互谱对），独立构建 `GRNN` 高斯核回归参考库，并基于 `.env` 简正波剖面评估 `Bartlett_MFP` / `LFDMFP` 模糊度表面。跨模型对比须固定相同的数据集切分、频点选择与随机种子。ELM 特征、`real_CNN`、联合特征、数据规模与 MoE 系列实验（含代码、文档与结果）已全部归档，详见[归档索引](../archive/README.md)。
+`base_pack` 按特征通道独立训练 10 种神经网络回归器（`RBD` 为阵元波束响应向量，`SCM` 为 `i<=j` 上三角互谱对；`validate --suite quick` 覆盖 `RBD/SCM × 10` 共 20 个神经模型实例与全部 26 个模型槽位），独立构建 `GRNN` 高斯核回归参考库，并基于 `.env` 简正波剖面评估 `Bartlett_MFP` / `LFDMFP` 模糊度表面。跨模型对比须固定相同的数据集切分、频点选择与随机种子。ELM 特征、`real_CNN`、联合特征、数据规模与 MoE 系列实验（含代码、文档与结果）已全部归档，详见[归档索引](../archive/README.md)。
 
 ## 数据处理
 

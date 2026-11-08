@@ -25,11 +25,20 @@ from scripts.network_training.common.paths import dataset_dir
 from scripts.data_processing.input_contract import require_matching_input_signature
 from scripts.network_training.grnn.bindings import METHODS, model_name, validate_method
 from scripts.network_training.grnn.cli import (
-    build_command, build_parser, load_artifact, predict_command, validate_arguments,
+    build_command,
+    build_parser,
+    load_artifact,
+    predict_command,
+    subsample_grnn_bundle,
+    validate_arguments,
 )
 from scripts.network_training.grnn.data import load_grnn_features
 from scripts.data_processing.dataset_validation import classify, inspect_h5, split_check
-from scripts.remote_workflow.config import load_config
+from scripts.remote_workflow.config import (
+    grnn_reference_subsample_stride,
+    load_config,
+    subsampled_endpoint_count,
+)
 from scripts.remote_workflow.packs import DEFAULT_PACK
 from scripts.remote_workflow.remote import EXCLUDED
 from scripts.remote_workflow.worker import prediction_metrics
@@ -319,6 +328,9 @@ def run(config_path: Path, *, method: str, data: Path | None = None, root: Path 
             build_argv.extend(["--max-reference-samples", str(g["max_reference_samples"])])
         if g["max_validation_samples"] > 0:
             build_argv.extend(["--max-validation-samples", str(g["max_validation_samples"])])
+        ref_stride = grnn_reference_subsample_stride(config)
+        if ref_stride > 1:
+            build_argv.extend(["--reference-subsample-stride", str(ref_stride)])
         args = parser.parse_args(build_argv)
         validate_arguments(args, parser)
         phase("build_reference", lambda: build_command(args))
@@ -326,19 +338,23 @@ def run(config_path: Path, *, method: str, data: Path | None = None, root: Path 
         reference = unique(model_dir / "reference_outputs", "*_reference_*.pt")
         artifact = load_artifact(reference, torch.device("cpu"), method=method)
         max_ref = g["max_reference_samples"] or None
-        train_bundle = load_grnn_features(
-            [train_path],
-            method=method,
-            per_sample_channel_norm=g["per_sample_channel_norm"],
-            max_samples=max_ref,
+        train_bundle = subsample_grnn_bundle(
+            load_grnn_features(
+                [train_path],
+                method=method,
+                per_sample_channel_norm=g["per_sample_channel_norm"],
+                max_samples=max_ref,
+            ),
+            ref_stride,
         )
         require_matching_input_signature(artifact["input_signature"], train_bundle.input_signature,
                                          "GRNN reference/training data")
-        expected_ref_count = (
+        base_ref_count = (
             min(report["dataset"]["train_count"], g["max_reference_samples"])
             if g["max_reference_samples"] > 0
             else report["dataset"]["train_count"]
         )
+        expected_ref_count = subsampled_endpoint_count(base_ref_count, ref_stride)
         if artifact["reference_sample_count"] != expected_ref_count:
             raise ValueError("Reference sample count differs from expected training window count")
         torch.testing.assert_close(artifact["x_reference"], train_bundle.x, rtol=0, atol=0)

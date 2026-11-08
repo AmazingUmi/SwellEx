@@ -10,24 +10,24 @@
 |---|---|
 | `scripts/run.sh`, `scripts/remote_workflow/{run.py,pack_cli.py,packs.py,run_identity.py}` | 仅依赖 Python 标准库的统一启动器、命令行参数契约（`--preset`/`--method`/`--network`）、实验包注册表与运行 ID 生成 |
 | `scripts/data_processing/` | 纯 CPU 原始数据读取、声学特征计算、数据集划分、HDF5 写入与数值验证（`generate.py`、`validate.py`、定义 `METHODS`/轴标识的 `input_contract.py`）；严禁导入 PyTorch、matplotlib、`network_training` 或 `remote_workflow` |
-| `scripts/network_training/{common,neural,grnn,mfp}/`, `catalog.py` | 纯 HDF5 加载器、统一神经网络运行时（`neural/`：CLI、数据切分、模型注册表、训练与预测）、独立 `grnn/`、基于物理简正波的匹配场 `mfp/`（`Bartlett_MFP` 与 `LFDMFP`）、跨族共享工具（`common/`）及仅依赖标准库的三族模型目录（`catalog.py`：`neural` / `grnn` / `mfp`）；严禁导入 `scipy`、`Origindata`、`generation_core` 或 `remote_workflow` |
+| `scripts/network_training/{common,neural,grnn,mfp}/`, `catalog.py` | 纯 HDF5 加载器、统一神经网络运行时（`neural/`：CLI、数据切分、10 种可训练神经架构模型注册表、训练与预测）、独立 `grnn/`、基于物理简正波的匹配场 `mfp/`（`Bartlett_MFP` 与 `LFDMFP`）、跨族共享工具（`common/`）及仅依赖标准库的三族 13 架构模型目录（`catalog.py`：`neural` / `grnn` / `mfp`，`RBD` 与 `SCM` 双路合计 26 个模型槽位）；严禁导入 `scipy`、`Origindata`、`generation_core` 或 `remote_workflow` |
 | `scripts/remote_workflow/` | SSH 快照同步与远端派发（`remote.py`）、远端执行器（`worker.py`）、三族模型执行计划（`model_plan.py`）、统一预测 CSV/指标契约（`metrics_contract.py`）、TOML 预设（`presets/`）、运行时验证（`validation/`）与报告绘图（`visualization/`） |
 
-当前仅 `base_pack` 处于激活状态；已退役实验包与模型作为不可导入的历史参考快照保存在 [`archive/`](../../../archive/README.md) 下。
+当前仅 `base_pack`（13 种架构 / 26 个模型槽位）处于激活状态；已退役实验包与模型作为不可导入的历史参考快照保存在 [`archive/`](../../../archive/README.md) 下。
 
 ## 命名规范与共享逻辑
 
-模块统一使用 `snake_case` 命名，并采用规范的 `scripts.data_processing.*`、`scripts.network_training.*` 与 `scripts.remote_workflow.*` 绝对导入（不设兼容性别名）。跨模型复用 `network_training/common/{h5_utils.py,paths.py,cli_args.py}`、`data_processing/input_contract.py` 以及 `neural/bindings.py:MethodBindings` 提供的共享训练/预测依赖；`RBD` 与 `SCM` 仅在数据集类（`neural/data.py`）和模型配置数据类（`neural/models/configs.py`）上区分。`scripts/remote_workflow/run_identity.py` 统一管理描述性 `run_id`，`scripts/remote_workflow/run_monitor.py` 支持带断线重连的远端日志跟随。保持 `scripts/data_processing/matlab_reference/` 静态只读。
+模块统一使用 `snake_case` 命名，并采用规范的 `scripts.data_processing.*`、`scripts.network_training.*` 与 `scripts.remote_workflow.*` 绝对导入（不设兼容性别名）。跨模型复用 `network_training/common/{h5_utils.py,paths.py,cli_args.py}`（含保端点下采样 `subsample_endpoint_preserving_indices`）、`data_processing/input_contract.py` 以及 `neural/bindings.py:MethodBindings` 提供的共享训练/预测依赖；`RBD` 与 `SCM` 仅在数据集类（`neural/data.py`）和模型配置数据类（`neural/models/configs.py`）上区分。`scripts/remote_workflow/run_identity.py` 统一管理描述性 `run_id`，`scripts/remote_workflow/run_monitor.py` 支持带断线重连的远端日志跟随。保持 `scripts/data_processing/matlab_reference/` 静态只读。
 
 ## 新增可训练神经模型
 
-1. 在 `scripts/network_training/neural/models/` 下实现由 `RBD` 与 `SCM` 共享的 `nn.Module`，前向输出归一化距离张量 `[batch, 1]`；在模型类上显式声明布尔类属性 `DATASET_INPUT_NORM: bool`（由 `neural/model.py` 通过 `ast` 在不导入 `torch` 的情况下做静态语法树检查）；并在 `neural/models/configs.py` 中为两路特征各添加一个配置 dataclass（`RBD` 使用 `input_elements`，`SCM` 使用 `input_pairs`，二者均含 `input_freq_bins`；字段名构成检查点序列化契约）。保持各模型模块相互独立，勿跨兄弟模型文件导入私有辅助函数，可复用的回归/分布输出头统一放入 `neural/models/heads.py`。若模型包含辅助训练目标（如 KL 标签分布损失或连续对比学习损失），请实现无状态协议 `forward_with_aux(x) -> (pred_norm, aux)` 与 `auxiliary_loss(aux, y_norm, y_km)`，严禁在实例属性（如 `self._last_*`）上缓存前向中间状态。
-2. 在 `neural/model.py`（`_MODEL_SPECS` 惰性模块/类名映射与 `_CONFIG_CLASSES`；`MODEL_REGISTRY` 通过 `_LazyModelRegistry` 按需加载模型模块与 `torchvision`）和 `catalog.py`（`NEURAL_MODELS` 列表；保持 `GRNN` 与 `MFP` 独立于可训练神经模型注册表之外，通过 `FAMILY_BY_ARCHITECTURE` 声明式分派）中注册新模型族。注册表键名遵循 `catalog.neural_model_name` 规则（`RBD` 无前缀，`SCM` 带 `scm_` 前缀）。
+1. 在 `scripts/network_training/neural/models/` 下实现由 `RBD` 与 `SCM` 共享的 `nn.Module`，前向输出归一化距离张量 `[batch, 1]`；在模型类上显式声明布尔类属性 `DATASET_INPUT_NORM: bool`（由 `neural/model.py` 通过 `ast` 在不导入 `torch` 的情况下做静态语法树检查）；并在 `neural/models/configs.py` 中为两路特征各添加一个配置 dataclass（`RBD` 使用 `input_elements`，`SCM` 使用 `input_pairs`，二者均含 `input_freq_bins`；字段名构成检查点序列化契约）。保持各模型模块相互独立，勿跨兄弟模型文件导入私有辅助函数，可复用的物理坐标前端、回归/分布输出头与对比损失函数（如 `ScmDualStreamStem`、`RbdDualStreamStem`、`GaussianLabelDistributionHead` 与 `mtcl_contrastive_loss`）统一放入 `neural/models/heads.py`。若模型包含辅助训练目标（如 KL 标签分布损失或连续对比学习损失），请实现无状态协议 `forward_with_aux(x) -> (pred_norm, aux)` 与 `auxiliary_loss(aux, y_norm, y_km)`，严禁在实例属性（如 `self._last_*`）上缓存前向中间状态。
+2. 在 `neural/model.py`（`_MODEL_SPECS` 惰性模块/类名映射与 `_CONFIG_CLASSES`；`MODEL_REGISTRY` 通过 `_LazyModelRegistry` 按需加载模型模块与 `torchvision`）和 `catalog.py`（`NEURAL_MODELS` 列表，当前含 10 种神经架构；保持 `GRNN` 与 `MFP` 独立于可训练神经模型注册表之外，通过 `FAMILY_BY_ARCHITECTURE` 声明式分派 13 种架构）中注册新模型族。注册表键名遵循 `catalog.neural_model_name` 规则（`RBD` 无前缀，`SCM` 带 `scm_` 前缀）。
 3. 更新 `remote_workflow/validation/quick.py` 中的注册表断言与 `remote_workflow/tests` 中的架构契约测试，并在远端验证检查点读写闭环与 CUDA 前向/反向传播。
 
 ## 新增或修改数据加载器
 
-基于 `network_training/common/h5_utils.py` 与 `data_processing/input_contract.py` 扩展 `neural/data.py`（`random_split_bundle`、`blocked_split_bundle`、`periodic_blocked_split_bundle`、`fixed_split_bundle`），严格保持 `DatasetBundle` 字段契约：
+基于 `network_training/common/h5_utils.py`（含 `split_indices`、`blocked_split_indices`、`periodic_blocked_split_indices` 与保端点下采样 `subsample_endpoint_preserving_indices`）与 `data_processing/input_contract.py` 扩展 `neural/data.py`（`random_split_bundle`、`blocked_split_bundle`、`periodic_blocked_split_bundle`、`fixed_split_bundle`），严格保持 `DatasetBundle` 字段契约：
 
 ```text
 dataset, train_dataset, val_dataset, train_idx, val_idx, train_labels,

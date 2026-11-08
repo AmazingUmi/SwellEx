@@ -488,7 +488,7 @@ def quick(report, device):
         report.check(f"loader.{method}", lambda m=method: loader_check(m))
         try:
             names = model_module().models_for(method)
-            require(len(names) == 8, f"{method} registry must contain eight current models")
+            require(len(names) == 10, f"{method} registry must contain ten current models")
         except Exception as exc:
             report.check(f"models.{method}.registry", lambda: (_ for _ in ()).throw(exc))
             continue

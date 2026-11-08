@@ -112,3 +112,35 @@ class ScmMtclNetConfig:
     input_freq_bins: int
     base_channels: int = 16
     dropout: float = 0.15
+
+
+@dataclass(frozen=True)
+class RbdFreqResNetLdMtclConfig:
+    input_elements: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+
+
+@dataclass(frozen=True)
+class ScmFreqResNetLdMtclConfig:
+    input_pairs: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+
+
+@dataclass(frozen=True)
+class RbdFreqConformerLdConfig:
+    input_elements: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+
+
+@dataclass(frozen=True)
+class ScmFreqConformerLdConfig:
+    input_pairs: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15

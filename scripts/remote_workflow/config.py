@@ -92,6 +92,11 @@ FIELDS = {
     },
 }
 
+OPTIONAL_FIELDS = {
+    "training": {"train_subsample_stride"},
+    "grnn": {"reference_subsample_stride"},
+}
+
 MFP_DEFAULTS = {
     "env_file": "simulation/kraken/input_kraken.env",
     "range_min_km": 0.50,
@@ -108,6 +113,25 @@ MFP_DEFAULTS = {
 
 def mfp_config(config: dict) -> dict:
     return {**MFP_DEFAULTS, **config.get("mfp", {})}
+
+
+def train_subsample_stride(config: dict) -> int:
+    return int(config["training"].get("train_subsample_stride", 1))
+
+
+def grnn_reference_subsample_stride(config: dict) -> int:
+    return int(config["grnn"].get("reference_subsample_stride", 1))
+
+
+def subsampled_endpoint_count(total_samples: int, stride: int) -> int:
+    if type(total_samples) is not int or total_samples < 0:
+        raise ValueError("total_samples must be a nonnegative integer")
+    if type(stride) is not int or stride < 1:
+        raise ValueError("stride must be a positive integer")
+    if total_samples == 0 or stride == 1:
+        return total_samples
+    stepped = (total_samples - 1) // stride + 1
+    return stepped + (1 if (total_samples - 1) % stride != 0 else 0)
 
 
 def positive(value: object, name: str, *, integer: bool = False, zero: bool = False) -> None:
@@ -128,8 +152,9 @@ def validate_config(config: dict) -> dict:
     if type(config["schema_version"]) is not int or config["schema_version"] != 1:
         raise ValueError("schema_version must be 1")
     for table, fields in FIELDS.items():
-        if not isinstance(config[table], dict) or set(config[table]) != fields:
-            raise ValueError(f"[{table}] fields must be exactly {sorted(fields)}")
+        optional = OPTIONAL_FIELDS.get(table, set())
+        if not isinstance(config[table], dict) or not (fields <= set(config[table]) <= fields | optional):
+            raise ValueError(f"[{table}] fields must be {sorted(fields)} (optional: {sorted(optional)})")
 
     exp = config["experiment"]
     methods = exp["methods"]
@@ -206,6 +231,8 @@ def validate_config(config: dict) -> dict:
         raise ValueError("training.normalize_input must be boolean")
     if not isinstance(t["val_split_mode"], str) or t["val_split_mode"] not in {"random", "blocked", "periodic_blocked"}:
         raise ValueError("Invalid training.val_split_mode")
+    if "train_subsample_stride" in t:
+        positive(t["train_subsample_stride"], "training.train_subsample_stride", integer=True)
 
     g = config["grnn"]
     positive(g["cv_folds"], "grnn.cv_folds", integer=True, zero=True)
@@ -225,6 +252,8 @@ def validate_config(config: dict) -> dict:
         positive(g[key], f"grnn.{key}", integer=True)
     for key in ("max_reference_samples", "max_validation_samples", "max_predict_samples"):
         positive(g[key], f"grnn.{key}", integer=True, zero=True)
+    if "reference_subsample_stride" in g:
+        positive(g["reference_subsample_stride"], "grnn.reference_subsample_stride", integer=True)
 
     if "mfp" in config:
         raw_m = config["mfp"]

@@ -28,10 +28,12 @@ class _NeuralParser(argparse.ArgumentParser):
         return result
 
 
-def run_train(args: argparse.Namespace) -> None:
+def run_train(args: argparse.Namespace) -> dict[str, object]:
     from .bindings import bindings_for
     from .training import train
-    train(args, bindings_for(args.method))
+    summary = train(args, bindings_for(args.method))
+    summary["train_subsample_stride"] = int(args.train_subsample_stride)
+    return summary
 
 
 def run_predict(args: argparse.Namespace) -> None:
@@ -133,6 +135,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=nonnegative_float,
         default=0.0,
         help="Minimum window-center gap (seconds) between train and validation in blocked/periodic_blocked split mode.",
+    )
+    train_parser.add_argument(
+        "--train-subsample-stride",
+        type=positive_int,
+        default=1,
+        help=(
+            "Deterministic chronological endpoint-preserving subsampling stride "
+            "for post-split training windows while keeping validation/test splits unchanged."
+        ),
     )
     train_parser.add_argument("--seed", type=seed_int, default=2026)
     train_parser.add_argument("--num-workers", type=nonnegative_int, default=0)
