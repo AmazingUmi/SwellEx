@@ -159,7 +159,7 @@ class SelectedWorkerTests(unittest.TestCase):
 
     def test_independent_filters_execute_the_complete_selected_plan(self):
         for method, network, neural_count, grnn_count, mfp_count in (
-            ("SCM", None, 14, 1, 2),
+            ("SCM", None, 15, 1, 2),
             (None, "GRNN", 0, 2, 0),
             (None, "Bartlett_MFP", 0, 0, 2),
         ):
@@ -176,6 +176,7 @@ class SelectedWorkerTests(unittest.TestCase):
                 self.assertEqual({job["architecture"] for job in instance.report["model_plan"]}, set(tasks.ARCHITECTURES))
                 self.assertIn(mock.call("SCM", "scm_niu_fnn_range"), calls["neural"].call_args_list)
                 self.assertIn(mock.call("SCM", "scm_aca_paper_range"), calls["neural"].call_args_list)
+                self.assertIn(mock.call("SCM", "scm_aca_author_range"), calls["neural"].call_args_list)
                 self.assertIn(mock.call("SCM", "scm_ld_paper_range"), calls["neural"].call_args_list)
                 self.assertIn(mock.call("SCM", "scm_mtcl_paper_range"), calls["neural"].call_args_list)
 

@@ -351,6 +351,17 @@ def inspect_h5(path, method, expected):
                 for start in range(n):
                     require(bool(np.isfinite(group[key][start]).all()), f"nonfinite ACA {key}")
             supplemental_details["aca"] = {"version": native["feature_version"], "shapes": shapes}
+        if "aca_author" in h5:
+            from scripts.data_processing.aca_author_contract import ACA_AUTHOR_SHAPES, aca_author_signature
+            require(method == "SCM", "Historical ACA requires SCM carrier")
+            signature = aca_author_signature(h5, count=n, elements=len(depth))
+            for key in ACA_AUTHOR_SHAPES:
+                for value in h5["aca_author/" + key]:
+                    require(bool(np.isfinite(value).all()), f"nonfinite historical ACA {key}")
+            supplemental_details["aca_author"] = {
+                "version": signature["feature_version"],
+                "shapes": {key: (n, *shape) for key, shape in ACA_AUTHOR_SHAPES.items()},
+            }
     split = next((s for s in ("train", "val", "test") if path.stem.endswith("_" + s)), None)
     require(split is not None, f"generated HDF5 filename must end in _train/_val/_test: {path.name}")
     record = {"path": str(path), "method": method, "directory": str(path.parent), "split": split,

@@ -2,7 +2,7 @@
 
 2026-11-09复核：本文对应专题03已经执行的项目架构与训练子集抽稀计划，现用于历史追溯，**不是当前运行指令或已确立的SOTA结论**。原任务书的完整设计、门槛、命令、分工与待选方案已从本次任务开始时的Git HEAD逐字节保存在[归档完整计划](../archive/source/topic02-pre-audit/doc/next-stage-task-spec.md)；其“必须取得优势”“正交消融”“物理原因”等原措辞属于当时目标或假说，不能当作验收结果。
 
-实际指标、run_id、配置与抽稀计数以[专题03历史复核报告](report/03-small-sample-architecture-report.md)为准。原文方法身份与机制边界见[神经方法审计](report/02-paper-fidelity-audit-neural.md)和[经典方法审计](report/02-paper-fidelity-audit-classic.md)；新论文核心路径及本次重跑由[专题02复核报告](report/02-academic-baselines-comparison-report.md)另行记录，不回写为旧计划已经执行的内容。
+实际指标、run_id、配置与抽稀计数以[专题03历史复核报告](report/03-small-sample-architecture-report.md)为准。原文方法身份与机制边界见[神经方法审计](report/02-academic-baselines-comparison-report.md#22-神经方法原文与共享组件逐项核对)和[经典方法审计](report/02-academic-baselines-comparison-report.md#21-经典学习与物理方法原文逐项核对)；新论文核心路径及本次重跑由[专题02复核报告](report/02-academic-baselines-comparison-report.md)另行记录，不回写为旧计划已经执行的内容。
 
 ## 原计划范围与实际交付
 
@@ -27,6 +27,6 @@
 
 “池化抹去全部条纹”“海底斜坡或舰首/舰尾辐射谱导致偏差”“总样本减少8倍使批内正样本密度下降8倍”“复合约束撕裂流形”等不能作为已验证解释。学习特征可在池化前编码结构，批内邻居由批大小、距离分布及采样共同决定；识别原因还需独立组件消融、训练批/嵌入诊断及环境或声源证据。
 
-现存 `complex_FreqResNet_LD` 仍为项目固定标准化高斯LD混合目标，未执行原LD-TL的动态更新与仿真迁移；旧 `aca_ResConformer` 也没有原生Log-Mel/GCC-PHAT和论文AGC。新增 `NiuFNN`、`ACA_Paper`、`LD_Paper`、`MTCL_Paper` 使用独立注册及新run，当前适配/消融身份不能被原任务书的名称覆盖。
+现存 `complex_FreqResNet_LD` 仍为项目固定标准化高斯LD混合目标，未执行原LD-TL的动态更新与仿真迁移；旧 `aca_ResConformer` 也没有原生Log-Mel/GCC-PHAT和论文AGC。新增 `NiuFNN`、`ACA_Paper`、`ACA_Author`、`LD_Paper`、`MTCL_Paper` 使用独立注册及新run，当前适配/消融与完整移植身份不能被原任务书的名称覆盖。
 
 如继续研究原假说，应先独立固定统一CL权重、拟合/验证索引、输入签名及抽稀预算，完成LD物理支持诊断，并为改变输入、索引或训练目标的运行建立新身份。可选频谱伸缩增广、多环境仿真预训练与完整迁移没有因写入旧计划就自动获得完成状态；具体新增工作另行定义，当前命令契约见[远端运行指南](guides/remote_workflow/run-and-validate.md)。

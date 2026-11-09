@@ -1,0 +1,266 @@
+{
+  "schema": "swellex-niu2019-physical-plan-v2",
+  "status": "ROOT_ACCEPTED_PRIOR_AND_TRAINING_RECIPE_GATE_REQUIRED",
+  "method": "Niu2019 full nine independent 1D ResNet50 classifiers, SwellEx broadband migration",
+  "base_environment": {
+    "path": "simulation/kraken/input_kraken.env",
+    "sha256": "62d7b8e2d12de518c38e28c777fc34d9fbcd6c8ba390d6c461535b00c30ec9f0",
+    "water_depth_m": 216.5,
+    "sediment_thickness_m": 23.5,
+    "sediment_cp_top_bottom_m_s": [
+      1572.368,
+      1593.016
+    ],
+    "sediment_density_g_cm3": 1.76,
+    "sediment_attenuation_db_per_km_hz": 0.2,
+    "mudstone_thickness_m": 800,
+    "mudstone_cp_top_bottom_m_s": [
+      1881,
+      3245.8
+    ],
+    "mudstone_density_g_cm3": 2.06,
+    "mudstone_attenuation_db_per_km_hz": 0.06,
+    "halfspace_cp_m_s": 5200,
+    "halfspace_density_g_cm3": 2.66,
+    "halfspace_attenuation_db_per_km_hz": 0.02
+  },
+  "prior_status": "All six uncertainty widths below are analyst-fixed SwellEx adaptation priors, NOT measured confidence intervals and NOT values reported by Niu2019. Original paper TableII motivates varying these classes of physical parameters; actual SwellEx nominal values come from pinned local environment and are consistent with Feng2018 Fig1 environment.",
+  "draw_order": [
+    "water_depth_m",
+    "sediment_thickness_m",
+    "sediment_cp_multiplier",
+    "sediment_density_g_cm3",
+    "sediment_attenuation_db_per_km_hz",
+    "mudstone_cp_multiplier"
+  ],
+  "independent_uniform_priors": {
+    "water_depth_m": {
+      "low": 214,
+      "high": 219,
+      "rationale": "Small explicit variation about local216.5m while deepest fixed receiver212.25m remains submerged for every draw. Preserve measured SSP knots through200.162m; replace terminal216.5m knot by selected bottom at same1488.26m/s. No depth rescaling of measured SSP."
+    },
+    "sediment_thickness_m": {
+      "low": 21.15,
+      "high": 25.85,
+      "rationale": "Explicit +/-10% perturbation around23.5m; moves sediment/mudstone interfaces together, never inverts layer ordering."
+    },
+    "sediment_cp_multiplier": {
+      "low": 0.95,
+      "high": 1.05,
+      "rationale": "One common multiplier for both sediment endpoint speeds preserves within-layer gradient and remains above bottom-water speed at all bounds."
+    },
+    "sediment_density_g_cm3": {
+      "low": 1.672,
+      "high": 1.848,
+      "rationale": "Explicit +/-5% around1.76; positive fluid density. No false attribution to original TableII1.55–1.7g/cm3 YellowSea prior."
+    },
+    "sediment_attenuation_db_per_km_hz": {
+      "low": 0.15,
+      "high": 0.25,
+      "rationale": "Explicit +/-0.05 around local0.2 with positive attenuation. Preserve KRAKEN F units dB/km/Hz; do not copy Niu2019 dB/wavelength numbers without conversion."
+    },
+    "mudstone_cp_multiplier": {
+      "low": 0.95,
+      "high": 1.05,
+      "rationale": "Common multiplier for1881→3245.8m/s, retaining sediment<mudstone<fixed5200m/s halfspace for these bounds. This is the SwellEx multi-layer analogue of varying basement compressional speed."
+    }
+  },
+  "fixed": {
+    "receiver_channel_one_based": 21,
+    "receiver_depth_m": 212.25,
+    "water_ssp_speed": "unchanged measured profile",
+    "mudstone_thickness_m": 800,
+    "mudstone_density_g_cm3": 2.06,
+    "mudstone_attenuation_db_per_km_hz": 0.06,
+    "halfspace": "unchanged above",
+    "shear_speed_m_s": 0,
+    "roughness_m": 0,
+    "surface": "vacuum pressure-release",
+    "attenuation_option": "F: dB/km/Hz",
+    "ssp_interpolation": "C",
+    "phase_speed_window_m_s": [
+      100,
+      1650
+    ]
+  },
+  "sampling": {
+    "rng": "numpy.random.Generator(PCG64)",
+    "seed": 2026,
+    "draw_shape": [
+      24,
+      6
+    ],
+    "call": "rng.uniform(low_vector,high_vector,size=(24,6)); column order exactly draw_order",
+    "split": {
+      "train_env_ids": [
+        "env-000",
+        "env-001",
+        "env-002",
+        "env-003",
+        "env-004",
+        "env-005",
+        "env-006",
+        "env-007",
+        "env-008",
+        "env-009",
+        "env-010",
+        "env-011",
+        "env-012",
+        "env-013",
+        "env-014",
+        "env-015"
+      ],
+      "validation_env_ids": [
+        "env-016",
+        "env-017",
+        "env-018",
+        "env-019"
+      ],
+      "simulation_test_env_ids": [
+        "env-020",
+        "env-021",
+        "env-022",
+        "env-023"
+      ]
+    },
+    "duplicate_environment_policy": "Reject exact duplicates; no redraw",
+    "coordinate_coverage": "All96ranges×30depths in every environment; no coordinate subsampling within an environment",
+    "source_sample_counts": {
+      "train": 46080,
+      "validation": 11520,
+      "simulation_test": 11520,
+      "total": 69120
+    },
+    "nominal_gate_environment": "separate original nominal fixture, excluded from24random environmental IDs"
+  },
+  "axes": {
+    "frequencies_hz": {
+      "first": 200,
+      "last": 400,
+      "step": 1,
+      "count": 201
+    },
+    "source_range_km": {
+      "first": 0.5,
+      "last": 10,
+      "step": 0.1,
+      "count": 96
+    },
+    "source_depth_m": {
+      "first": 2,
+      "last": 60,
+      "step": 2,
+      "count": 30
+    }
+  },
+  "preflight_fail_closed": [
+    "Source and receiver must lie strictly inside water, all layer thicknesses/densities/cp/attenuations valid and finite.",
+    "KRAKEN must yield nonempty modes and FIELD exact requested frequency/source/receiver/range axes; empty modes, field zeros, nonfinite output or mismatch fail the named environment and preserve artifacts.",
+    "No silent resampling, narrower prior, coordinate deletion or replacement by nominal environment.",
+    "All69120rawmagnitude rows retained; Eq3constant vector=>zero vector, Eq4zero-max block=>zero block; log counts and preserve singleton tail frequency400.",
+    "Small independent synthetic parser/oracle tests and actual nominal+boundary fixtures before full bank; boundary checks are engineering gates not proof of environment truth."
+  ],
+  "feature_contract": {
+    "method": "MAG",
+    "raw_magnitude_shape": "[N,201]",
+    "normalized_X_shape": "[N,201]",
+    "formula": "abs(single-receiver FIELDcomplexpressure) then globalminmax then consecutive20-bin segment max; scalar1bin tail retained",
+    "pressure_L2_normalization": false,
+    "source_noise_added": false,
+    "zero_handling": "constant global vector→zeros; zero-max segment→zeros, record counts; never drop samples/bins",
+    "provenance": "retain complex pressure, rawMAG, normalizedX, source coords,envID,partition,envbytes/SHA,solverbuild/source/compiler identities,phase andrelative1m convention"
+  },
+  "hierarchy": {
+    "coarse_edges_km": [
+      0.5,
+      2.5,
+      5,
+      7.5,
+      10
+    ],
+    "coarse_boundary": "left-closed/right-open except final inclusive",
+    "fine_range_supports_km": [
+      [
+        0.5,
+        3
+      ],
+      [
+        2,
+        5.5
+      ],
+      [
+        4.5,
+        8
+      ],
+      [
+        7,
+        10
+      ]
+    ],
+    "fine_range_classes": [
+      26,
+      36,
+      36,
+      31
+    ],
+    "depth_classes": 30,
+    "routing": "coarse argmax selects independently trained range anddepth classifiers; fineargmax reads fixed physical grid; no groundtruth routing in finalmetrics"
+  },
+  "training_root_accepted": {
+    "models": 9,
+    "seed": 2026,
+    "batch": 384,
+    "optimizer": "Adam",
+    "lr": 0.001,
+    "weight_decay": 0,
+    "lr_schedule": "constant",
+    "coarse_updates": 1000,
+    "each_fine_range_updates": 2000,
+    "each_fine_depth_updates": 500,
+    "checkpoint_selection": "simulation validation CE; earliest tie",
+    "measured_finetune": false,
+    "budget_disclosure": "Fixed reduced-update SwellEx migration, not original2e8–8e8sample or1.5/10/2epoch-equivalent compute.",
+    "validation_interval_updates": 100,
+    "validate_final_update": true,
+    "gradient_clip_norm": null,
+    "betas": [
+      0.9,
+      0.999
+    ],
+    "eps": 1e-08,
+    "amsgrad": false,
+    "model_seed_rule": "2026+index with index0coarse,1range1,2depth1,3range2,4depth2,5range3,6depth3,7range4,8depth4",
+    "initialization": "independent full network for each index, no copied coarse/backbone/head weights",
+    "precision": "float32, no AMP",
+    "validation_batch_size": 384,
+    "training_sampler": "independent seeded shuffled cycles through allowed source training rows; continue cycles to exact update budget; no test rows",
+    "model_selection": "strict improvement of mean CE over entire matching validation subset, earliest tie; persist step and CE"
+  },
+  "evaluation_separation": {
+    "simulation": "Frozen independent fourenvtest only after all9fits/val selection",
+    "measured": "All confirmed chirp groups, including lower-SNR literature group; events frozen without range/error access; final labels use receive-window midpoint ship-to-VLA interpolated proxy and nominal source depth separately identified; no claim exact acoustic source/transmission-timegroundtruth.",
+    "outputs": [
+      "per-event9model routing andrange/depthpredictions",
+      "coarseaccuracy",
+      "routedrangeMAE/RMSE/bias",
+      "deptherrors against explicitnominalproxy only",
+      "per-group andchirp-shape stratifiedmetrics",
+      "all-event aggregate witheventandgroupcounts",
+      "source/simtest metrics separate frommeasuredmetrics"
+    ],
+    "not_native_Q": true
+  },
+  "limitations": [
+    "24environment draws do not establish universal environmental generalization.",
+    "Range-independent4-layer local profile andfixedwaterSSP may mismatch S5actualpropagation.",
+    "200–400Hz andsingleVLAreceiver are necessary explicit adaptations to available source andarray.",
+    "Received broadband andliteratureLFM/HFM do not directlycalibrate actualsource magnitude envelope."
+  ],
+  "source_noise_evidence": {
+    "status": "EXPLICIT_IN_ORIGINAL",
+    "paper_page": 218,
+    "local_pdf_page": 9,
+    "section": "III D4 SNR",
+    "statement": "Training data are noiseless; noisy signals only form SNR test sets. Flat training source magnitude also stated p217 Fig9."
+  }
+}

@@ -94,7 +94,7 @@ FIELDS = {
 
 OPTIONAL_FIELDS = {
     "dataset": {"supplemental_features"},
-    "training": {"train_subsample_stride"},
+    "training": {"train_subsample_stride", "optimizer", "lr_schedule", "grad_clip_max_norm"},
     "grnn": {"reference_subsample_stride", "val_split_mode", "val_fraction", "val_gap_s"},
 }
 
@@ -198,6 +198,8 @@ def validate_config(config: dict) -> dict:
         raise ValueError("validation.seed must be between 0 and 4294967295")
 
     d = config["dataset"]
+    if "ACA_Author" in networks and "aca_author" not in d.get("supplemental_features", []):
+        raise ValueError("ACA_Author requires dataset.supplemental_features containing aca_author")
     if not isinstance(d["frequency_selection_modes"], list):
         raise ValueError("dataset.frequency_selection_modes must be a list")
     freq_cfg = d["frequency_selection_config"]
@@ -218,6 +220,11 @@ def validate_config(config: dict) -> dict:
     )
 
     t = config["training"]
+    if t.get("optimizer", "adamw") not in ("adamw", "adam"):
+        raise ValueError("training.optimizer must be adamw or adam")
+    if t.get("lr_schedule", "cosine") not in ("cosine", "constant"):
+        raise ValueError("training.lr_schedule must be cosine or constant")
+    positive(t.get("grad_clip_max_norm", 5.0), "training.grad_clip_max_norm", zero=True)
     for key in ("epochs", "batch_size", "predict_batch_size", "base_channels"):
         positive(t[key], f"training.{key}", integer=True)
     positive(t["num_workers"], "training.num_workers", integer=True, zero=True)

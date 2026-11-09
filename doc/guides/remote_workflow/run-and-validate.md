@@ -26,7 +26,7 @@
 | `--preset` | `full` | `full`、`train_before` 或 `train_after`（对应 `scripts/remote_workflow/presets/<preset>.toml`，与 `--config` 互斥） |
 | `--config PATH` | 预设 TOML | 完整的自定义或专题实验 TOML 路径（如 `scripts/remote_workflow/presets/{scm_multisnapshot,complex_freq_resnet,academic_baselines}/...`，或 `scripts/remote_workflow/presets/small_sample_generalization/protocols/` 下覆盖 `Q1/Q5`、`Q2`、`Q3`、`Q4` 与 `sub50`、`sub25`、`sub12p5` × 3 种子 `{2026, 2027, 2028}` 的 36 个协议 TOML（4个SCM协议×3密度×3种子，Q5复用Q1的RBD配置），与 `--preset` 互斥；存在未知或缺失字段时直接报错）；详见[默认配置说明](workflow-config.md) |
 | `--method` | `experiment.methods` | 从 `RBD`、`SCM` 中选择 `1..N` 个不重复项（仅按需生成并校验所选特征方法的数据集） |
-| `--network` | `experiment.networks` | 从 17 种注册架构中选择 `1..N` 个不重复项：10 个神经网络架构（`complex_CNN`、`complex_FreqResNet`、`ResNet18`、`ResNet50`、`niu_Classifier`、`complex_FreqResNet_LD`、`aca_ResConformer`、`mtcl_Net`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`）、`GRNN` 以及 2 个简正波匹配场评估器（`Bartlett_MFP`、`LFDMFP`），以及显式启用的 `NiuFNN`（双路）、`ACA_Paper` / `LD_Paper` / `MTCL_Paper`（仅SCM）；默认预设仍为13架构/26槽，全部注册31槽 |
+| `--network` | `experiment.networks` | 从 18 种注册架构中选择 `1..N` 个不重复项：10 个神经网络架构（`complex_CNN`、`complex_FreqResNet`、`ResNet18`、`ResNet50`、`niu_Classifier`、`complex_FreqResNet_LD`、`aca_ResConformer`、`mtcl_Net`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`）、`GRNN` 以及 2 个简正波匹配场评估器（`Bartlett_MFP`、`LFDMFP`），以及显式启用的 `NiuFNN`（双路）、`ACA_Paper` / `ACA_Author` / `LD_Paper` / `MTCL_Paper`（仅SCM）；默认预设仍为13架构/26槽，全部注册32槽 |
 | `--no-cache` | 关闭 | 强制重新生成 HDF5 特征数据集，不复用已校验的远程缓存 |
 
 若需快速执行流水线冒烟测试，可复制 `presets/full.toml`，将 `dataset.segment_end_s = 59.0` 且 `training.epochs = 1`，再通过 `--config` 传给 `validate`（注意 `range_overlap` 要求时间段跨越最近通过点 CPA，因此 `0–59 s` 不能用于 `range_overlap`）。
@@ -41,7 +41,7 @@ UTC_timestamp-pack-split-method-network-8hex
 20261013T120000Z-base-after-all-GRNN-a1b2c3d4
 ```
 
-架构清理前记录的历史运行（含 ELM 与 `real_CNN` 的 13/15 模型方案或其他实验包标签）仅作历史留档：当前的 `status`、`fetch` 与可视化流程均严格对照 `base_pack` 现行注册目录（默认13架构/26槽，含显式启用项共17架构/31槽）及 `report.json` 中记录的 `selected` 子集进行校验，并拒绝未注册的旧模型。
+架构清理前记录的历史运行（含 ELM 与 `real_CNN` 的 13/15 模型方案或其他实验包标签）仅作历史留档：普通RBD/SCM运行的 `status`、`fetch` 与可视化流程严格对照 `base_pack` 现行注册目录（默认13架构/26槽，含显式启用项共18架构/32槽）及 `report.json` 中记录的 `selected` 子集进行校验，并拒绝未注册的旧模型。独立 `paper-study` 另校验已登记的study身份；`MAG/Niu2019`不扩展普通模型目录。
 
 | 状态 | 退出码 | 含义 |
 |---|---:|---|
@@ -62,12 +62,38 @@ UTC_timestamp-pack-split-method-network-8hex
 
 - `output/data/<run_id>/`：包含 `report.json`、`request.json`、`manifest.json`、`logs/`、预测 CSV / 训练历史 JSON 以及 `delivery-verification.json`（已归档专题实验位于 `archive/output/` 下）。
 - `output/figure/<run_id>/`：渲染生成的 PDF 图表（详见[结果可视化](result-visualization.md)）。原始 HDF5 数据集、神经网络检查点、GRNN 参考库与 MFP 拷贝场参考文件均保留在 `haiqin` 上。
-- 无需 SSH 即可在本地离线合并多次 `base_pack` 运行的指标汇总：`python3 -B -m scripts.remote_workflow.compare_results [--input-dir output/data] [--output-dir output/data/comparison]`（`compare_results` 强制校验现行注册目录（默认13架构/26槽，含显式启用项共17架构/31槽），因此传入的 `--input-dir` 需排除清理前的 13/15 模型旧运行 `8574007c` 与 `a7b8f27d`）。
+- 无需 SSH 即可在本地离线合并多次普通 `base_pack` 运行的指标汇总：`python3 -B -m scripts.remote_workflow.compare_results [--input-dir output/data] [--output-dir output/data/comparison]`。该工具强制校验现行注册目录（默认13架构/26槽，含显式启用项共18架构/32槽），传入目录仍需排除清理前的13/15模型旧运行 `8574007c` 与 `a7b8f27d`。合法 `paper-study` 报告可与普通报告共存：工具核验其身份后将run_id、分流原因和报告SHA记入 `comparison.json` / `provenance.json` 的 `excluded_runs`，CLI打印数量；其指标由各自专用汇总器处理，不混入普通结果。
 
 ## 专题02复核配置与门禁
 
-修正配置位于 `scripts/remote_workflow/presets/academic_baselines/review_20261109/protocols/`，不覆盖历史配置/run_id。[预先固定方案](../../report/02-review-20261109-run-plan.md)规定先quick（独立公式oracle、原生输入与时间支持、GRNN/neural索引、检查点和CUDA前反向），再smoke短训练闭环；门禁通过后才运行正式100轮协议，实际状态以远端报告为准，不把配置或测试存在视为通过。
+修正配置位于 `scripts/remote_workflow/presets/academic_baselines/review_20261109/protocols/`，不覆盖历史配置/run_id。[预先固定方案](../../report/02-academic-baselines-comparison-report.md#51-已实现的输入参数与训练边界)规定先quick（独立公式oracle、原生输入与时间支持、GRNN/neural索引、检查点和CUDA前反向），再smoke短训练闭环；门禁通过后才运行正式100轮协议，实际状态以远端报告为准，不把配置或测试存在视为通过。
 
 复核配置请求 `dataset.supplemental_features=["pressure","aca"]`，GRNN显式使用与神经网络相同的 `periodic_blocked`；默认三份预设只新增 `["pressure"]` 支持修正LFDMFP，旧默认神经模型选择不变。LFDMFP缺旁路/旧artifact直接拒绝；RBD/SCM载体的同声压结果不重复作为两个物理方法统计。阶段来源与方法适配见[神经模型指南](../network_training/neural-models.md#显式启用的论文核心模块)。
 
-LFDMFP另有[积分精度门禁](../../report/02-lfdmfp-quadrature-audit.md)：独立开放GL8、固定模态解、全部距离/参与频率/频对算子差界连续两次达标；初始最大单元2m、归一化差界阈值1e-5、最多6次细化。未收敛拒绝构建，v1压力梯形参考库拒绝加载。正式重跑产生的v1历史运行与指标保留；最终LF比较行须用显式 `superseded/replacement` 链指向通过门禁的新运行，其余神经网络及GRNN结果不因积分修复重跑。追加门禁/替代运行不重复计入原59个有效比较槽位。
+LFDMFP另有[积分精度门禁](../../report/02-academic-baselines-comparison-report.md#56-lfdmfp全水柱开放gl8算子与收敛证书)：独立开放GL8、固定模态解、全部距离/参与频率/频对算子差界连续两次达标；初始最大单元2m、归一化差界阈值1e-5、最多6次细化。未收敛拒绝构建，v1压力梯形参考库拒绝加载。正式重跑产生的v1历史运行与指标保留；最终LF比较行须用显式 `superseded/replacement` 链指向通过门禁的新运行，其余神经网络及GRNN结果不因积分修复重跑。追加门禁/替代运行不重复计入原59个有效比较槽位。
+
+## 完整论文方法与统一Q多阶段运行
+
+```bash
+./scripts/run.sh base_pack paper-study --plan PATH
+./scripts/run.sh base_pack status --run RUN_ID
+./scripts/run.sh base_pack fetch --run RUN_ID
+```
+
+`PATH`为显式冻结JSON计划，例子和数据计划位于[`full_methods_20261109/`](../../../scripts/remote_workflow/presets/academic_baselines/full_methods_20261109/)。模型结构、损失、特征及阶段不能通过普通`--network`筛选或通用TOML训练参数暗中改变；`--config`仅提供远端工作流环境设置。未知study、额外字段、缺失SHA、未通过门禁及来源不一致均拒绝。
+
+| study | 作用与边界 |
+|---|---|
+| `ld2022` | 真实9频KRAKEN源硬分类预训练→完整LD实测微调→独立留出；固定20/30轮正式计划 |
+| `aca2025` | 完整作者候选的S5 100轮→独立S59 15%/30%各30轮微调；全部拟合后评估S5与S59 0/15/30% |
+| `mtcl2026` | 真实标准/扰动双环境配对预训练200轮→冻结骨干/BN的S头50轮微调→留出 |
+| `nativeq-prepare` | 从历史Q身份生成三种完整方法的独立fit/heldout HDF5；显式纯CPU、4线程、独立数据锁，可与GPU训练并行 |
+| `nativeq-ld-source` | 单独生成0.5–10 km/165类纯仿真源并训练20轮，不访问实测文件 |
+| `nativeq-target` | 单个(Q,完整模型,种子)训练；正式100轮，引用PASS共享准备及固定纯仿真源；ACA强制从头训练 |
+| `niu2019` | 独立 `MAG/Niu2019` 身份；核验完整多环境模值库，九个完整一维ResNet50各自训练/验证选模，完成后评估独立仿真环境和冻结实测扫频事件；无实测微调 |
+
+`profile=gate`缩小网格或轮数，但保留完整网络与方法核心。Q目标gate仅做拟合/验证，不打开正式留出文件。正式计划的gate pin包含既有run ID和报告SHA，执行前复核该门禁与当前可执行源码摘要一致；每次都上传独立快照，不能覆盖远端检出或旧run。网络训练保持CUDA锁，禁止在CUDA异常时回退CPU。
+
+Niu2019的gate使用完整仿真库，每个网络1次更新及独立仿真验证，不读取仿真测试行或实测HDF5。正式预算、物理先验与无标签事件清单位于[`niu2019/`](../../../scripts/remote_workflow/presets/academic_baselines/full_methods_20261109/niu2019/)，源库生产者代码、事件和HDF5均须匹配所pin的SHA。该study的run ID采用 `UTC-base-full-MAG-Niu2019-8hex`，公共status/fetch只接受这一已登记组合；普通 `--method` 仍限RBD/SCM。指标汇总与图件分别由 `visualization.paper_methods` 和 `visualization.niu2019_results` 在haiqin生成，原生协议、统一Q、宽带事件评测分开输出。
+
+源/目标检查点、HDF5和求解器中间产物留在远端run的`study/`内；小型报告、日志、预测CSV、计划、数据/阶段manifest经`paper-study-delivery.json`逐文件SHA校验后回传。原生协议和统一Q不合并排名；阶段PASS表示工程/来源闭环，实际精度及未复现项以[02完整方法章节](../../report/02-academic-baselines-comparison-report.md#6-完整方法补齐独立运行与结果边界)为准。中断训练不自动续成已完成阶段，重试使用新run ID并保留失败记录。

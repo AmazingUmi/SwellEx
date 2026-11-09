@@ -73,6 +73,8 @@ def run_epoch(
     y_std: float,
     loss_space: str = "normalized",
     optimizer: torch.optim.Optimizer | None = None,
+    *,
+    grad_clip_max_norm: float = 5.0,
 ) -> dict[str, float]:
     if not math.isfinite(y_mean) or not math.isfinite(y_std) or y_std <= 0:
         raise ValueError("Target normalization must be finite with positive std.")
@@ -126,7 +128,8 @@ def run_epoch(
             if training:
                 optimizer.zero_grad(set_to_none=True)
                 loss.backward()
-                torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=5.0)
+                if grad_clip_max_norm > 0:
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=grad_clip_max_norm)
                 optimizer.step()
 
         batch_size = y_km.size(0)

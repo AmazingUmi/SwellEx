@@ -50,7 +50,7 @@
 
 ## 可选原生特征旁路
 
-`dataset.supplemental_features` 是可选的去重列表，缺省为 `[]`，可选值为 `"pressure"`、`"aca"`。它们由原始时间窗另外生成，不改动 RBD/SCM `/X` 的定义，选择与溯源写入数据集清单并参与缓存区分。默认 `full`、`train_before`、`train_after` 请求 `["pressure"]`；专题02 `review_20261109` 请求两者，旧缓存不能当作包含旁路的新缓存复用。
+`dataset.supplemental_features` 是可选的去重列表，缺省为 `[]`，可选值为 `"pressure"`、`"aca"`、`"aca_author"`。它们由原始时间窗另外生成，不改动 RBD/SCM `/X` 的定义，选择与溯源写入数据集清单并参与缓存区分。默认 `full`、`train_before`、`train_after` 请求 `["pressure"]`；专题02 `review_20261109` 请求前两者，完整作者ACA另用新旁路；旧缓存不能当作包含旁路的新缓存复用。
 
 | HDF5 路径 | 形状与定义 |
 |---|---|
@@ -58,11 +58,35 @@
 | `/pressure/snapshot_start_s` | `[sample,snapshot]`，以秒记录各快拍起始时刻；组属性含 `schema=synchronous-pressure-v1`、`normalization=none`、FFT窗、去均值、快拍时长及步长 |
 | `/aca/log_mel` | `[sample,4,64,frame]`（21阵元VLA默认均匀选四阵元，0-based `[0,7,13,20]`），保留原始音频能量的自然对数 Mel 滤波器组功率 |
 | `/aca/gcc_phat` | `[sample,6,129,frame]`，四阵元全部六对的带符号时延 `-64..64` 样本 GCC-PHAT |
+| `/aca_author/log_mel` | `[sample,21,75,64]`，完整作者候选；轴为sample/element/frame/mel，逐阵元dB功率 |
+| `/aca_author/gcc_phat` | `[sample,210,75,64]`，全部阵元对；轴为sample/pair/frame/lag，lag −32…31 |
 
 ACA 直接从对应原始音频片段生成，Hann 40样本、hop20，不补帧；`n_fft=256`、64个Mel滤波器、时延范围与子阵选择是明确披露的实现适配。它有真实片段内时间轴，不是选取64个Mel刻度频点，也不从归一化SCM对角线/相位合成。`/aca` 元数据保存帧起点，结合 `/time/window_start_s` 恢复绝对时间；全阵元物理签名与子阵/阵元对签名均须保留。原生表示通过 `native_input_signature` 另作跨训练、验证、测试及检查点比对。
+
+上段描述旧 `/aca` 适配。独立 `/aca_author` 固定为21元、1500 Hz、1 s、单快拍、不去均值；采用FFT1024、周期Hann40/hop20、居中零填充、Slaney滤波器及逐阵元80 dB截幅，原生帧/lag轴与版本必须精确核对。W9、子阵和旧轴序均拒绝，不能静默裁剪。细节及作者源码对照见[完整方法清单](../../report/02-academic-baselines-comparison-report.md#63-完整方法材料s59时间通道审计与仿真迁移门禁)。
+
+仿真数据由独立 `simulation_bank.py` 写 `swellex-simulation-bank-v1`：原生KRAKEN/FIELD全复压力、逐频单位范数SCM及源深/距离/坐标组/域/分区与求解器来源；不伪造 `/time` 录音字段，不走海试dataset validator。标准/扰动配对manifest核对真实环境/声压差异、相同坐标与分区。SIO、KRAKEN和仿真bank模块的可执行计划与工程边界同见上述清单。
 
 LFDMFP 必须消费同步声压旁路，缺失时拒绝，不能用旧平均SCM或波束响应静默替代。同一时间/频率协议下，RBD与SCM载体的同声压评估不构成两个独立物理方法。
 
 周期验证切分共享 `common/h5_utils.py:periodic_blocked_split_indices`：使用真实 `[window_start_s,window_stop_s)` 支持拒绝训练/验证原始采样点重叠，不能仅以中心间隔代替窗口支持。GRNN 的显式 `periodic_blocked` 模式与神经网络复用该函数；验证切分后再分别进行训练/参考库抽稀。当前Q协议 `val_gap_s=T_eff` 的索引是否保持，须以远端契约测试与对应报告核实，不把测试文件存在写成通过。
 
-声压旁路的数值定义不受LFDMFP v2求积修复影响：开放GL8节点、预积分算子与收敛证据属于MFP参考库，不属于HDF5特征。求积精度在固定模态场上预先判定，不用海试压力或标签调参；见[积分精度审计](../../report/02-lfdmfp-quadrature-audit.md)。
+声压旁路的数值定义不受LFDMFP v2求积修复影响：开放GL8节点、预积分算子与收敛证据属于MFP参考库，不属于HDF5特征。求积精度在固定模态场上预先判定，不用海试压力或标签调参；见[积分精度审计](../../report/02-academic-baselines-comparison-report.md#56-lfdmfp全水柱开放gl8算子与收敛证书)。
+
+## 完整方法的独立数据计划
+
+`aca2025_study.py`、`ld2022_study.py`、`mtcl2026_study.py`分别生成论文派生协议的数据，不修改通用生成器的默认切分。原始输入、工具链和环境均显式pin SHA；实测拟合/留出写入不同HDF5。源库记录真实物理坐标与环境身份，不能用实测数据复制或随机特征伪装独立仿真域。
+
+ACA的S59发布距离表相对音频有60秒原点差；本协议仅用标签覆盖的音频`[60,3900)`，保留原始窗编号，不能将发布表Duration直接当音频秒数。S5/S59位置表由深至浅、音频通道由浅至深，只反转位置映射。原标签为拖船轨迹代理且有插值间隙，不能解释为逐秒实测水下源真值，见[时间/通道审计](../../report/02-academic-baselines-comparison-report.md#63-完整方法材料s59时间通道审计与仿真迁移门禁)。
+
+统一Q另由`native_q_study.py`按固定历史HDF5与summary复用原ID、中心、float32标签，原checkpoint内部索引由独立审计确认一致。ACA/LD取中心±0.5秒，MTCL取±1秒，不将旧W9平均SCM裁剪后声称原生输入。共同训练purge按旧支持与2秒中较大者计算；验证、留出中心及标签不变。Q1/Q2各额外剔除10个拟合窗，Q3/Q4保持原索引；跨模型采用同一安全训练集合。原生特征实际轴和窗口支持随每份HDF5记录，新模型之间的Q1/3或Q2/4差异不能解释为使用W9。
+
+`native_q_ld_source.py`独立生成0.5–10 km源域，使165类物理轴覆盖Q训练标签；该模块只接受环境与求解器5个输入，不读取实测数据，不改原生LD的1–10 km源域计划。所有路径与完整工程门禁见[完整方法记录](../../report/02-academic-baselines-comparison-report.md#61-统一q使用原生输入36个正式运行完成)。
+
+## Niu2019独立MAG契约
+
+`niu2019_contract.py` 是仅依赖标准库的元数据契约；数值前端、纯仿真库、实测事件制备分别位于 `niu2019_frontend.py`、`niu2019_source.py`、`niu2019_measured.py`。MAG不伪装为SCM旁路，也不改变原 `/X` 的RBD/SCM定义。独立 `swellex-niu2019-mag-v1` 文件保存float32 `/X` 和 `/raw_magnitude`，均为 `[sample,201]`；频轴float64为200至400 Hz、1 Hz采样，接收阵元21、深度212.25 m，归一化为原文全向量min–max后每20点最大值归一。末尾不足20点仍保留，零分母映零且计数。
+
+源库另存complex64 `/pressure`、真实仿真距离/深度、环境/坐标ID及train/val/test索引，按完整环境分区，不伪造录音时间。24环境×96距离×30深度共69,120行，16/4/4环境分区；保留环境、求解器与生产者源码SHA。实测库只有36个冻结扫频事件，保存7秒采样支持、事件/组ID、谱脊类型假设、船位距离代理与 `/nominal_source_depth_m`，不能把名义54 m保存成实测 `/source_depth_m`。无实测训练/验证行；事件先在不读标签/模型误差时冻结，随后只给最终留出附标签。
+
+7秒矩形DFT不去均值、不补零，原生FFT间隔为1/7 Hz，取每7个bin得到1 Hz采样网格；不做CW抑制、源谱校准或标签驱动选片段。训练器只消费HDF5与纯标准库契约。频带、时长、环境先验和缩减计算预算均属明确SwellEx适配，详见[宽带方案与证据](../../report/02-academic-baselines-comparison-report.md#65-niu2019独立宽带路线的信号证据与冻结方案)。

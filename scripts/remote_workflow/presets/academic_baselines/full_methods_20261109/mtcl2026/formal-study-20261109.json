@@ -1,0 +1,197 @@
+{
+  "schema_version": 1,
+  "study": "mtcl2026",
+  "profile": "formal",
+  "purpose": "Full MTCL dual-domain architecture with explicit physical perturbations and S-head measured fine-tuning under a fixed reconstructed SwellEx protocol. Final heldout prediction only after both completed fitting stages.",
+  "data": {
+    "plan": {
+      "path": "scripts/remote_workflow/presets/academic_baselines/full_methods_20261109/mtcl2026/formal-data.json",
+      "sha256": "d78fca629e51d0231272889813fb58a191609115c294d7c3869b1d0f5556b972"
+    },
+    "inputs": [
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_1.mat",
+        "sha256": "c174189582d76426f1009419f26042ff9ce2cc279092a2341df091b743d67c16"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_10.mat",
+        "sha256": "1b37eca52dcc89fce3e65b9100a218938433c43a7af6920cf5a9603025faf39a"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_11.mat",
+        "sha256": "7ffb09af724d8c8c2e47a8a66971ff1116ba9c7f5fe409ccfbde032b52ba02f5"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_12.mat",
+        "sha256": "151869f997b777a1452290b73f15473a2009e7e068926d45c073403bdb9016a1"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_13.mat",
+        "sha256": "f09c40e3f8065e3311e6ab977e00241d66f9276ed14235a59de61e812cd5babe"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_14.mat",
+        "sha256": "243cc6a2f1850e5d1d97702aacc8e82cb6591273fae75d7bb9e64b56ee175350"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_15.mat",
+        "sha256": "9fc3b5b760e1794352e37d3e1b28e1a9773ddda09120087112f424eb25ed6673"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_16.mat",
+        "sha256": "2f136b84079dd8b5c3339a7fd7cc9691e157a18773c3bcf3026aed3e92323f3d"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_17.mat",
+        "sha256": "098cfc3dd1c134540cc1e9f75aedbc45b3ef20fd5427dd7fc64e44e5f3549e2a"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_18.mat",
+        "sha256": "047eb3370aeca5fa6b644bea2c9dc732ce08acdd5a5600c715d80d3850a72e63"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_19.mat",
+        "sha256": "681976b0fb772ae5b084498cb0be065cd108ec718f97f2ee469d4a21a8826732"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_2.mat",
+        "sha256": "a6199190d960e7f97ac912ef297c254baec5cb616f2896660680648c0b3a8d6e"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_20.mat",
+        "sha256": "54033d939a411858fc1918bf15d66eaa2cf3d94dfe734de8a62d2ed21b97a06c"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_21.mat",
+        "sha256": "67c5011ccc24043abfc556e4973e0039bbbb7da402a38d762c403d72ab4566db"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_3.mat",
+        "sha256": "f8e3811896e5b6adfd99de4de330bd7911e2d01e0d628c21fc9776666d9e9cb7"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_4.mat",
+        "sha256": "e637c42db47ac550639eee91dfa4fbfba87d6ef4ee6c9eb1c593726fd4f1e10e"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_5.mat",
+        "sha256": "7848e339cc26d1c3af011adfbd20fcd2facddfdfcd6242f01cdac9dafde0a03c"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_6.mat",
+        "sha256": "615f195548a24ae2da764ff1f6c55ad72f5c7fdbbb2068402a39ea072ddd8ed3"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_7.mat",
+        "sha256": "5d9ffbea044458aa16fab52cdc6b679d75510df6dfe58cf3c6a60fa38f053d8a"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_8.mat",
+        "sha256": "11e30cbc1ce6b15ee0442b0ba21b070f5049a068688fc192e18343b288f0cd22"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_9.mat",
+        "sha256": "5c971452fd3e57d7f1bb7a6582c4d02a4aa8a257ee76dd4e6a8e65f6f6191b52"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/range/RangeEventS5/SproulToVLA.S5.txt",
+        "sha256": "d0e86fe1d75d57c64945a7ed6f8de957fb38cd28abdd0ae2b3384b3cbb41b549"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/positions/positions_vla.txt",
+        "sha256": "c65335b65fa9da6050bc6c84817d141fec2d722f057abf3bda957809af57639b"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/simulation/kraken/input_kraken.env",
+        "sha256": "62d7b8e2d12de518c38e28c777fc34d9fbcd6c8ba390d6c461535b00c30ec9f0"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx_validation/audits/topic02-full-methods-20261109-kraken-20261109T005832Z/build-manifest.json",
+        "sha256": "0d6bb7c7860ae823d300782756b1c5722573684d838e6c2ca8da68696b694a8e"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx_validation/audits/topic02-full-methods-20261109-kraken-20261109T005832Z/source-manifest.json",
+        "sha256": "4124ba4b251f1f7adcc9cb3584d552d79c581f2ea742add157bc2d9b37ae2488"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx_validation/audits/topic02-full-methods-20261109-kraken-20261109T005832Z/source/Kraken/kraken.exe",
+        "sha256": "c463eed3b76c1154b539e636b59cc6e1ffc641d7a71ebd645af2ff53aebdb7a1"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx_validation/audits/topic02-full-methods-20261109-kraken-20261109T005832Z/source/KrakenField/field.exe",
+        "sha256": "bf13ad6665c53707bd9a19f477acd78f03f3038daf191b4e6692d241103ea96b"
+      }
+    ]
+  },
+  "model": {
+    "input_pairs": 231,
+    "input_freq_bins": 12,
+    "base_channels": 64,
+    "dropout": 0.0,
+    "task_channels": 64,
+    "hidden_features": 256,
+    "contrastive_margin": 1.0,
+    "contrastive_weight": 0.1,
+    "range_neighborhood_km": 0.03,
+    "depth_neighborhood_m": 25.0
+  },
+  "source": {
+    "seed": 2026,
+    "epochs": 200,
+    "train_batch_size": 200,
+    "validation_batch_size": 200,
+    "shuffle_training": true,
+    "select_by": "rmse_km",
+    "gradient_clip_norm": null,
+    "optimizer": {
+      "name": "Adam",
+      "parameters": {
+        "lr": 0.001,
+        "betas": [
+          0.9,
+          0.999
+        ],
+        "eps": 1e-08,
+        "weight_decay": 0.0,
+        "amsgrad": false
+      }
+    },
+    "scheduler": {
+      "name": "StepLR",
+      "step_size": 100,
+      "gamma": 0.1
+    }
+  },
+  "target": {
+    "seed": 2026,
+    "epochs": 50,
+    "train_batch_size": 200,
+    "validation_batch_size": 200,
+    "shuffle_training": true,
+    "select_by": "rmse_km",
+    "gradient_clip_norm": null,
+    "optimizer": {
+      "name": "Adam",
+      "parameters": {
+        "lr": 0.001,
+        "betas": [
+          0.9,
+          0.999
+        ],
+        "eps": 1e-08,
+        "weight_decay": 0.0,
+        "amsgrad": false
+      }
+    },
+    "scheduler": {
+      "name": "StepLR",
+      "step_size": 10,
+      "gamma": 0.9
+    }
+  },
+  "approved_changed_axes": [],
+  "gate": {
+    "run_id": "20261109T021618Z-base-full-SCM-MTCL_Paper-8295c744",
+    "report_sha256": "91b531a2db32532a25c5998f76345b648a4e10daffb29f05f180ca05d70862bb"
+  }
+}

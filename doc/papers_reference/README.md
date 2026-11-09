@@ -2,7 +2,7 @@
 
 本文档与配套汇总表 [`papers.xlsx`](papers.xlsx) 按统一编号顺序（`[1]`–`[35]`）同步维护：在原 28 篇核心文献（`[1]`–`[28]`）逐篇核查勘误的基础上，增补 7 篇 2017–2026 年高相关水声测距代表作（`[29]`–`[35]`），系统整理各文献的规范引文、核心方法、实验范式、宣称定位精度与五大技术路线演进规律，与本仓库结果的对应须区分原文自报结果、项目借鉴变体和新注册论文核心适配，不能直接跨论文排序。
 
-2026-11-09补充：本次仅修订本Markdown中的**项目实现对应与科学解释**，保留35条引文及下表论文自报数值，未修改 `papers.xlsx`。本说明独立于文献原始汇总；表中论文性能不代表本项目已复现。方法核对见[经典方法审计](../report/02-paper-fidelity-audit-classic.md)、[神经方法审计](../report/02-paper-fidelity-audit-neural.md)、[LFDMFP积分精度审计](../report/02-lfdmfp-quadrature-audit.md)，结果归属与运行状态见[专题02复核报告](../report/02-academic-baselines-comparison-report.md)和[专题03历史复核报告](../report/03-small-sample-architecture-report.md)。本文修订前的HEAD原文保存在[逐字节快照](../../archive/source/topic02-pre-audit/doc/papers_reference/README.md)。
+2026-11-09补充：本次仅修订本Markdown中的**项目实现对应与科学解释**，保留35条引文及下表论文自报数值，未修改 `papers.xlsx`。本说明独立于文献原始汇总；表中论文性能不代表本项目已复现。方法核对见[经典方法审计](../report/02-academic-baselines-comparison-report.md#21-经典学习与物理方法原文逐项核对)、[神经方法审计](../report/02-academic-baselines-comparison-report.md#22-神经方法原文与共享组件逐项核对)、[LFDMFP积分精度审计](../report/02-academic-baselines-comparison-report.md#56-lfdmfp全水柱开放gl8算子与收敛证书)，结果归属与运行状态见[专题02复核报告](../report/02-academic-baselines-comparison-report.md)和[专题03历史复核报告](../report/03-small-sample-architecture-report.md)。本文修订前的HEAD原文保存在[逐字节快照](../../archive/source/topic02-pre-audit/doc/papers_reference/README.md)。
 
 ## 本地已收集原文
 
@@ -13,12 +13,12 @@
 | `[1]` | [Range-dependent matched-field inversion of SWellEX-96 data using the downhill simplex algorithm](<selected_papers/Range-dependent matched-field inversion of SWellEX-96 data using the downhill simplex algorithm.pdf>) | 距离相关匹配场反演（MFI） |
 | `[2]` | [Source localization in an ocean waveguide using supervised machine learning](<selected_papers/Source localization in an ocean waveguide using supervised machine learning.pdf>) | SCM监督学习；新 `NiuFNN` 核心参照，旧 `niu_Classifier` 为项目改写 |
 | `[4]` | [Underwater acoustic source localization using generalized regression neural network](<selected_papers/Underwater acoustic source localization using generalized regression neural network.pdf>) | `GRNN` |
-| `[7]` | [Deep-learning source localization using multi-frequency magnitude-only data](<selected_papers/Deep-learning source localization using multi-frequency magnitude-only data.pdf>) | 多频幅度谱与 ResNet50 测距 |
+| `[7]` | [Deep-learning source localization using multi-frequency magnitude-only data](<selected_papers/Deep-learning source localization using multi-frequency magnitude-only data.pdf>) | 单水听器多频幅度谱、完整一维九网分类；新增S5宽带独立路线（`MAG/Niu2019`）已完成正式训练与36事件评估，通用二维ResNet18/50不是该复现 |
 | `[21]` | [Source range estimation using linear frequency-difference matched field processing in a shallow water waveguide](<selected_papers/Source range estimation using linear frequency-difference matched field processing in a shallow water waveguide.pdf>) | 线性频差匹配场（`LFDMFP`） |
-| `[25]` | [Adaptive control attention network for underwater acoustic localization and domain adaptation](<selected_papers/Adaptive control attention network for underwater acoustic localization and domain adaptation.pdf>) | ACA-Net；新 `ACA_Paper` 为原生输入适配，旧 `aca_ResConformer` 为项目变体 |
+| `[25]` | [Adaptive control attention network for underwater acoustic localization and domain adaptation](<selected_papers/Adaptive control attention network for underwater acoustic localization and domain adaptation.pdf>) | ACA-Net；`ACA_Paper` 为紧凑适配，`ACA_Author` 为完整作者历史候选，旧 `aca_ResConformer` 为项目变体 |
 | `[29]` | [Multi-frequency sparse Bayesian learning for robust matched field processing](<selected_papers/Multi-frequency sparse Bayesian learning for robust matched field processing.pdf>) | 多频稀疏贝叶斯学习（SBL）匹配场 |
-| `[31]` | [Label distribution-guided transfer learning for underwater source localization](<selected_papers/Label distribution-guided transfer learning for underwater source localization.pdf>) | 标签分布引导迁移学习；新 `LD_Paper` 为从头训练消融，旧复残差LD仅借鉴标签分布 |
-| `[35]` | [MTCL-Net: A multi-task contrastive learning network for underwater acoustic source ranging](<selected_papers/MTCL-Net A multi-task contrastive learning network for underwater acoustic source ranging.pdf>) | MTCL-Net；新 `MTCL_Paper` 为单域距离消融，旧 `mtcl_Net` 为距离核KL变体 |
+| `[31]` | [Label distribution-guided transfer learning for underwater source localization](<selected_papers/Label distribution-guided transfer learning for underwater source localization.pdf>) | 标签分布引导迁移学习；`LD_Paper` 的旧从头训练消融与新增完整仿真→实测迁移分开记录，旧复残差LD仅借鉴标签分布 |
+| `[35]` | [MTCL-Net: A multi-task contrastive learning network for underwater acoustic source ranging](<selected_papers/MTCL-Net A multi-task contrastive learning network for underwater acoustic source ranging.pdf>) | MTCL-Net；`MTCL_Paper` 的旧单域消融与新增完整双域迁移分别记录，旧 `mtcl_Net` 为距离核KL变体 |
 
 ## 表格核查与勘误记录
 
@@ -74,7 +74,7 @@
 22. **[22]** Sun, D., Fu, X., & Teng, T. (2024). A deep learning localization method for acoustic source via improved input features and network structure. *Remote Sensing*, 16(8), 1391.
 23. **[23]** Liu, J., & Li, S. (2025). A passive time reversal method with a metamodel for underwater source localization. *Journal of Marine Science and Engineering (JMSE)*, 13(6), 1082.
 24. **[24]** Zhang, M., Yu, S., Hu, Z., Xia, K., Wang, J., & Zhu, H. (2025). Sound source localization with sparse Bayesian-based feature matching via deep transfer learning in shallow sea. *Measurement*, 253, 117873.
-25. **[25]** Vo, Q. T., Woods, J., Chowdhury, P., & Han, D. K. (2025). Adaptive control attention network for underwater acoustic localization and domain adaptation. In *Proceedings of the 33rd European Signal Processing Conference (EUSIPCO 2025)* (pp. 236–240). *(arXiv:2506.17409；本项目 `ACA_Paper` 核心参照；旧 `aca_ResConformer` 改写了输入与AGC)*
+25. **[25]** Vo, Q. T., Woods, J., Chowdhury, P., & Han, D. K. (2025). Adaptive control attention network for underwater acoustic localization and domain adaptation. In *Proceedings of the 33rd European Signal Processing Conference (EUSIPCO 2025)* (pp. 236–240). *(arXiv:2506.17409；本项目 `ACA_Paper` 紧凑适配与 `ACA_Author` 完整作者历史候选的核心参照；旧 `aca_ResConformer` 改写了输入与AGC)*
 26. **[26]** Kari, D., Vishnu, H., & Singer, A. C. (2026). Joint source-environment adaptation of data-driven underwater acoustic source ranging based on model uncertainty. *IEEE Journal of Oceanic Engineering*, 51(2), 1534–1549.
 27. **[27]** Yang, L., Wu, Z., Jiang, L., & Duan, Y. (2025). Underwater source localization via active deep complex residual network in a shallow-water waveguide. *JASA*, 158(4), 3017–3035.
 28. **[28]** Wang, L., Li, Q., & Yang, Y. (2026). Localization of multiple underwater sources with cyclic Hough transform based on multi-array systems. *JASA Express Letters*, 6(3), 034803.
@@ -83,7 +83,7 @@
 
 29. **[29]** Gemba, K. L., Nannuru, S., Gerstoft, P., & Hodgkiss, W. S. (2017). Multi-frequency sparse Bayesian learning for robust matched field processing. *JASA*, 141(5), 3411–3420.
 30. **[30]** Huang, Z., Xu, J., Gong, Z., Wang, H., & Yan, Y. (2018). Source localization using deep neural networks in a shallow water environment. *JASA*, 143(5), 2922–2932.
-31. **[31]** Ge, F.-X., Bai, Y., Li, M., Zhu, G., & Yin, J. (2022). Label distribution-guided transfer learning for underwater source localization. *JASA*, 151(6), 4140–4149. *(旧复残差LD的标签分布思想参照；新 `LD_Paper` 尚非完整LD-TL迁移)*
+31. **[31]** Ge, F.-X., Bai, Y., Li, M., Zhu, G., & Yin, J. (2022). Label distribution-guided transfer learning for underwater source localization. *JASA*, 151(6), 4140–4149. *(旧复残差LD的标签分布思想参照；`LD_Paper` 的从头消融与完整仿真→实测迁移分别记录，后者不等于原论文精度已重现)*
 32. **[32]** Park, Y. (2025). Physics-informed machine learning for matched field source-range estimation. *JASA*, 158(6), 4623–4636.
 33. **[33]** Yao, Q., Zhao, Z., Lu, J., & Liu, Y. (2026). Range estimation of low-frequency underwater acoustic target based on deep learning architecture with data augmentation. *Frontiers in Marine Science*, 13, 1943631.
 34. **[34]** Yan, Z., Zhang, X., Luo, Z., Shen, T., Li, X., Tang, J., & Li, Z. (2026). Fusing line spectrum enhancement, physics-informed features, and data-driven models: Underwater weak acoustic source ranging using deep learning. *JASA*, 160(2), 1314–1327. *(实测为 24 元阵浅海弱声源海试，非 SWellEx-96)*
@@ -172,7 +172,7 @@ flowchart TD
 - **技术脉络**：由 `[2]` 确立“频域快拍归一化 → 样本协方差矩阵 SCM → 机器学习映射（离散分类优于直接标量回归）”标准范式；`[30]` 进一步引入多环境 KRAKEN 仿真训练模态特征 `TDNN` 与归一化 SCM `CNN-FNN` 抑制传统 MFP 旁瓣跳变；`[4]` 引入单参数非迭代高斯核回归 **GRNN** 解决浅层 FNN 连续回归难收敛问题；`[20]`（**BO-GRNN**）用贝叶斯优化将 $\sigma$ 寻优提速 5 倍；`[5]`（**FEAST**）引入运动轨迹平滑拟合早停抑制测试集过拟合。
 - **宣称精度区间**：
   - 同事件充足参考集或早停约束下，宣称误差约 **`2.52%` 相对 RMSE（`[5]`）** 至 **`<150 m` MAE（`[20]`）**；
-  - 若训练/测试存在跨时段环境偏移且无数据增广，基础 GRNN 窄带/宽带误差回升至 **`14.4%–18.0%` MAPE（`[33]`）**。项目历史 `full_interleaved`（`4.7 m` MAE）与跨CPA `range_overlap`（窄带 `176.6 / 151.0 m`、多快拍 `82.5–96.4 m` MAE）也有差异，但不属于上述论文的同协议验证。旧GRNN随机CV、参考库预算和神经网络验证隔离不同；新周期holdout路径与历史结果须分开，详见[经典方法审计](../report/02-paper-fidelity-audit-classic.md)。
+  - 若训练/测试存在跨时段环境偏移且无数据增广，基础 GRNN 窄带/宽带误差回升至 **`14.4%–18.0%` MAPE（`[33]`）**。项目历史 `full_interleaved`（`4.7 m` MAE）与跨CPA `range_overlap`（窄带 `176.6 / 151.0 m`、多快拍 `82.5–96.4 m` MAE）也有差异，但不属于上述论文的同协议验证。旧GRNN随机CV、参考库预算和神经网络验证隔离不同；新周期holdout路径与历史结果须分开，详见[经典方法审计](../report/02-academic-baselines-comparison-report.md#21-经典学习与物理方法原文逐项核对)。
 
 ### 路线 D：半监督、迁移学习与测试时自适应路线（`[9, 12, 17, 24, 26, 31]`）
 
@@ -201,9 +201,9 @@ flowchart TD
 | `[2]` Niu | `niu_Classifier` 为压缩输入、三层GELU与高斯LD混合目标 | `NiuFNN` 保留单隐藏Sigmoid、纯CE与argmax核心；类别范围由训练集拟合，RBD属于另行输入适配 |
 | `[4]` GRNN | 高斯核回归基本公式保留，但旧随机CV、参考子集与神经网络的验证隔离/拟合预算不一致 | 新周期holdout与neural复用索引，仅train建库；历史小样本GRNN不能改称已按新同预算协议运行 |
 | `[21]` LFDMFP | 同名旧算法为逐元素差频匹配；Q1 `89.6 m MAE` 不是原文公式性能证据 | 同步声压路径按式(3)(5)(11)，v2采用独立GL8全水柱积分及算子门禁；聚合规则、物理适用条件与新运行结果分别披露 |
-| `[25]` ACA | `aca_ResConformer` 为归一化能量/相位与频率Conformer变体，无原生Log-Mel/GCC-PHAT和原AGC | `ACA_Paper` 从原始音频生成双特征并保留核心AGC；子阵、FFT、层宽等为必要适配，不声称精确40.5M网络或已完成域适配 |
-| `[31]` LD-TL | `complex_FreqResNet_LD` 为固定标准化高斯标签、期望读出与回归混合目标 | `LD_Paper` 保留物理40m标签、动态更新/soft CE/argmax核心；当前从头训练消融，不能称完成仿真预训与迁移 |
-| `[35]` MTCL | `mtcl_Net` 是连续距离核KL，权重0.25，非原文Siamese margin及双域/深度对齐 | `MTCL_Paper` 提供原文核心接口；普通海试运行仅单域距离消融，缺有来源仿真及预训练权重时不能作完整MTCL迁移结论 |
+| `[25]` ACA | `aca_ResConformer` 为归一化能量/相位与频率Conformer变体，无原生Log-Mel/GCC-PHAT和原AGC | `ACA_Paper` 是原始双特征的紧凑适配；`ACA_Author` 为21阵元/210对及40,502,545参数的完整作者历史候选，特征/前向数值对照通过，定稿身份和迁移配置仍须披露重建项 |
+| `[31]` LD-TL | `complex_FreqResNet_LD` 为固定标准化高斯标签、期望读出与回归混合目标 | `LD_Paper` 保留物理40m标签、动态更新/soft CE/argmax核心；旧从头消融与新完整20轮仿真预训→30轮实测微调分别登记。完整阶段已运行，但不等于论文精度重现 |
+| `[35]` MTCL | `mtcl_Net` 是连续距离核KL，权重0.25，非原文Siamese margin及双域/深度对齐 | 旧 `MTCL_Paper` 单域消融不追溯改名；新标准/扰动真实声场预训练、距离/深度配对及冻结S头微调完整运行，三个标量头、margin/扰动抽样等为明示重建 |
 
 旧 `complex_FreqResNet_LD_MTCL` 的CL权重为0.20，与 `mtcl_Net` 的0.25不同，撤回严格2×2正交损失消融解释。旧LD或Conformer的局部误差改善不能证明均值坍缩、波导不变量、池化损失或海底斜坡是已识别原因；最优浅深度网格也不证明锁定拖船声源。三种子标准差仅描述该训练随机性，不能代替独立海试重复。
 

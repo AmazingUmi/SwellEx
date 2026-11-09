@@ -24,7 +24,7 @@ NEURAL_OUTPUT='outputs/manual_results/rbd-complex-cnn'
 | `RBD` | `complex_cnn_range`, `complex_freq_resnet_range`, `resnet18_range`, `resnet50_range`, `niu_classifier_range`, `complex_freq_resnet_ld_range`, `aca_res_conformer_range`, `mtcl_net_range`, `complex_freq_resnet_ld_mtcl_range`, `complex_freq_conformer_ld_range` | `outputs/networks_results/RBD` |
 | `SCM` | `scm_complex_cnn_range`, `scm_complex_freq_resnet_range`, `scm_resnet18_range`, `scm_resnet50_range`, `scm_niu_classifier_range`, `scm_complex_freq_resnet_ld_range`, `scm_aca_res_conformer_range`, `scm_mtcl_net_range`, `scm_complex_freq_resnet_ld_mtcl_range`, `scm_complex_freq_conformer_ld_range` | `outputs/networks_results/SCM` |
 
-显式启用的注册名另有 RBD `niu_fnn_range`，以及 SCM `scm_niu_fnn_range`、`scm_aca_paper_range`、`scm_ld_paper_range`、`scm_mtcl_paper_range`；可训练实例合计25个（RBD11、SCM14）。ACA必须包含原生 `/aca` 旁路，LD输入携带样本ID，详见[模型指南](neural-models.md#显式启用的论文核心模块)。
+显式启用的注册名另有 RBD `niu_fnn_range`，以及 SCM `scm_niu_fnn_range`、`scm_aca_paper_range`、`scm_aca_author_range`、`scm_ld_paper_range`、`scm_mtcl_paper_range`；可训练实例合计26个（RBD11、SCM15）。`ACA_Paper` 必须包含原生 `/aca` 旁路，`ACA_Author` 必须包含原生 `/aca_author` 旁路，LD输入携带样本ID，详见[模型指南](neural-models.md#显式启用的论文核心模块)。
 
 公用 CLI 参数：`--method`、`--data DATASET`（`outputs/Datasets/` 下的数据集名或路径，支持单快拍及含 `num_snapshots_per_segment` / `snapshot_overlap_count` 的多快拍数据集；`predict` 默认读取 `*_test.h5`）、`--model MODEL`、`--device`（可用时默认 `cuda`）、`--output-dir`、`--batch-size`（CLI 默认训练 `16` / 预测 `32`；工作流 TOML 默认 `64`）与 `--num-workers`（`0`）。
 
@@ -36,10 +36,11 @@ NEURAL_OUTPUT='outputs/manual_results/rbd-complex-cnn'
 | `--val-split-mode` / `--val-gap-s` | `random` / `0.0` | 支持 `random`（固定种子随机留出）、`blocked`（时序末尾整块留出）或 `periodic_blocked`（保留航迹首尾端点、在内部均匀切出多段验证块），按中心时刻隔离带剔除间隔 `< val_gap_s`（秒）的训练样本，周期切分另用真实 `[window_start_s,window_stop_s)` 支持剔除重叠原始采样点 |
 | `--train-subsample-stride N` | `1` | 正整数训练下采样步幅：在完成 `train_idx` 与 `val_idx` 划分（如配合 `val_gap_s` 的 `periodic_blocked`）后，按时间顺序对 `train_idx[::stride]` 执行保端点均匀下采样并强制保留末尾样本 `train_idx[-1]`（`common/h5_utils.py:subsample_endpoint_preserving_indices`），从而严格保持训练距离凸包 `[r_min, r_max]` 不变，同时确保 `val_idx` 与 `*_test.h5` 100% 不受影响 |
 | `--epochs N` / `--seed N` | `100` / `2026` | 全新训练轮数或断点续训追加轮数；划分与训练随机种子（`0..2**32-1`） |
-| `--lr` / `--weight-decay` | `3e-4` / `1e-4` | AdamW 学习率与权重衰减 |
+| `--lr` / `--weight-decay` | `3e-4` / `1e-4` | 优化器学习率与权重衰减 |
+| `--optimizer` / `--lr-schedule` / `--grad-clip-max-norm` | `adamw` / `cosine` / `5.0` | 支持显式切换 `{adamw,adam}`、`{cosine,constant}` 及梯度范数裁剪上限（设为 `0` 完全禁用裁剪；身份写入检查点与摘要） |
 | `--base-channels` / `--dropout` | `16` / `0.15` | 复数/卷积主干基础通道宽度 `c`；Dropout 比例（`[0, 1)`） |
 | `--loss-space` / `--huber-beta` | `normalized` / `0.5` | 旧默认模型在 `normalized` 或 `km` 空间计算主回归 SmoothL1 损失；实现 `compute_loss` 的新模型使用完整目标，不再叠加该损失（工作流 TOML 使用 `km`）；验证与测试的 MAE/RMSE 始终以 km 报告 |
-| `--no-input-norm` | 关闭 | 禁用单样本实/虚部 z-score 归一化（声明 `DATASET_INPUT_NORM = False` 的旧默认7种物理保留架构——`complex_FreqResNet`、`complex_FreqResNet_LD`、`niu_Classifier`、`aca_ResConformer`、`mtcl_Net`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`——以及四种显式启用论文核心模块始终强制 `input_normalized_per_sample = False`） |
+| `--no-input-norm` | 关闭 | 禁用单样本实/虚部 z-score 归一化（声明 `DATASET_INPUT_NORM = False` 的旧默认7种物理保留架构——`complex_FreqResNet`、`complex_FreqResNet_LD`、`niu_Classifier`、`aca_ResConformer`、`mtcl_Net`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`——以及五种显式启用论文核心模块始终强制 `input_normalized_per_sample = False`） |
 | `--no-resume` / `--resume-checkpoint PATH` | 关闭 / 自动 | 强制从头训练或从指定检查点续训（二者互斥） |
 
 ## 预测选项、断点续训与检查点查找
@@ -78,6 +79,6 @@ LFDMFP另支持以下独立积分参数，均在 `build` 时指定并写入参�
 | `--lfd-integration-rtol` / `lfd_integration_rtol` | `1e-5` | `(0,1)`，全距离/参与频率/保留频对的算子差成本界除以H后须连续两次达标 |
 | `--lfd-integration-max-refinements` / `lfd_integration_max_refinements` | `6` | `2..8`整数，超过预算仍未连续两次达标直接拒绝 |
 
-`--depth-{min,max,step}-m` 的 `4..100 m/2 m` 仅定义辅助深度搜索，与完整水柱积分独立。v2固定模态解，开放GL8排除压力释放表面节点；参考库包含 `lfd_quadrature`、逐次矩阵差证据及complex128预积分算子。算法版本为 `song2024_eq3_5_11_pressure_gl8_operators_v2`，旧Hadamard及 `song2024_eq3_5_11_pressure_v1` 均须重建。离散规则差界不等于连续真误差保证，见[积分精度审计](../../report/02-lfdmfp-quadrature-audit.md)。
+`--depth-{min,max,step}-m` 的 `4..100 m/2 m` 仅定义辅助深度搜索，与完整水柱积分独立。v2固定模态解，开放GL8排除压力释放表面节点；参考库包含 `lfd_quadrature`、逐次矩阵差证据及complex128预积分算子。算法版本为 `song2024_eq3_5_11_pressure_gl8_operators_v2`，旧Hadamard及 `song2024_eq3_5_11_pressure_v1` 均须重建。离散规则差界不等于连续真误差保证，见[积分精度审计](../../report/02-academic-baselines-comparison-report.md#56-lfdmfp全水柱开放gl8算子与收敛证书)。
 
 新神经模型训练先在隔离/抽稀后的有效训练标签与索引上执行 `configure_training`；续训恢复网格及LD逐样本epoch状态，不重新拟合。验证不会修改LD标签，所有预测仍输出归一化 `[batch,1]` 再还原为km。

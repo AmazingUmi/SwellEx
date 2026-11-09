@@ -66,6 +66,12 @@ class LayerIsolationTests(unittest.TestCase):
                     f"{path} imports forbidden cross-layer module {mod}",
                 )
                 self.assertNotIn("generation_core", mod, f"{path} imports raw signal generator {mod}")
+                if mod == "scripts.data_processing" or mod.startswith("scripts.data_processing."):
+                    leaf = mod.rsplit(".", 1)[-1]
+                    self.assertTrue(
+                        leaf.endswith("_contract"),
+                        f"{path} imports non-contract data_processing module {mod}",
+                    )
                 self.assertNotIn("localization_networks", mod, f"{path} imports legacy {mod}")
 
     def test_remote_workflow_has_no_legacy_localization_networks_imports(self):

@@ -1,0 +1,39 @@
+{
+  "schema": "swellex-niu2019-measured-event-references-v1",
+  "status": "frozen_pre_evaluation",
+  "waveform_paper": {
+    "doi": "10.1109/ACCESS.2018.2829219",
+    "pages": [
+      27243
+    ],
+    "role": "documented S5 repeated 200–400 Hz LFM/HFM trains"
+  },
+  "event_source": {
+    "url": "https://swellex96.ucsd.edu/s5.htm",
+    "role": "official event S5 and nominal deep-source depth"
+  },
+  "event_manifest": {
+    "path": "measured-events-v3.json",
+    "sha256": "bb536d3834d0df19a00c25abe471bbdcd21a646c28fc1e248bd7ed3a7d72f95c"
+  },
+  "event_csv": {
+    "path": "output/data/topic02-full-methods-20261109/niu2019-applicability/events-v3/events.csv",
+    "sha256": "eca7cfca1de09d7692f92eb176b0f0852ca3682429a303e3c14ae92d3c0fb22c"
+  },
+  "selection_script": {
+    "path": "output/data/topic02-full-methods-20261109/niu2019-applicability/v2-events.py",
+    "sha256": "95ae5ce051a79ee34aaad6ba3cf76fb3a74edc5ea76875f9863cd7164141f340"
+  },
+  "audited_groups": {
+    "path": "output/data/topic02-full-methods-20261109/niu2019-applicability/groups-v2/report.json",
+    "sha256": "7042969730c2fb1f3e487b9568bf6052236fc0389f16a0170a460940ac426d32"
+  },
+  "recorded_receiver_input": {
+    "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_21.mat",
+    "sha256": "67c5011ccc24043abfc556e4973e0039bbbb7da402a38d762c403d72ab4566db"
+  },
+  "pre_refinement_input_sha256": "f52c80062666db5a85bf84a418f6b527f0c5a4751130375f3758bb912d570b36",
+  "labels_and_model_errors_unread": true,
+  "groups": 6,
+  "events": 36
+}

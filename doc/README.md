@@ -17,9 +17,11 @@
 
 默认 `base_pack` 按特征通道独立训练 10 种神经网络回归器（`RBD` 为阵元波束响应向量，`SCM` 为 `i<=j` 上三角互谱对；默认神经模型共 20 个实例，验证状态以远端报告为准），独立构建 `GRNN` 高斯核回归参考库，并基于 `.env` 简正波剖面评估 `Bartlett_MFP` / `LFDMFP` 模糊度表面。跨模型对比须固定相同的数据集切分、频点选择与随机种子。ELM 特征、`real_CNN`、联合特征、数据规模与 MoE 系列实验（含代码、文档与结果）已全部归档，详见[归档索引](../archive/README.md)。
 
-默认矩阵之外，`NiuFNN` 可用于 RBD/SCM，`ACA_Paper`、`LD_Paper`、`MTCL_Paper` 仅用于 SCM。全部注册共 17 种架构 / 31 个槽位（神经模型 RBD 11、SCM 14），通过 `--network` 或专题配置显式选择；不自动扩展旧默认预设。输入、完整损失及阶段边界见[神经模型指南](guides/network_training/neural-models.md)与[论文核心模块契约](../scripts/network_training/neural/paper_models/README.md)。
+默认矩阵之外，`NiuFNN` 可用于 RBD/SCM，`ACA_Paper`、`ACA_Author`、`LD_Paper`、`MTCL_Paper` 仅用于 SCM。全部注册共 18 种架构 / 32 个槽位（神经模型 RBD 11、SCM 15），通过 `--network` 或专题配置显式选择；不自动扩展旧默认预设。独立 `niu2019` study 使用MAG输入和完整九网分类，不计入该矩阵，不走普通网络筛选。输入、完整损失及阶段边界见[神经模型指南](guides/network_training/neural-models.md)与[论文核心模块契约](../scripts/network_training/neural/paper_models/README.md)。
 
-专题02复核：[神经方法原文审计](report/02-paper-fidelity-audit-neural.md)、[经典方法原文审计](report/02-paper-fidelity-audit-classic.md)、[重跑方案](report/02-review-20261109-run-plan.md)、[LFDMFP积分精度审计](report/02-lfdmfp-quadrature-audit.md)；[复核前快照](../archive/source/topic02-pre-audit/README.md)仅作历史归因，不代表新实现结果。LFDMFP 原始声压输入、ACA 原生音频特征与 `/X` 分别记录，不能声称所有模型已消除输入差异。
+专题02复核：[神经方法原文审计](report/02-academic-baselines-comparison-report.md#22-神经方法原文与共享组件逐项核对)、[经典方法原文审计](report/02-academic-baselines-comparison-report.md#21-经典学习与物理方法原文逐项核对)、[重跑方案](report/02-academic-baselines-comparison-report.md#51-已实现的输入参数与训练边界)、[LFDMFP积分精度审计](report/02-academic-baselines-comparison-report.md#56-lfdmfp全水柱开放gl8算子与收敛证书)；[复核前快照](../archive/source/topic02-pre-audit/README.md)仅作历史归因，不代表新实现结果。LFDMFP 原始声压输入、ACA 原生音频特征与 `/X` 分别记录，不能声称所有模型已消除输入差异。
+
+完整原方法的后续补齐、作者源码候选、S59/KRAKEN材料与验证门禁见[专题02第6节](report/02-academic-baselines-comparison-report.md#6-完整方法补齐独立运行与结果边界)。紧凑ACA、LD从头训练和MTCL同域消融均保留旧身份，不能代替完整方法。
 
 ## 数据处理
 

@@ -10,10 +10,10 @@
 |---|---|
 | `scripts/run.sh`, `scripts/remote_workflow/{run.py,pack_cli.py,packs.py,run_identity.py}` | 仅依赖 Python 标准库的统一启动器、命令行参数契约（`--preset`/`--method`/`--network`）、实验包注册表与运行 ID 生成 |
 | `scripts/data_processing/` | 纯 CPU 原始数据读取、声学特征计算、数据集划分、HDF5 写入与数值验证（`generate.py`、`validate.py`、定义 `METHODS`/轴标识的 `input_contract.py`）；严禁导入 PyTorch、matplotlib、`network_training` 或 `remote_workflow` |
-| `scripts/network_training/{common,neural,grnn,mfp}/`, `catalog.py` | 纯 HDF5 加载器、统一神经网络运行时（`neural/`：CLI、数据切分、默认10种及显式启用4种神经架构注册表、训练与预测）、独立 `grnn/`、基于物理简正波的匹配场 `mfp/`（`Bartlett_MFP` 与 `LFDMFP`）、跨族共享工具（`common/`）及仅依赖标准库的三族模型目录（`catalog.py`：`neural` / `grnn` / `mfp`，默认双路 26 个槽位，全部注册 17 架构 / 31 个槽位）；严禁导入 `scipy`、`Origindata`、`generation_core` 或 `remote_workflow` |
+| `scripts/network_training/{common,neural,grnn,mfp}/`, `catalog.py` | 纯 HDF5 加载器、统一神经网络运行时（`neural/`：CLI、数据切分、默认10种及显式启用5种神经架构注册表、训练与预测）、独立 `grnn/`、基于物理简正波的匹配场 `mfp/`（`Bartlett_MFP` 与 `LFDMFP`）、跨族共享工具（`common/`）及仅依赖标准库的三族模型目录（`catalog.py`：`neural` / `grnn` / `mfp`，默认双路 26 个槽位，全部注册 18 架构 / 32 个槽位）；严禁导入 `scipy`、`Origindata`、`generation_core` 或 `remote_workflow` |
 | `scripts/remote_workflow/` | SSH 快照同步与远端派发（`remote.py`）、远端执行器（`worker.py`）、三族模型执行计划（`model_plan.py`）、统一预测 CSV/指标契约（`metrics_contract.py`）、TOML 预设（`presets/`）、运行时验证（`validation/`）与报告绘图（`visualization/`） |
 
-当前仅 `base_pack` 处于激活状态；默认 13 种架构 / 26 个槽位，另有 5 个显式启用槽位；已退役实验包与模型作为不可导入的历史参考快照保存在 [`archive/`](../../../archive/README.md) 下。
+当前仅 `base_pack` 处于激活状态；默认 13 种架构 / 26 个槽位，另有 6 个显式启用槽位；已退役实验包与模型作为不可导入的历史参考快照保存在 [`archive/`](../../../archive/README.md) 下。
 
 ## 命名规范与共享逻辑
 
@@ -38,12 +38,16 @@ input_shape, split_mode, source_paths, input_signature
 
 ## 论文核心模块的运行时扩展
 
-`neural/paper_models/` 保存 ACA/LD/MTCL 核心实现与配置；`models/niu_fnn.py` 保存 Niu 单隐层分类器。`NiuFNN` 双路可用，另外三者仅SCM。它们均输出归一化 `[batch,1]`；ACA 输入为原生 `log_mel/gcc_phat` 字典，LD 输入含 `features/sample_id`，MTCL 使用完整Hermitian SCM重建或显式双域字典，不要求所有新模型继续消费同一普通张量。
+`neural/paper_models/` 保存 ACA/LD/MTCL 核心实现与配置，含独立的完整作者候选 `ACA_Author`；`models/niu_fnn.py` 保存 Niu 单隐层分类器。`NiuFNN` 双路可用，其他四个注册项仅SCM。它们均输出归一化 `[batch,1]`；ACA 输入为原生 `log_mel/gcc_phat` 字典，LD 输入含 `features/sample_id`，MTCL 使用完整Hermitian SCM重建或显式双域字典，不要求所有新模型继续消费同一普通张量。`ACA_Author` 的纯标准库配置位于 `author_configs.py`，全阵元帧轴不能与旧四阵元适配互换。
 
 实现 `compute_loss(aux,y_norm,y_km)` 时，该返回值是完整目标，运行时不再额外添加 SmoothL1 或 `auxiliary_loss`。新训练在切分、隔离和抽稀之后调用 `configure_training(train_labels,y_mean,y_std,train_indices=...)`；类别网格、标签统计与LD样本ID均只能来自真实训练子集。续训恢复模型buffers及状态，禁止再次初始化网格。
 
 LD 是明确允许的有状态训练目标：每个epoch训练预测累计后调用 `on_epoch_end()`，仅更新训练标签分布；验证/推断不得累积或修改。样本ID、标签分布、当轮累计量与阶段在 `state_dict` 中保存，不能用最后一批缓存代替。无状态辅助前向约束仍适用于普通 `forward_with_aux` 中间张量。
 
-原生特征需同时校验 `input_signature` 与 `native_input_signature`；缺少声明的ACA旁路应直接报错。LD/MTCL的迁移阶段必须核验源数据、预训练运行与实际权重摘要；当前普通调度只运行从头训练/单域消融。接口详情与适配数值见[论文核心模块契约](../../../scripts/network_training/neural/paper_models/README.md)。
+原生特征需同时校验 `input_signature` 与 `native_input_signature`；缺少声明的ACA旁路应直接报错。LD/MTCL的迁移阶段必须核验源数据、预训练运行与实际权重摘要；普通单阶段调度只运行从头训练/单域消融，完整多阶段走显式`paper-study --plan`。新增study必须独立定义数据/阶段/交付契约，维持数据、训练和调度三层隔离，不能由训练模块读取原始海试或导入仿真生成器。接口详情与适配数值见[论文核心模块契约](../../../scripts/network_training/neural/paper_models/README.md)及[迁移API](../../../scripts/network_training/neural/transfer/README.md)。
 
-LFDMFP数值扩展由 `mfp/quadrature.py`（开放GL8与算子收敛）和 `mfp/lfdmfp.py`（等价成本、artifact证据校验）管理。修改积分不得读取观测/标签决定精度；辅助声源深度网格与积分参数分开。v2参考库必须保留逐距离/频率/频对算子差证据并拒绝旧算法版本，具体门禁与证明边界见[积分精度审计](../../report/02-lfdmfp-quadrature-audit.md)。
+源权重须严格加载、目标新建优化器；LD保留源类别物理轴，MTCL仅优化所选S分支并冻结主干及BN，保留源输出尺度。真实录音fit/heldout文件分离，train/validation及最终留出的原始采样支持互斥。ACA的0/15/30%所有拟合完成后再统一评估；Q工程gate只拟合/验证，完整正式case才打开留出。原生论文派生协议、统一Q与旧消融分别命名和记录，工程PASS不能代替方法对应程度或精度结论。
+
+原方法需要独立分类或多输出流程时，可以另设study身份及HDF5契约，无须强套普通标量回归目录。现有 `MAG/Niu2019` 使用九个完整分类器和预测粗类别路由，保持普通 `METHODS`、模型计数及 `DatasetBundle` 不变；纯标准库 `niu2019_contract.py` 共享元数据，训练器不导入声压DFT前端。数据、模型、训练及公开工作流按独立模块实现，且正式测试必须晚于全部网络的拟合与选模。
+
+LFDMFP数值扩展由 `mfp/quadrature.py`（开放GL8与算子收敛）和 `mfp/lfdmfp.py`（等价成本、artifact证据校验）管理。修改积分不得读取观测/标签决定精度；辅助声源深度网格与积分参数分开。v2参考库必须保留逐距离/频率/频对算子差证据并拒绝旧算法版本，具体门禁与证明边界见[积分精度审计](../../report/02-academic-baselines-comparison-report.md#56-lfdmfp全水柱开放gl8算子与收敛证书)。

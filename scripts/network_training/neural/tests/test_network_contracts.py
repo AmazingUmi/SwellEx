@@ -470,6 +470,7 @@ expected = [
     "niu_fnn_range",
     "resnet18_range",
     "resnet50_range",
+    "scm_aca_author_range",
     "scm_aca_paper_range",
     "scm_aca_res_conformer_range",
     "scm_complex_cnn_range",
@@ -486,7 +487,7 @@ expected = [
     "scm_resnet50_range",
 ]
 assert sorted(MODEL_REGISTRY) == expected
-assert len(MODEL_REGISTRY) == 25
+assert len(MODEL_REGISTRY) == 26
 assert "resnet18_range" in MODEL_REGISTRY
 assert "complex_freq_resnet_range" in MODEL_REGISTRY
 assert "scm_mtcl_net_range" in MODEL_REGISTRY
@@ -494,13 +495,14 @@ assert "scm_complex_freq_resnet_ld_mtcl_range" in MODEL_REGISTRY
 assert "scm_complex_freq_conformer_ld_range" in MODEL_REGISTRY
 assert "unknown_model" not in MODEL_REGISTRY
 assert list(MODEL_REGISTRY.keys()) == list(MODEL_REGISTRY)
-assert len(models_for("RBD")) == 11 and len(models_for("SCM")) == 14
-assert not any(name in MODEL_REGISTRY for name in ("aca_paper_range", "ld_paper_range", "mtcl_paper_range"))
+assert len(models_for("RBD")) == 11 and len(models_for("SCM")) == 15
+assert not any(name in MODEL_REGISTRY for name in ("aca_author_range", "aca_paper_range", "ld_paper_range", "mtcl_paper_range"))
 for norm_true in ("complex_cnn_range", "scm_complex_cnn_range", "resnet18_range", "scm_resnet50_range"):
     assert model_uses_dataset_input_norm(norm_true) is True
 for norm_false in (
     "niu_fnn_range",
     "scm_niu_fnn_range",
+    "scm_aca_author_range",
     "scm_aca_paper_range",
     "scm_ld_paper_range",
     "scm_mtcl_paper_range",
@@ -523,6 +525,7 @@ for norm_false in (
 build_model_config("resnet18_range", (2, 21, 23))
 build_model_config("scm_complex_freq_resnet_range", (2, 231, 23), base_channels=1)
 build_model_config("scm_aca_res_conformer_range", (2, 231, 64), base_channels=16)
+build_model_config("scm_aca_author_range", (2, 231, 23))
 build_model_config("scm_mtcl_net_range", (2, 231, 64), base_channels=16)
 build_model_config("scm_complex_freq_resnet_ld_mtcl_range", (2, 231, 64), base_channels=16)
 build_model_config("scm_complex_freq_conformer_ld_range", (2, 231, 64), base_channels=16)

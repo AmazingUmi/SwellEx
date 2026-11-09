@@ -26,11 +26,12 @@ NEURAL_MODELS = {
 PAPER_NEURAL_MODELS = {
     "NiuFNN": "niu_fnn_range",
     "ACA_Paper": "aca_paper_range",
+    "ACA_Author": "aca_author_range",
     "LD_Paper": "ld_paper_range",
     "MTCL_Paper": "mtcl_paper_range",
 }
 ALL_NEURAL_MODELS = {**NEURAL_MODELS, **PAPER_NEURAL_MODELS}
-SCM_ONLY_MODELS = {"ACA_Paper", "LD_Paper", "MTCL_Paper"}
+SCM_ONLY_MODELS = {"ACA_Paper", "ACA_Author", "LD_Paper", "MTCL_Paper"}
 ARCHITECTURES = (
     *NEURAL_MODELS.keys(),
     "GRNN",

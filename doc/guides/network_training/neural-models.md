@@ -31,17 +31,24 @@ pred_range_km = pred_norm * train_std_km + train_mean_km
 
 ## 显式启用的论文核心模块
 
-默认 `NEURAL_MODELS` 的10架构/20神经槽位保留。新增注册放在 `PAPER_NEURAL_MODELS`：`NiuFNN` 双路2槽，另三者仅SCM共3槽；全部目录为17种架构/31槽，其中神经25槽（RBD11、SCM14）。这些模块不覆盖旧注册名或历史结果，所有新模块均禁用普通数据集逐样本z-score。
+默认 `NEURAL_MODELS` 的10架构/20神经槽位保留。新增注册放在 `PAPER_NEURAL_MODELS`：`NiuFNN` 双路2槽，另四者仅SCM共4槽；全部目录为18种架构/32槽，其中神经26槽（RBD11、SCM15）。这些模块不覆盖旧注册名或历史结果，所有新模块均禁用普通数据集逐样本z-score。
 
 | `--network` / 基础注册名 | 输入、完整目标与适配边界 |
 |---|---|
 | `NiuFNN` / `niu_fnn_range` | 原始实虚展平、单隐藏层Sigmoid（单频128、多频1024）、dropout0.5、64个训练距离等宽类别；纯CE与argmax类别中心。类别支持只从实际训练子集拟合，验证/测试不扩展；RBD为输入适配。旧 `niu_Classifier` 保留为压缩输入/GELU/高斯LD混合变体。 |
 | `ACA_Paper` / `aca_paper_range` | SCM载体的原生音频Log-Mel/GCC-PHAT双特征，论文能量AGC、双分支ResNet/Conformer与可学习2×2混合，物理km空间MSE；层宽、混合位置、FFT/Mel/lag/四阵元子阵均披露为适配，不声称原40.5M网络精确复现或已完成域适配。 |
-| `LD_Paper` / `ld_paper_range` | 上三角SCM实虚序列，128通道1D卷积、FC2048、165类别；物理40m高斯soft CE、条件epoch标签更新、argmax读出。类别位置在训练距离范围均匀放置；当前从头训练消融，未完成LD-TL仿真预训练/迁移。 |
-| `MTCL_Paper` / `mtcl_paper_range` | Hermitian重建完整SCM，标准ResNet18、双测距分支与Siamese margin目标。当前 `single_domain_range_ablation` 为同域双MSE与距离配对；没有双域仿真/声源深度时，不解释为跨环境/深度对齐或完整迁移。 |
+| `ACA_Author` / `aca_author_range` | 独立完整作者历史候选，40,502,545参数；原生21阵元/210对输入、联合AGC、原序列融合和Conformer0.3.2行为。必须请求 `/aca_author` 旁路，1 s/1500 Hz/单快拍/不去均值；不接受旧 `/aca` 或W9裁剪替代。模型/特征作者源码差分通过不等于定稿训练/迁移协议已复现。 |
+| `LD_Paper` / `ld_paper_range` | 上三角SCM实虚序列，128通道1D卷积、FC2048、165类别；物理40m高斯soft CE、条件epoch标签更新、argmax读出。普通单阶段调用在训练距离范围放置类别，属于从头训练消融；独立 `paper-study` 已完成固定物理类别轴的仿真硬标签预训练→实测LD微调，结果及适配边界另报。 |
+| `MTCL_Paper` / `mtcl_paper_range` | Hermitian重建完整SCM，标准ResNet18、双测距分支与Siamese margin目标。普通单阶段 `single_domain_range_ablation` 仅为同域双MSE与距离配对；独立 `paper-study` 已完成标准/扰动两环境物理仿真训练→实测S分支微调，使用明确披露的三个标量头重建方案。 |
 
 新模型的 `compute_loss` 替换普通SmoothL1目标；`configure_training` 只接收有效训练标签/索引，LD跨epoch状态随检查点恢复。输入形状、阶段来源核验与具体适配参数见[论文核心模块契约](../../../scripts/network_training/neural/paper_models/README.md)，旁路存储见[HDF5指南](../data_processing/hdf5-datasets-and-splits.md#可选原生特征旁路)。
 
-旧 `mtcl_Net` 及LD+CL/Conformer共用的是本项目连续距离核KL：目标核为 `exp(-abs(Δr)/τr)`，不是论文Siamese margin，也不是高斯核。历史 `mtcl_Net` 权重0.25、LD+CL为0.20，不能据其结果声称严格2×2同权重损失消融。旧LD固定归一化锚点及辅助回归目标也不等于新 `LD_Paper`；原文审计见[神经方法一致性审计](../../report/02-paper-fidelity-audit-neural.md)。
+训练CLI支持显式 `--optimizer adam|adamw`、`--lr-schedule constant|cosine` 与 `--grad-clip-max-norm`，缺省维持AdamW/cosine/范数上限5。裁剪值0完全禁用裁剪。完整ACA工程预设采用Adam、lr1e-4、batch32、weight_decay=0、常数学习率和不裁剪；这是两轮工程验收，不是论文完整训练。优化器/调度/裁剪身份进入checkpoint及summary，续训不能静默切换；没有新字段的历史共享运行时checkpoint按已知AdamW/cosine/5识别。较早ACA两轮run仍采用5，保留其原始身份，不追溯改称无裁剪验证。
 
-LFDMFP采用同步原始复声压、Song2024式(3)(5)(11)及独立开放GL8全水柱积分，每快拍/频对独立计算标量成本后等权平均，按距离argmin；不同于旧Hadamard跨频SCM匹配。缺声压旁路、旧Hadamard或压力梯形v1参考库直接拒绝。v2对固定模态场的预积分算子进行两次连续细化门禁，辅助深度步长不控制积分精度；见[积分审计](../../report/02-lfdmfp-quadrature-audit.md)。RBD/SCM只是声压载体，深度辅助读出不构成对真实环境因果的验证。
+LD/MTCL另有[独立两阶段API](../../../scripts/network_training/neural/transfer/README.md)：读取真实仿真SCM库、显式标准/扰动配对，校验并加载源权重后创建目标新优化器；LD保留类别轴并重置目标训练标签，MTCL仅更新显式选择的S分支并冻结主干/BN、保留源头物理尺度。可选StepLR在每个阶段独立新建，学习率和调度状态写入历史/checkpoint；缺省不使用调度。公共 `paper-study` 按显式冻结计划运行LD、ACA与MTCL原生协议路线，并在全部拟合完成后打开物理隔离的留出文件。旧from-scratch/同域消融结果不改称迁移结果，完整证据与结果见[专题02第6节](../../report/02-academic-baselines-comparison-report.md#6-完整方法补齐独立运行与结果边界)。
+
+Niu2019通过独立 `MAG/Niu2019` study读取单水听器连续宽带幅度谱，分别训练一个粗距离和四对细距离/深度一维ResNet50分类器，最终由预测粗类别路由。该路线不属于上述RBD/SCM回归矩阵，也不使用归一化标量回归输出契约；其仿真环境划分、原文分段归一化、完整九网结构及S5扫频适配见[宽带方法清单](../../report/02-academic-baselines-comparison-report.md#65-niu2019独立宽带路线的信号证据与冻结方案)。
+
+旧 `mtcl_Net` 及LD+CL/Conformer共用的是本项目连续距离核KL：目标核为 `exp(-abs(Δr)/τr)`，不是论文Siamese margin，也不是高斯核。历史 `mtcl_Net` 权重0.25、LD+CL为0.20，不能据其结果声称严格2×2同权重损失消融。旧LD固定归一化锚点及辅助回归目标也不等于新 `LD_Paper`；原文审计见[神经方法一致性审计](../../report/02-academic-baselines-comparison-report.md#22-神经方法原文与共享组件逐项核对)。
+
+LFDMFP采用同步原始复声压、Song2024式(3)(5)(11)及独立开放GL8全水柱积分，每快拍/频对独立计算标量成本后等权平均，按距离argmin；不同于旧Hadamard跨频SCM匹配。缺声压旁路、旧Hadamard或压力梯形v1参考库直接拒绝。v2对固定模态场的预积分算子进行两次连续细化门禁，辅助深度步长不控制积分精度；见[积分审计](../../report/02-academic-baselines-comparison-report.md#56-lfdmfp全水柱开放gl8算子与收敛证书)。RBD/SCM只是声压载体，深度辅助读出不构成对真实环境因果的验证。

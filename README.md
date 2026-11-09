@@ -1,6 +1,8 @@
 # SwellEx-96 水下声源被动测距回归
 
-基于 SwellEx-96 垂直线列阵（VLA）海试录音，提取波束响应（`RBD`）与样本协方差矩阵（`SCM`）复数特征，通过默认的 10 种深度神经网络回归器（`complex_CNN`、`complex_FreqResNet`、`complex_FreqResNet_LD`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`、`niu_Classifier`、`aca_ResConformer`、`mtcl_Net`、`ResNet18`、`ResNet50`）、独立核回归器（`GRNN`）以及简正波匹配场处理器（`Bartlett_MFP`、`LFDMFP`）预测声源水平距离（km）。另提供显式启用的 `NiuFNN`（RBD/SCM）与 `ACA_Paper`、`LD_Paper`、`MTCL_Paper`（仅 SCM）论文核心模块；默认预设仍为 13 种架构 / 26 个槽位，全部注册为 17 种架构 / 31 个槽位（其中神经模型 25 个：RBD 11、SCM 14）。新模块的必要适配与未完成迁移边界见[神经模型指南](doc/guides/network_training/neural-models.md)。
+基于 SwellEx-96 垂直线列阵（VLA）海试录音，提取波束响应（`RBD`）与样本协方差矩阵（`SCM`）复数特征，通过默认的 10 种深度神经网络回归器（`complex_CNN`、`complex_FreqResNet`、`complex_FreqResNet_LD`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`、`niu_Classifier`、`aca_ResConformer`、`mtcl_Net`、`ResNet18`、`ResNet50`）、独立核回归器（`GRNN`）以及简正波匹配场处理器（`Bartlett_MFP`、`LFDMFP`）预测声源水平距离（km）。另提供显式启用的 `NiuFNN`（RBD/SCM）与 `ACA_Paper`、`ACA_Author`、`LD_Paper`、`MTCL_Paper`（仅 SCM）论文核心模块；默认预设仍为 13 种架构 / 26 个槽位，全部注册为 18 种架构 / 32 个槽位（其中神经模型 26 个：RBD 11、SCM 15）。模型、原生特征和迁移契约见[神经模型指南](doc/guides/network_training/neural-models.md)，实际复现程度与结果见[专题02报告](doc/report/02-academic-baselines-comparison-report.md)。
+
+另设 `paper-study` 的 `niu2019` 独立宽带路线：`MAG/Niu2019` 单水听器幅度谱、九个完整一维ResNet50及多环境仿真训练。该路线有独立数据契约与评测事件，不计入上述RBD/SCM矩阵，也不重命名通用二维ResNet18/50的历史结果。
 
 ## 快速开始
 
@@ -13,6 +15,7 @@
 | 查询远端运行状态 / 拉取已完成交付结果 | `./scripts/run.sh base_pack status --run 'RUN_ID'` / `./scripts/run.sh base_pack fetch --run 'RUN_ID'` |
 | 查看命令行参数说明（不触发远端任务） | `./scripts/run.sh base_pack --help` |
 | 使用自定义或专题研究 TOML 配置文件运行 | `./scripts/run.sh base_pack --config scripts/remote_workflow/presets/train_before.toml` |
+| 按冻结 JSON 运行完整论文方法或统一 Q 多阶段实验 | `./scripts/run.sh base_pack paper-study --plan PATH`，见[多阶段指南](doc/guides/remote_workflow/run-and-validate.md#完整论文方法与统一q多阶段运行) |
 
 - **默认配置与参数覆盖**：单独执行 `./scripts/run.sh base_pack` 默认加载 `full` 预设（运行 `RBD` 与 `SCM` 默认 13 种架构、共 26 个模型槽位，含 100 轮神经网络训练、5 折 GRNN 平滑因子交叉验证及 KRAKEN `.env` 简正波网格评估；`validate --suite quick` 检查默认及显式启用模型的注册、输入与训练契约，实际通过状态以远端报告为准）。可通过互斥参数 `--preset {full,train_before,train_after}` 或 `--config PATH` 指定数据集切分、多快拍 `[scm]`、匹配场 `[mfp]`、小样本抽稀步长 `train_subsample_stride` 或训练超参数；详见[远端运行与验证](doc/guides/remote_workflow/run-and-validate.md)及[工作流配置默认值](doc/guides/remote_workflow/workflow-config.md)。
 - **生命周期与运行环境**：将 `RUN_ID` 替换为启动时 `Run:` 后输出的完整运行 ID（`status` 与 `fetch` 不接受 `--preset`/`--method`/`--network` 筛选参数）。断开本地终端仅停止进度跟随，远端 worker 会在 `haiqin` 锁定的 Python 3.14 + CUDA `uv` 环境中继续运行（本地派发需具备 `uv`、Python 3.11+、Git、SSH 与 `rsync`）。
@@ -33,4 +36,4 @@
 
 保留的活动实验结论与科学解释边界详见[项目进展](doc/project-progress.md)。
 
-专题02原文一致性审计与修正重跑分开记录：见[神经方法审计](doc/report/02-paper-fidelity-audit-neural.md)、[经典方法审计](doc/report/02-paper-fidelity-audit-classic.md)与[预先固定的重跑方案](doc/report/02-review-20261109-run-plan.md)。旧 `niu_Classifier`、`aca_ResConformer`、`mtcl_Net` 与复残差 LD 系列保留为本项目变体。新 LFDMFP 消费同步原始复声压旁路，不从平均 SCM 或 RBD 反推；默认三份预设已请求该旁路，缺旁路的 HDF5、旧Hadamard及压力梯形v1参考库需重新生成。现行v2采用独立开放GL8全水柱积分及不读取观测/标签的算子收敛门禁，见[积分精度审计](doc/report/02-lfdmfp-quadrature-audit.md)。
+专题02原文一致性审计与修正重跑统一记录于[专题02复核报告](doc/report/02-academic-baselines-comparison-report.md)：含[神经方法审计](doc/report/02-academic-baselines-comparison-report.md#22-神经方法原文与共享组件逐项核对)、[经典方法审计](doc/report/02-academic-baselines-comparison-report.md#21-经典学习与物理方法原文逐项核对)与[预先固定的重跑方案](doc/report/02-academic-baselines-comparison-report.md#51-已实现的输入参数与训练边界)。旧 `niu_Classifier`、`aca_ResConformer`、`mtcl_Net` 与复残差 LD 系列保留为本项目变体。新 LFDMFP 消费同步原始复声压旁路，不从平均 SCM 或 RBD 反推；默认三份预设已请求该旁路，缺旁路的 HDF5、旧Hadamard及压力梯形v1参考库需重新生成。现行v2采用独立开放GL8全水柱积分及不读取观测/标签的算子收敛门禁，见[积分精度审计](doc/report/02-academic-baselines-comparison-report.md#56-lfdmfp全水柱开放gl8算子与收敛证书)。

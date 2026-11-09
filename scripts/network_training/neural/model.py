@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from scripts.network_training.catalog import NEURAL_MODELS, neural_model_name
+from .paper_models.author_configs import AcaAuthorConfig
 from .paper_models.configs import AcaPaperConfig, LabelDistributionConfig, MtclPaperConfig
 from .models.configs import RbdNiuFnnConfig, ScmNiuFnnConfig
 from .models.configs import (
@@ -51,6 +52,7 @@ class _ModelSpec:
 _MODEL_SPECS: dict[str, _ModelSpec] = {
     "NiuFNN": _ModelSpec(".models.niu_fnn", "NiuFNNRange", False),
     "ACA_Paper": _ModelSpec(".paper_models.aca", "AcaPaperNet", False),
+    "ACA_Author": _ModelSpec(".paper_models.aca_author", "AcaAuthorNet", False),
     "LD_Paper": _ModelSpec(".paper_models.ld", "LabelDistributionCNN", False),
     "MTCL_Paper": _ModelSpec(".paper_models.mtcl", "MtclPaperNet", False),
     "complex_CNN": _ModelSpec(".models.complex_cnn", "ComplexRangeCNN", True),
@@ -89,6 +91,7 @@ _CONFIG_CLASSES: dict[str, dict[str, type]] = {
     "SCM": {
         "NiuFNN": ScmNiuFnnConfig,
         "ACA_Paper": AcaPaperConfig,
+        "ACA_Author": AcaAuthorConfig,
         "LD_Paper": LabelDistributionConfig,
         "MTCL_Paper": MtclPaperConfig,
         "complex_CNN": ScmCnnConfig,

@@ -182,7 +182,7 @@ def model_check(method, name, device):
     shape = (2, height, 23)
     torch.manual_seed(2026)
     if name in {"niu_fnn_range", "scm_niu_fnn_range", "scm_aca_paper_range",
-                "scm_ld_paper_range", "scm_mtcl_paper_range"}:
+                "scm_aca_author_range", "scm_ld_paper_range", "scm_mtcl_paper_range"}:
         return complete_objective_model_check(method, name, device, shape)
     config = module.build_model_config(name, shape, dropout=0.0)
     model = module.build_model(name, config).to(device)
@@ -249,20 +249,27 @@ def complete_objective_model_check(method, name, device, shape):
     model.train()
     # These are fitting labels only. No validation/test ranges initialize grids.
     y_km = torch.tensor([[0.9], [0.94], [1.5], [1.9]], device=device)
-    mean, std = float(y_km.mean()), float(y_km.std(unbiased=False))
     sample_ids = torch.tensor([1, 3, 7, 11], device=device)
+    if name == "scm_aca_author_range":
+        y_km, sample_ids = y_km[:2], sample_ids[:2]
+    mean, std = float(y_km.mean()), float(y_km.std(unbiased=False))
     model.configure_training(y_km, mean, std, train_indices=sample_ids)
     y_norm = (y_km - mean) / std
     if name == "scm_aca_paper_range":
         x = {"log_mel": torch.randn(4, 4, 64, 16, device=device, requires_grad=True),
              "gcc_phat": torch.randn(4, 6, 129, 16, device=device, requires_grad=True)}
         differentiable_inputs = list(x.values())
+    elif name == "scm_aca_author_range":
+        from scripts.data_processing.aca_author_contract import ACA_AUTHOR_SHAPES
+        x = {key: torch.randn(len(y_km), *dims, device=device, requires_grad=True)
+             for key, dims in ACA_AUTHOR_SHAPES.items()}
+        differentiable_inputs = list(x.values())
     else:
         features = torch.randn(4, *shape, device=device, requires_grad=True)
         differentiable_inputs = [features]
         x = {"features": features, "sample_id": sample_ids} if name == "scm_ld_paper_range" else features
     prediction, aux = model.forward_with_aux(x)
-    require(tuple(prediction.shape) == (4, 1) and bool(torch.isfinite(prediction).all()),
+    require(tuple(prediction.shape) == (len(y_km), 1) and bool(torch.isfinite(prediction).all()),
             "invalid complete-objective prediction")
     require(isinstance(aux, dict), "complete objective requires stateless auxiliary output")
     loss = model.compute_loss(aux, y_norm, y_km)
@@ -271,9 +278,12 @@ def complete_objective_model_check(method, name, device, shape):
     require(all(v.grad is not None and bool(torch.isfinite(v.grad).all()) for v in differentiable_inputs),
             "complete-objective input gradients missing/nonfinite")
     gradients = [(n, p.grad) for n, p in model.named_parameters() if p.requires_grad]
-    require(gradients and all(g is not None and bool(torch.isfinite(g).all()) for _, g in gradients),
-            "complete-objective parameter gradients missing/nonfinite: " +
-            ", ".join(n for n, g in gradients if g is None or not bool(torch.isfinite(g).all())))
+    expected_missing = {"fc.weight", "fc.bias"} if name == "scm_aca_author_range" else set()
+    missing = {n for n, g in gradients if g is None}
+    nonfinite = [n for n, g in gradients if g is not None and not bool(torch.isfinite(g).all())]
+    require(gradients and missing == expected_missing and not nonfinite,
+            f"complete-objective gradient mismatch: missing={sorted(missing)}, "
+            f"expected_missing={sorted(expected_missing)}, nonfinite={nonfinite}")
     require(any(bool((g != 0).any()) for _, g in gradients), "all complete-objective gradients zero")
     if hasattr(model, "on_epoch_end"):
         model.on_epoch_end()
@@ -292,7 +302,8 @@ def complete_objective_model_check(method, name, device, shape):
     details = {"class": f"{type(model).__module__}.{type(model).__name__}",
                "input_shapes": {k: list(v.shape) for k, v in x.items()} if isinstance(x, dict) else list(x.shape),
                "output_shape": list(prediction.shape), "parameters": sum(p.numel() for p in model.parameters()),
-               "loss": float(loss.detach()), "device": str(prediction.device), "objective": "compute_loss"}
+               "loss": float(loss.detach()), "device": str(prediction.device), "objective": "compute_loss",
+               "unused_parameters": sorted(expected_missing)}
     del restored, model, x, prediction, loss, gradients, differentiable_inputs
     if torch.device(device).type == "cuda":
         torch.cuda.empty_cache()
@@ -555,6 +566,7 @@ def quick(report, device):
     report.check("visualization.unit_tests", visualization_tests_check)
     report.check("network.contract_tests", lambda: package_tests_check("scripts/network_training/neural/tests"))
     report.check("network.paper_model_tests", lambda: package_tests_check("scripts/network_training/neural/paper_models/tests"))
+    report.check("network.transfer_tests", lambda: package_tests_check("scripts/network_training/neural/transfer/tests"))
     report.check("grnn.unit_tests", lambda: package_tests_check("scripts/network_training/grnn/tests"))
     report.check("mfp.unit_tests", lambda: package_tests_check("scripts/network_training/mfp/tests"))
     report.check("generation.identity_tests", lambda: package_tests_check("scripts/data_processing/tests"))
@@ -562,7 +574,7 @@ def quick(report, device):
         report.check(f"loader.{method}", lambda m=method: loader_check(m))
         try:
             names = model_module().models_for(method)
-            expected_count = {"RBD": 11, "SCM": 14}[method]
+            expected_count = {"RBD": 11, "SCM": 15}[method]
             require(len(names) == expected_count, f"{method} registry must contain {expected_count} supported models")
         except Exception as exc:
             report.check(f"models.{method}.registry", lambda: (_ for _ in ()).throw(exc))

@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "study": "aca2025",
+  "profile": "formal",
+  "purpose": "Full historical ACA author-architecture candidate on SWellEx VLA. S5 source and independent S59 15/30 percent warm starts, plus zero shot. Final heldout predictions only after all fitted stages.",
+  "data": {
+    "plan": {
+      "path": "scripts/remote_workflow/presets/academic_baselines/full_methods_20261109/aca2025/data-formal.json",
+      "sha256": "8e5a9ab73fb2ec4fe047b4de18167e24736f3d37bf9bac2d0c1cbd47745dfa28"
+    },
+    "inputs": [
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_1.mat",
+        "sha256": "c174189582d76426f1009419f26042ff9ce2cc279092a2341df091b743d67c16"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_2.mat",
+        "sha256": "a6199190d960e7f97ac912ef297c254baec5cb616f2896660680648c0b3a8d6e"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_3.mat",
+        "sha256": "f8e3811896e5b6adfd99de4de330bd7911e2d01e0d628c21fc9776666d9e9cb7"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_4.mat",
+        "sha256": "e637c42db47ac550639eee91dfa4fbfba87d6ef4ee6c9eb1c593726fd4f1e10e"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_5.mat",
+        "sha256": "7848e339cc26d1c3af011adfbd20fcd2facddfdfcd6242f01cdac9dafde0a03c"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_6.mat",
+        "sha256": "615f195548a24ae2da764ff1f6c55ad72f5c7fdbbb2068402a39ea072ddd8ed3"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_7.mat",
+        "sha256": "5d9ffbea044458aa16fab52cdc6b679d75510df6dfe58cf3c6a60fa38f053d8a"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_8.mat",
+        "sha256": "11e30cbc1ce6b15ee0442b0ba21b070f5049a068688fc192e18343b288f0cd22"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_9.mat",
+        "sha256": "5c971452fd3e57d7f1bb7a6582c4d02a4aa8a257ee76dd4e6a8e65f6f6191b52"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_10.mat",
+        "sha256": "1b37eca52dcc89fce3e65b9100a218938433c43a7af6920cf5a9603025faf39a"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_11.mat",
+        "sha256": "7ffb09af724d8c8c2e47a8a66971ff1116ba9c7f5fe409ccfbde032b52ba02f5"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_12.mat",
+        "sha256": "151869f997b777a1452290b73f15473a2009e7e068926d45c073403bdb9016a1"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_13.mat",
+        "sha256": "f09c40e3f8065e3311e6ab977e00241d66f9276ed14235a59de61e812cd5babe"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_14.mat",
+        "sha256": "243cc6a2f1850e5d1d97702aacc8e82cb6591273fae75d7bb9e64b56ee175350"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_15.mat",
+        "sha256": "9fc3b5b760e1794352e37d3e1b28e1a9773ddda09120087112f424eb25ed6673"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_16.mat",
+        "sha256": "2f136b84079dd8b5c3339a7fd7cc9691e157a18773c3bcf3026aed3e92323f3d"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_17.mat",
+        "sha256": "098cfc3dd1c134540cc1e9f75aedbc45b3ef20fd5427dd7fc64e44e5f3549e2a"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_18.mat",
+        "sha256": "047eb3370aeca5fa6b644bea2c9dc732ce08acdd5a5600c715d80d3850a72e63"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_19.mat",
+        "sha256": "681976b0fb772ae5b084498cb0be065cd108ec718f97f2ee469d4a21a8826732"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_20.mat",
+        "sha256": "54033d939a411858fc1918bf15d66eaa2cf3d94dfe734de8a62d2ed21b97a06c"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_21.mat",
+        "sha256": "67c5011ccc24043abfc556e4973e0039bbbb7da402a38d762c403d72ab4566db"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx_validation/studies/topic02-full-methods-20261109/raw/J1341145.vla.21els.sio.gz",
+        "sha256": "f0587310a4e32b6197588351fbd64f64008bb92089ecfc2368ff62a14d658d23"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/range/RangeEventS5/SproulToVLA.S5.txt",
+        "sha256": "d0e86fe1d75d57c64945a7ed6f8de957fb38cd28abdd0ae2b3384b3cbb41b549"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/events/range/RangeEventS59/SproulToVLA.S59.txt",
+        "sha256": "4b54df931a447d4b715389b6793c458df2dbf1bf9fb344edf7b8c05938369753"
+      },
+      {
+        "path": "/mnt/SDD/project/SwellEx/Origindata/positions/positions_vla.txt",
+        "sha256": "c65335b65fa9da6050bc6c84817d141fec2d722f057abf3bda957809af57639b"
+      }
+    ]
+  },
+  "training": {
+    "seed": 2026,
+    "source_epochs": 100,
+    "target_epochs": 30
+  },
+  "gate": {
+    "run_id": "20261109T021616Z-base-full-SCM-ACA_Author-dfb3bca5",
+    "report_sha256": "c4411f9a1b6a803ac2dec178b2854ae3b4a1bd7bd5acaa57efe959af59490fc5"
+  }
+}

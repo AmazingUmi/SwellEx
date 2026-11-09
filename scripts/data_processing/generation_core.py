@@ -285,6 +285,11 @@ def generate_method(method, config, inputs, base_windows, root=ROOT):
     if method not in METHODS:
         raise ValueError(f"Generation method must be one of {', '.join(METHODS)}")
     d, r, s = config["dataset"], config["rbd"], config["scm"]
+    supplemental = d.get("supplemental_features", [])
+    if "aca_author" in supplemental:
+        if method != "SCM" or len(inputs["depths"]) != 21:
+            raise ValueError("aca_author requires the full 21-element SCM carrier")
+        from scripts.data_processing.aca_author_features import aca_author_features
     per_window_center = d["signal_centering"] == "per_window"
     if method == "RBD":
         if inputs.get("profile_depths") is None or inputs.get("sound_speeds") is None:
@@ -321,7 +326,6 @@ def generate_method(method, config, inputs, base_windows, root=ROOT):
     else:
         pair_i, pair_j = pair_indices(len(inputs["depths"]), True); size = len(pair_i)
     paths = {split: directory/f"{stem}_{split}.h5" for split in splits}
-    supplemental = d.get("supplemental_features", [])
     for split, indices in splits.items():
         with create_h5(paths[split], method, indices, windows, inputs, frequencies, size, pair_i, pair_j, theta) as handle:
             if "pressure" in supplemental:
@@ -352,6 +356,18 @@ def generate_method(method, config, inputs, base_windows, root=ROOT):
                         if not np.isfinite(value).all():
                             raise ValueError(f"Nonfinite ACA {key} at source window {index+1}")
                         handle["aca/" + key][local] = value
+                if "aca_author" in supplemental:
+                    native, native_meta = aca_author_features(section, d["fs"])
+                    if local == 0:
+                        group = handle.create_group("aca_author")
+                        native_meta["record_centering"] = d["signal_centering"]
+                        group.attrs["feature_metadata_json"] = json.dumps(native_meta, sort_keys=True)
+                        for key, value in native.items():
+                            target = group.create_dataset(key, shape=(len(indices), *value.shape), dtype="float32",
+                                                          chunks=(1, *value.shape), compression="gzip", shuffle=True)
+                            target.attrs["axis_order"] = "sample," + ",".join(native_meta[key + "_axis_order"])
+                    for key, value in native.items():
+                        handle["aca_author/" + key][local] = value
                 if "pressure" in supplemental:
                     pressure = pressure_snapshots(
                         section, windows["snapshot_num_samples"], windows["snapshot_step_samples"], bins,

@@ -7,6 +7,8 @@ import h5py
 import numpy as np
 import torch
 
+from scripts.data_processing.aca_author_contract import aca_author_signature
+
 from .data import ScmRangeH5Dataset
 
 
@@ -18,7 +20,7 @@ class IndexedScmDataset(ScmRangeH5Dataset):
         return {"features": features, "sample_id": torch.tensor(idx, dtype=torch.long)}, target
 
 
-class AcaNativeDataset(ScmRangeH5Dataset):
+class _NativeAcaDataset(ScmRangeH5Dataset):
     """Load native log-mel/GCC inputs without deriving them from normalized SCM."""
 
     def __init__(self, h5_paths, *, normalize_input=True):
@@ -28,18 +30,7 @@ class AcaNativeDataset(ScmRangeH5Dataset):
         self.native_input_signature = None
         for path in self.h5_paths:
             with h5py.File(path, "r") as handle:
-                if "aca" not in handle:
-                    raise ValueError(f"{path} requires native /aca log_mel and gcc_phat features")
-                group = handle["aca"]
-                if ("feature_metadata_json" not in group.attrs
-                        or any(key not in group for key in ("log_mel", "gcc_phat"))):
-                    raise ValueError(f"{path} has incomplete native ACA features or metadata")
-                signature = json.loads(group.attrs["feature_metadata_json"])
-                signature["log_mel_shape"] = list(group["log_mel"].shape[1:])
-                signature["gcc_phat_shape"] = list(group["gcc_phat"].shape[1:])
-                count = len(handle["y_range_km"])
-                if group["log_mel"].shape[0] != count or group["gcc_phat"].shape[0] != count:
-                    raise ValueError("ACA native features and labels have different sample counts")
+                signature = self._read_native_signature(handle, path)
                 if self.native_input_signature is None:
                     self.native_input_signature = signature
                 elif self.native_input_signature != signature:
@@ -50,16 +41,45 @@ class AcaNativeDataset(ScmRangeH5Dataset):
         handle = self._h5(file_idx)
         features = {}
         for key in ("log_mel", "gcc_phat"):
-            value = np.asarray(handle["aca/" + key][sample_idx], dtype=np.float32)
+            value = np.asarray(handle[f"{self.feature_group}/{key}"][sample_idx], dtype=np.float32)
             if not np.isfinite(value).all():
                 raise ValueError(f"Nonfinite native ACA {key}")
             features[key] = torch.from_numpy(value)
         return features, torch.tensor([self.labels[idx]], dtype=torch.float32)
 
 
+class AcaNativeDataset(_NativeAcaDataset):
+    feature_group = "aca"
+
+    def _read_native_signature(self, handle, path):
+        if "aca" not in handle:
+            raise ValueError(f"{path} requires native /aca log_mel and gcc_phat features")
+        group = handle["aca"]
+        if ("feature_metadata_json" not in group.attrs
+                or any(key not in group for key in ("log_mel", "gcc_phat"))):
+            raise ValueError(f"{path} has incomplete native ACA features or metadata")
+        signature = json.loads(group.attrs["feature_metadata_json"])
+        signature["log_mel_shape"] = list(group["log_mel"].shape[1:])
+        signature["gcc_phat_shape"] = list(group["gcc_phat"].shape[1:])
+        count = len(handle["y_range_km"])
+        if group["log_mel"].shape[0] != count or group["gcc_phat"].shape[0] != count:
+            raise ValueError("ACA native features and labels have different sample counts")
+        return signature
+
+
+class AcaAuthorNativeDataset(_NativeAcaDataset):
+    feature_group = "aca_author"
+
+    def _read_native_signature(self, handle, path):
+        return aca_author_signature(handle, count=len(handle["y_range_km"]),
+                                    elements=len(self.input_signature["element_idx"]))
+
+
 def dataset_class_for_model(model_name, default_class):
     if model_name == "scm_aca_paper_range":
         return AcaNativeDataset
+    if model_name == "scm_aca_author_range":
+        return AcaAuthorNativeDataset
     if model_name == "scm_ld_paper_range":
         return IndexedScmDataset
     return default_class

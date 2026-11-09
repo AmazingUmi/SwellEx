@@ -1,0 +1,439 @@
+{
+  "status": "LABEL_BLIND_ADJUDICATED_EVENT_MANIFEST",
+  "input_sha256": "f52c80062666db5a85bf84a418f6b527f0c5a4751130375f3758bb912d570b36",
+  "script_sha256": "95ae5ce051a79ee34aaad6ba3cf76fb3a74edc5ea76875f9863cd7164141f340",
+  "source": "Feng et al 2018 IEEEAccess DOI10.1109/ACCESS.2018.2829219 p27243 documents LFM/HFM 200\u2013400Hz 5s each, three repeats of each with5s gaps. Ordering first3LFM,last3HFM is recorded-spectrogram interpretation, not claimed transmitted waveform metadata.",
+  "rule": "Six full-record temporal train clusters reviewed on all six group plots; no amplitude exclusion, including weak initial and literature21\u201322min groups missed by fixed detector. Six documented5s pulses,10s spacing, first3LFM/last3HFM is waveform-shape hypothesis; refine each +/-1s using corresponding track score. Sevensecondwindow adds1s guards. Individual faint events remain qualified by their repeated-train context; not every bin has demonstrated above-noise energy.",
+  "all_labels_and_model_errors_unread": true,
+  "is_fixed_official_transmit_time": false,
+  "source_spectrum_measured": false,
+  "waveform_type_calibrated": false,
+  "groups": [
+    {
+      "group_id": "chirp-train-01",
+      "base_start_s": 42.4,
+      "pre_refinement_nominal_anchor_mean_track_excess_db": 0.950545608997345,
+      "pre_refinement_nominal_anchor_minimum_track_excess_db": -2.7917392253875732
+    },
+    {
+      "group_id": "chirp-train-02",
+      "base_start_s": 1055.1,
+      "pre_refinement_nominal_anchor_mean_track_excess_db": 3.4285776615142822,
+      "pre_refinement_nominal_anchor_minimum_track_excess_db": 2.334810733795166
+    },
+    {
+      "group_id": "chirp-train-03",
+      "base_start_s": 1270.2,
+      "pre_refinement_nominal_anchor_mean_track_excess_db": 1.7368324995040894,
+      "pre_refinement_nominal_anchor_minimum_track_excess_db": -5.2378387451171875
+    },
+    {
+      "group_id": "chirp-train-04",
+      "base_start_s": 2275.4,
+      "pre_refinement_nominal_anchor_mean_track_excess_db": 9.973420143127441,
+      "pre_refinement_nominal_anchor_minimum_track_excess_db": 9.274489402770996
+    },
+    {
+      "group_id": "chirp-train-05",
+      "base_start_s": 3339.3,
+      "pre_refinement_nominal_anchor_mean_track_excess_db": 15.648404121398926,
+      "pre_refinement_nominal_anchor_minimum_track_excess_db": 15.253009796142578
+    },
+    {
+      "group_id": "chirp-train-06",
+      "base_start_s": 3501.9,
+      "pre_refinement_nominal_anchor_mean_track_excess_db": 17.392852783203125,
+      "pre_refinement_nominal_anchor_minimum_track_excess_db": 16.561134338378906
+    }
+  ],
+  "events": [
+    {
+      "group_id": "chirp-train-01",
+      "pulse": 1,
+      "shape_hypothesis": "LFM-up",
+      "arrival_track_start_s": 42.4,
+      "arrival_track_stop_s": 47.4,
+      "capture_start_s": 41.4,
+      "capture_stop_s": 48.4,
+      "mean_track_excess_db": 3.464383840560913
+    },
+    {
+      "group_id": "chirp-train-01",
+      "pulse": 2,
+      "shape_hypothesis": "LFM-up",
+      "arrival_track_start_s": 52.4,
+      "arrival_track_stop_s": 57.4,
+      "capture_start_s": 51.4,
+      "capture_stop_s": 58.4,
+      "mean_track_excess_db": 3.043621301651001
+    },
+    {
+      "group_id": "chirp-train-01",
+      "pulse": 3,
+      "shape_hypothesis": "LFM-up",
+      "arrival_track_start_s": 62.4,
+      "arrival_track_stop_s": 67.4,
+      "capture_start_s": 61.4,
+      "capture_stop_s": 68.4,
+      "mean_track_excess_db": 3.2615573406219482
+    },
+    {
+      "group_id": "chirp-train-01",
+      "pulse": 4,
+      "shape_hypothesis": "HFM-up",
+      "arrival_track_start_s": 71.9,
+      "arrival_track_stop_s": 76.9,
+      "capture_start_s": 70.9,
+      "capture_stop_s": 77.9,
+      "mean_track_excess_db": 4.728548049926758
+    },
+    {
+      "group_id": "chirp-train-01",
+      "pulse": 5,
+      "shape_hypothesis": "HFM-up",
+      "arrival_track_start_s": 82.0,
+      "arrival_track_stop_s": 87.0,
+      "capture_start_s": 81.0,
+      "capture_stop_s": 88.0,
+      "mean_track_excess_db": 3.1214616298675537
+    },
+    {
+      "group_id": "chirp-train-01",
+      "pulse": 6,
+      "shape_hypothesis": "HFM-up",
+      "arrival_track_start_s": 91.9,
+      "arrival_track_stop_s": 96.9,
+      "capture_start_s": 90.9,
+      "capture_stop_s": 97.9,
+      "mean_track_excess_db": 2.760169506072998
+    },
+    {
+      "group_id": "chirp-train-02",
+      "pulse": 1,
+      "shape_hypothesis": "LFM-up",
+      "arrival_track_start_s": 1055.0,
+      "arrival_track_stop_s": 1060.0,
+      "capture_start_s": 1054.0,
+      "capture_stop_s": 1061.0,
+      "mean_track_excess_db": 3.4858689308166504
+    },
+    {
+      "group_id": "chirp-train-02",
+      "pulse": 2,
+      "shape_hypothesis": "LFM-up",
+      "arrival_track_start_s": 1064.9,
+      "arrival_track_stop_s": 1069.9,
+      "capture_start_s": 1063.9,
+      "capture_stop_s": 1070.9,
+      "mean_track_excess_db": 4.007556438446045
+    },
+    {
+      "group_id": "chirp-train-02",
+      "pulse": 3,
+      "shape_hypothesis": "LFM-up",
+      "arrival_track_start_s": 1075.0,
+      "arrival_track_stop_s": 1080.0,
+      "capture_start_s": 1074.0,
+      "capture_stop_s": 1081.0,
+      "mean_track_excess_db": 3.4947776794433594
+    },
+    {
+      "group_id": "chirp-train-02",
+      "pulse": 4,
+      "shape_hypothesis": "HFM-up",
+      "arrival_track_start_s": 1085.2,
+      "arrival_track_stop_s": 1090.2,
+      "capture_start_s": 1084.2,
+      "capture_stop_s": 1091.2,
+      "mean_track_excess_db": 4.050715923309326
+    },
+    {
+      "group_id": "chirp-train-02",
+      "pulse": 5,
+      "shape_hypothesis": "HFM-up",
+      "arrival_track_start_s": 1095.2,
+      "arrival_track_stop_s": 1100.2,
+      "capture_start_s": 1094.2,
+      "capture_stop_s": 1101.2,
+      "mean_track_excess_db": 4.2190022468566895
+    },
+    {
+      "group_id": "chirp-train-02",
+      "pulse": 6,
+      "shape_hypothesis": "HFM-up",
+      "arrival_track_start_s": 1105.2,
+      "arrival_track_stop_s": 1110.2,
+      "capture_start_s": 1104.2,
+      "capture_stop_s": 1111.2,
+      "mean_track_excess_db": 4.2135009765625
+    },
+    {
+      "group_id": "chirp-train-03",
+      "pulse": 1,
+      "shape_hypothesis": "LFM-up",
+      "arrival_track_start_s": 1270.2,
+      "arrival_track_stop_s": 1275.2,
+      "capture_start_s": 1269.2,
+      "capture_stop_s": 1276.2,
+      "mean_track_excess_db": 6.389660358428955
+    },
+    {
+      "group_id": "chirp-train-03",
+      "pulse": 2,
+      "shape_hypothesis": "LFM-up",
+      "arrival_track_start_s": 1280.2,
+      "arrival_track_stop_s": 1285.2,
+      "capture_start_s": 1279.2,
+      "capture_stop_s": 1286.2,
+      "mean_track_excess_db": 5.777527809143066
+    },
+    {
+      "group_id": "chirp-train-03",
+      "pulse": 3,
+      "shape_hypothesis": "LFM-up",
+      "arrival_track_start_s": 1290.2,
+      "arrival_track_stop_s": 1295.2,
+      "capture_start_s": 1289.2,
+      "capture_stop_s": 1296.2,
+      "mean_track_excess_db": 6.6604743003845215
+    },
+    {
+      "group_id": "chirp-train-03",
+      "pulse": 4,
+      "shape_hypothesis": "HFM-up",
+      "arrival_track_start_s": 1299.4,
+      "arrival_track_stop_s": 1304.4,
+      "capture_start_s": 1298.4,
+      "capture_stop_s": 1305.4,
+      "mean_track_excess_db": 6.561553001403809
+    },
+    {
+      "group_id": "chirp-train-03",
+      "pulse": 5,
+      "shape_hypothesis": "HFM-up",
+      "arrival_track_start_s": 1309.4,
+      "arrival_track_stop_s": 1314.4,
+      "capture_start_s": 1308.4,
+      "capture_stop_s": 1315.4,
+      "mean_track_excess_db": 7.364597797393799
+    },
+    {
+      "group_id": "chirp-train-03",
+      "pulse": 6,
+      "shape_hypothesis": "HFM-up",
+      "arrival_track_start_s": 1319.4,
+      "arrival_track_stop_s": 1324.4,
+      "capture_start_s": 1318.4,
+      "capture_stop_s": 1325.4,
+      "mean_track_excess_db": 6.169432163238525
+    },
+    {
+      "group_id": "chirp-train-04",
+      "pulse": 1,
+      "shape_hypothesis": "LFM-up",
+      "arrival_track_start_s": 2275.6,
+      "arrival_track_stop_s": 2280.6,
+      "capture_start_s": 2274.6,
+      "capture_stop_s": 2281.6,
+      "mean_track_excess_db": 11.525646209716797
+    },
+    {
+      "group_id": "chirp-train-04",
+      "pulse": 2,
+      "shape_hypothesis": "LFM-up",
+      "arrival_track_start_s": 2285.5,
+      "arrival_track_stop_s": 2290.5,
+      "capture_start_s": 2284.5,
+      "capture_stop_s": 2291.5,
+      "mean_track_excess_db": 10.908621788024902
+    },
+    {
+      "group_id": "chirp-train-04",
+      "pulse": 3,
+      "shape_hypothesis": "LFM-up",
+      "arrival_track_start_s": 2295.5,
+      "arrival_track_stop_s": 2300.5,
+      "capture_start_s": 2294.5,
+      "capture_stop_s": 2301.5,
+      "mean_track_excess_db": 11.27059555053711
+    },
+    {
+      "group_id": "chirp-train-04",
+      "pulse": 4,
+      "shape_hypothesis": "HFM-up",
+      "arrival_track_start_s": 2305.3,
+      "arrival_track_stop_s": 2310.3,
+      "capture_start_s": 2304.3,
+      "capture_stop_s": 2311.3,
+      "mean_track_excess_db": 11.168618202209473
+    },
+    {
+      "group_id": "chirp-train-04",
+      "pulse": 5,
+      "shape_hypothesis": "HFM-up",
+      "arrival_track_start_s": 2315.3,
+      "arrival_track_stop_s": 2320.3,
+      "capture_start_s": 2314.3,
+      "capture_stop_s": 2321.3,
+      "mean_track_excess_db": 10.943550109863281
+    },
+    {
+      "group_id": "chirp-train-04",
+      "pulse": 6,
+      "shape_hypothesis": "HFM-up",
+      "arrival_track_start_s": 2325.2,
+      "arrival_track_stop_s": 2330.2,
+      "capture_start_s": 2324.2,
+      "capture_stop_s": 2331.2,
+      "mean_track_excess_db": 11.723158836364746
+    },
+    {
+      "group_id": "chirp-train-05",
+      "pulse": 1,
+      "shape_hypothesis": "LFM-up",
+      "arrival_track_start_s": 3339.3,
+      "arrival_track_stop_s": 3344.3,
+      "capture_start_s": 3338.3,
+      "capture_stop_s": 3345.3,
+      "mean_track_excess_db": 15.342447280883789
+    },
+    {
+      "group_id": "chirp-train-05",
+      "pulse": 2,
+      "shape_hypothesis": "LFM-up",
+      "arrival_track_start_s": 3349.3,
+      "arrival_track_stop_s": 3354.3,
+      "capture_start_s": 3348.3,
+      "capture_stop_s": 3355.3,
+      "mean_track_excess_db": 15.494963645935059
+    },
+    {
+      "group_id": "chirp-train-05",
+      "pulse": 3,
+      "shape_hypothesis": "LFM-up",
+      "arrival_track_start_s": 3359.3,
+      "arrival_track_stop_s": 3364.3,
+      "capture_start_s": 3358.3,
+      "capture_stop_s": 3365.3,
+      "mean_track_excess_db": 15.469342231750488
+    },
+    {
+      "group_id": "chirp-train-05",
+      "pulse": 4,
+      "shape_hypothesis": "HFM-up",
+      "arrival_track_start_s": 3369.3,
+      "arrival_track_stop_s": 3374.3,
+      "capture_start_s": 3368.3,
+      "capture_stop_s": 3375.3,
+      "mean_track_excess_db": 15.253009796142578
+    },
+    {
+      "group_id": "chirp-train-05",
+      "pulse": 5,
+      "shape_hypothesis": "HFM-up",
+      "arrival_track_start_s": 3379.4,
+      "arrival_track_stop_s": 3384.4,
+      "capture_start_s": 3378.4,
+      "capture_stop_s": 3385.4,
+      "mean_track_excess_db": 15.787144660949707
+    },
+    {
+      "group_id": "chirp-train-05",
+      "pulse": 6,
+      "shape_hypothesis": "HFM-up",
+      "arrival_track_start_s": 3389.3,
+      "arrival_track_stop_s": 3394.3,
+      "capture_start_s": 3388.3,
+      "capture_stop_s": 3395.3,
+      "mean_track_excess_db": 16.561861038208008
+    },
+    {
+      "group_id": "chirp-train-06",
+      "pulse": 1,
+      "shape_hypothesis": "LFM-up",
+      "arrival_track_start_s": 3502.0,
+      "arrival_track_stop_s": 3507.0,
+      "capture_start_s": 3501.0,
+      "capture_stop_s": 3508.0,
+      "mean_track_excess_db": 17.547330856323242
+    },
+    {
+      "group_id": "chirp-train-06",
+      "pulse": 2,
+      "shape_hypothesis": "LFM-up",
+      "arrival_track_start_s": 3512.0,
+      "arrival_track_stop_s": 3517.0,
+      "capture_start_s": 3511.0,
+      "capture_stop_s": 3518.0,
+      "mean_track_excess_db": 17.86444664001465
+    },
+    {
+      "group_id": "chirp-train-06",
+      "pulse": 3,
+      "shape_hypothesis": "LFM-up",
+      "arrival_track_start_s": 3522.0,
+      "arrival_track_stop_s": 3527.0,
+      "capture_start_s": 3521.0,
+      "capture_stop_s": 3528.0,
+      "mean_track_excess_db": 17.893434524536133
+    },
+    {
+      "group_id": "chirp-train-06",
+      "pulse": 4,
+      "shape_hypothesis": "HFM-up",
+      "arrival_track_start_s": 3531.8,
+      "arrival_track_stop_s": 3536.8,
+      "capture_start_s": 3530.8,
+      "capture_stop_s": 3537.8,
+      "mean_track_excess_db": 17.445886611938477
+    },
+    {
+      "group_id": "chirp-train-06",
+      "pulse": 5,
+      "shape_hypothesis": "HFM-up",
+      "arrival_track_start_s": 3541.9,
+      "arrival_track_stop_s": 3546.9,
+      "capture_start_s": 3540.9,
+      "capture_stop_s": 3547.9,
+      "mean_track_excess_db": 18.031902313232422
+    },
+    {
+      "group_id": "chirp-train-06",
+      "pulse": 6,
+      "shape_hypothesis": "HFM-up",
+      "arrival_track_start_s": 3551.9,
+      "arrival_track_stop_s": 3556.9,
+      "capture_start_s": 3550.9,
+      "capture_stop_s": 3557.9,
+      "mean_track_excess_db": 18.129817962646484
+    }
+  ],
+  "schema": "swellex-niu2019-received-events-v3",
+  "supersedes_only_score_names": "89d58dfe9e9a4d46614767b653e6f2d8703a6bc58a471f1641944f68e1eb5dbd",
+  "score_definition": "Group scores evaluated at fixed nominal anchor+10j before per-event refinement. Each event score is separately maximized within +/-1s; therefore it is not summarized by the pre-refinement group statistics. No calibrated SNR claim.",
+  "raw_input": {
+    "path": "/mnt/SDD/project/SwellEx/Origindata/events/S5/vla_matfiles/S5_VLA_NO_21.mat",
+    "sha256": "67c5011ccc24043abfc556e4973e0039bbbb7da402a38d762c403d72ab4566db"
+  },
+  "feature_capture": {
+    "fs_hz": 1500,
+    "duration_s": 7,
+    "window": "rectangular",
+    "demean": false,
+    "fft_length": 10500,
+    "zero_padding": false,
+    "native_bin_spacing_hz": "1/7",
+    "retained_frequency_grid_hz": "200:1:400 (every seventh FFT bin)",
+    "temporal_averaging": false,
+    "normalization": "Niu2019 Eqs3/4 after raw magnitude",
+    "original_paper_difference": "Original2s airgun capture replaced by7s S5chirp+guards; not claimed identical acquisition or1Hz FFT resolving bandwidth"
+  },
+  "nominal_depth": {
+    "value_m": 54,
+    "semantics": "Official nominal deep source depth, not time-resolved observation",
+    "official_url": "https://swellex96.ucsd.edu/s5.htm",
+    "primary_discrepancy": "Feng2018 SecIVA approx60m; preserved as source-description difference"
+  },
+  "observed_window_not_transmission_time": true,
+  "source_envelope_uncertainty": "Received broadband plus literature FM descriptions do not establish calibrated slowly varying emitted magnitude envelope."
+}

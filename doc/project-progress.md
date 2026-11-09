@@ -2,13 +2,19 @@
 
 核对日期：2026-11-09。本版根据当前源码、保留结果及专题02原文一致性审计修正项目状态。历史PASS仅对应其冻结源码和配置，不能迁移到本轮扩展。更早的完整进展保存在[清理前快照](../archive/source/doc/project-progress.pre-cleanup.md)。
 
+追加工作以 `30cdc1e` 为检查点，此后不再提交或推送。下文59槽继续作为既有适配结果保留，不能代替完整ACA/LD-TL/MTCL；完整作者ACA候选、SIO、原生KRAKEN双域仿真及两阶段迁移模块见[专题02完整方法与门禁](report/02-academic-baselines-comparison-report.md#63-完整方法材料s59时间通道审计与仿真迁移门禁)。完整LD已完成20轮仿真预训练和30轮实测微调，330留出窗MAE/RMSE为1043.304/1917.046 m；MTCL完成200轮双域预训练和50轮S头微调，435窗为844.648/1385.098 m，二者均未重现论文精度。ACA完整S5→S59的100+30+30轮已PASS，S5留出为74.333/122.667 m，S59的0%/15%/30%标签预算分别为332.739/488.090、63.976/84.479、39.512/56.343 m。三方法原生测试集合及标签预算不同，不直接排名；各项重建边界仍保留，统一Q另报。
+
+统一Q的新完整方法采用原生特征并沿用历史测试中心、ID与标签，Q1/Q2为避免原始采样重叠各多排除10个拟合窗，形成630/160/700、550/140/800；Q3/Q4维持560/160/700、480/140/800。正式计划为3方法×4Q×3种子、各100目标轮，另计纯仿真源阶段；24份正式原生HDF5、独立LD源20轮及三方法训练门禁均已验收，36个正式任务全部PASS、444份交付文件SHA通过。四Q等权MAE为ACA 92.926±2.511、LD 111.147±4.125、MTCL 171.433±1.243 m，RMSE为109.177±2.882、181.625±29.012、225.601±0.613 m；先对每种子的四Q取均值，再算三种子样本SD。ACA汇总最低，LD在Q2/Q4的MAE及Q2的RMSE更低；不宣称所有任务一致排序。旧59槽与新Q1/Q2不具有完全相同训练预算，Q对共享测试输入，种子SD不代表跨环境不确定度。完整来源、逐Q表与图件见[02第6.1节](report/02-academic-baselines-comparison-report.md#61-统一q使用原生输入36个正式运行完成)。
+
+另按用户确认新增Niu2019独立宽带路线：无标签S5信号审查固定6组36个200–400 Hz扫频事件，保留全部9个完整一维ResNet50和真实多环境仿真；MAG输入、粗细分类及独立协议与通用二维ResNet18/50和Q矩阵分开。24环境/69,120样本及固定更新预算是明示计算规模适配。v2源库与36/6实测事件HDF5、18项测试、物理门禁和全量存储审计均PASS；独立及公共CUDA门禁均已PASS，正式九网run `7340ebff` 完成11000次更新及全部评估：四个仿真测试环境距离MAE/RMSE为276.684/791.691 m，36个实测事件为4789.615/5686.306 m，实测偏差+4755.827 m。该移植未重现论文精度；保留全部负面结果，不用测试误差调参，名义深度仅作代理。详见[方案与材料边界](report/02-academic-baselines-comparison-report.md#65-niu2019独立宽带路线的信号证据与冻结方案)。
+
 ## 当前代码与本轮实现
 
 | 范围 | 状态及边界 |
 |---|---|
 | 数据生成 | Python生成RBD/SCM，支持时间窗、Hann/boxcar、窗内/全记录去均值、多快拍、频率选择及两类生成期切分。本轮新增原始音频Log-Mel/GCC-PHAT及同步复频域pressure旁路，保留原 `/X` 定义；原生输入契约与短程闭环已通过本轮远端验收 |
 | 历史 `base_pack` | 保留10个项目神经架构、GRNN与两类MFP的历史身份和产物。`niu_Classifier`、`aca_ResConformer`、`mtcl_Net`、`complex_FreqResNet_LD`属于借鉴变体；旧LFDMFP不等价于Song 2024 |
-| 新论文核心路径 | 另设NiuFNN（RBD/SCM）、ACA_Paper/LD_Paper/MTCL_Paper（SCM）身份，保留旧模块。共17架构/31槽位、神经25槽位，旧默认10神经架构范围不变；注册、输入、公式/状态与短程闭环已验收，正式59有效槽与3条LF替代链已远端验收；不等于完整论文复现。见[catalog](../scripts/network_training/catalog.py)与[固定计划](report/02-review-20261109-run-plan.md) |
+| 新论文核心路径 | 另设NiuFNN（RBD/SCM）、ACA_Paper/LD_Paper/MTCL_Paper（SCM）身份，保留旧模块。该批次为17架构/31槽位、神经25槽位；后续新增完整作者ACA候选后为18架构/32槽位、神经26槽位，旧默认10神经架构范围不变；注册、输入、公式/状态与短程闭环已验收，正式59有效槽与3条LF替代链已远端验收；不等于完整论文复现。见[catalog](../scripts/network_training/catalog.py)与[固定计划](report/02-academic-baselines-comparison-report.md#51-已实现的输入参数与训练边界) |
 | 公平性与物理方法修复 | GRNN同索引周期holdout只以train索引建库；时间隔离按原始时间支持判定；LFDMFP采用同步pressure、水柱积分及自谱扣除，旧artifact拒绝。v1的2m梯形求积复用辅助depth search已修为独立开放GL8算子v2，2m/1e-5/6资源/阈值与辅助深度独立。合成与代表性无标签门禁通过，S1短程全run、Q4首次v2的401距离/102频对LF分项通过，Q1–Q4整run及全网格证书均通过，Q1–Q3 v1→v2替代映射完成。六协议23个保存产物索引/四档抽稀parity通过，RBD单run/缺历史checkpoint限制仍披露 |
 | 调度与交付 | 公共入口为 `./scripts/run.sh base_pack`，按neural/grnn/mfp分发；源码快照上传、冻结uv/CUDA、后台存活及交付SHA256校验继续遵循[远端指南](guides/remote_workflow/run-and-validate.md) |
 
@@ -16,7 +22,7 @@
 
 ## 本轮远端验证与正式交付
 
-2026-11-09本地日期对应的UTC验证run ID均以20261108开头。完整[验证台账](../output/data/topic02-review-20261109/validation-ledger.json)、[专题02验证表及参数边界](report/02-academic-baselines-comparison-report.md#52-远端验证台账与保留失败)保留失败与复测，不能只报最终PASS。
+早期适配批次在2026-11-09本地日期运行，其UTC验证run ID以20261108开头；后续完整方法扩展run ID以20261109开头，另见上方补齐清单。完整[验证台账](../output/data/topic02-review-20261109/validation-ledger.json)、[专题02验证表及参数边界](report/02-academic-baselines-comparison-report.md#52-远端验证台账与保留失败)保留失败与复测，不能只报最终PASS。
 
 | 验证 | 完整run ID或独立证据 | 当前结论 |
 |---|---|---|
@@ -25,7 +31,7 @@
 | 原生4神经模型与LFDMFP短程 | `20261108T162536Z-base-full-SCM-LFDMFP+NiuFNN+ACA_Paper+LD_Paper+MTCL_Paper-627b8798` → `20261108T162828Z-base-full-SCM-LFDMFP+NiuFNN+ACA_Paper+LD_Paper+MTCL_Paper-d2aa9427` | **FAIL → PASS**；首轮失败为绘图canonical pair映射，修复后全闭环通过；复用已生成数据项标SKIP |
 | 绘图及汇总回归 | 上述d2aa9427绘图快照41项；首版汇总器7项及[v2替代链测试](../output/data/topic02-review-20261109/summary-unit-tests-v2.log)12项 | **PASS**；旧失败/日志保留，v2验证显式superseded/replacement和测试身份，不把负对照诊断当总体失败 |
 | 后续整合quick | `20261108T164531Z-base-full-all-all-0661f48c`、LFv2 `20261108T174424Z-base-full-all-all-c623e4d5` | **PASS**；各48组quick检查加数据数值、环境及源码完整性 |
-| LFv2独立验证 | [求积审计及原始证据](report/02-lfdmfp-quadrature-audit.md) | CPU合成11项、CUDA合成predict对照、工作流契约19项及3距离×3频对真实环境无标签诊断PASS；四Q的401距离全网格证书均通过：Q1/Q2为22频率/26频对，Q3/Q4为63有效频率/102频对，最终终态及替代链完整 |
+| LFv2独立验证 | [求积审计及原始证据](report/02-academic-baselines-comparison-report.md#56-lfdmfp全水柱开放gl8算子与收敛证书) | CPU合成11项、CUDA合成predict对照、工作流契约19项及3距离×3频对真实环境无标签诊断PASS；四Q的401距离全网格证书均通过：Q1/Q2为22频率/26频对，Q3/Q4为63有效频率/102频对，最终终态及替代链完整 |
 | LFv2 S1真实短程端到端 | `20261108T175940Z-base-full-SCM-LFDMFP-96fac111` | **全run PASS**，数据生成、build/predict、绘图与源码未变 |
 | Q4 W9全网格LF分项 | `20261108T181658Z-base-after-SCM-GRNN+LFDMFP+NiuFNN+ACA_Paper+LD_Paper+MTCL_Paper-6fd46f0f`；[参考摘要](../output/data/topic02-review-20261109/lfd-Q4-full-grid-summary.json) | LF build/predict通过；原64频轴剔除无模态1Hz后63频/102频对/401距离，第4/5次界2.7519103e-6/6.2675143e-7，27904节点，预算6/阈值1e-5；后续整run已PASS，六面板视觉QA通过 |
 
@@ -37,7 +43,7 @@
 
 [远端最终汇总](../output/data/topic02-review-20261109/final-59/summary.md)、[等权汇总](../output/data/topic02-review-20261109/final-59/equal_weight.md)、[59槽完整run索引](../output/data/topic02-review-20261109/final-59/slots.md)、[3条退役链](../output/data/topic02-review-20261109/final-59/superseded.md)与[provenance](../output/data/topic02-review-20261109/final-59/provenance.json)已取回，诊断无错误。四Q平均MAE：GRNN117.904m，MTCL同域消融118.154±7.461m，NiuFNN128.169±0.365m，LD从头训练150.296±3.473m，ACA输入适配161.493±14.008m，LFv2 577.831m。GRNN/MTCL约0.250m差不支持稳定优劣；确定性单次方法不写种子SD。完整RMSE、逐Q和RBD辅线见[专题02最终结果](report/02-academic-baselines-comparison-report.md#53-正式59槽结果远端验收完成)。等权按配对种子先四Q平均再SD，平均RMSE不是pooled RMSE。
 
-LD本轮是 `from_scratch_ablation`，MTCL为 `single_domain_range_ablation`；缺原仿真预训、双域/深度配对和实测迁移时，不使用完整LD-TL/MTCL迁移结论。ACA原始能量/时延、LFDMFP跨频相位拥有不同输入条件，不能仅因HDF5载体相同宣称所有方法信息相同。
+上述59槽中的LD是 `from_scratch_ablation`，MTCL为 `single_domain_range_ablation`；它们缺少原仿真预训、双域/深度配对和实测迁移，不使用完整LD-TL/MTCL迁移结论。后续完整方法有独立run与结果表，不追溯更改这些身份。ACA原始能量/时延、LFDMFP跨频相位拥有不同输入条件，不能仅因HDF5载体相同宣称所有方法信息相同。
 
 ## 已保留的历史实验
 
@@ -54,11 +60,11 @@ LD本轮是 `from_scratch_ablation`，MTCL为 `single_domain_range_ablation`；�
 
 ## 原文核查后修正的方法身份
 
-详细页码、公式、PDF与源码证据见[经典方法审计](report/02-paper-fidelity-audit-classic.md)和[神经方法审计](report/02-paper-fidelity-audit-neural.md)。
+详细页码、公式、PDF与源码证据见[经典方法审计](report/02-academic-baselines-comparison-report.md#21-经典学习与物理方法原文逐项核对)和[神经方法审计](report/02-academic-baselines-comparison-report.md#22-神经方法原文与共享组件逐项核对)。
 
 - Niu 2017原方法是单隐藏Sigmoid硬分类FNN，纯CE、argmax读出。历史三层软标签MLP不能代表该方法；新NiuFNN的K=64、训练距离grid、频率数与统一预算须列为必要适配。
-- ResNet18/50为通用二维SCM/RBD回归基线，未实现Niu 2019的单水听器模值、一维粗细分类及大规模仿真训练；其误差不能否定原论文幅度路线。
-- ACA原方法需要Log-Mel/GCC-PHAT、原AGC和共享融合。新原始特征路径中的native子阵与未公开层参数属于实现选择；统一任务从头训练不等于跨事件域适应复现。
+- ResNet18/50为通用二维SCM/RBD回归基线；独立Niu2019 MAG路线另行实现完整一维九网分类及多环境仿真，不把旧模型重新命名。其旧误差不能否定原论文幅度路线。
+- ACA原方法需要Log-Mel/GCC-PHAT、原AGC和共享融合。早期四阵元子阵属于适配；新 `ACA_Author` 使用21阵元/210对、40,502,545参数和固定作者历史源码数值对照，但该版本与定稿实验的一一对应尚无作者确认。统一Q从头训练与独立S5→S59迁移分别报告。
 - LD-TL需要论文1D-CNN、物理高斯标签、soft CE/argmax、逐样本动态更新及仿真预训后微调。MTCL-Net需要完整SCM、双距离任务、Siamese margin、标准/扰动环境配对和冻结后微调。缺少原仿真和迁移时，只能称核心机制与任务适配。
 - 固定环境Bartlett不代表距离相关环境反演或SBL；真实LFDMFP需要复匹配幅度、完整水柱积分及自谱扣除。旧差频SCM/RBD积的指标独立保留，pressure路径不能复制成RBD结果。
 - 共享距离正则的核为 `exp(-|Δr|/tau_r)`，属于拉普拉斯型而非高斯核；历史mtcl_Net的CL权重0.25，LD+CL为0.20。专题03撤回严格正交和“训练少8倍导致批内邻居少8倍”的断言。

@@ -104,6 +104,10 @@ def build_parser() -> argparse.ArgumentParser:
     train_parser.add_argument("--epochs", type=positive_int, default=100)
     train_parser.add_argument("--batch-size", type=positive_int, default=16)
     train_parser.add_argument("--lr", type=positive_float, default=3.0e-4)
+    train_parser.add_argument("--optimizer", choices=("adamw", "adam"), default="adamw")
+    train_parser.add_argument("--lr-schedule", choices=("cosine", "constant"), default="cosine")
+    train_parser.add_argument("--grad-clip-max-norm", type=nonnegative_float, default=5.0,
+                              help="Maximum gradient norm. Set to 0 to disable clipping.")
     train_parser.add_argument("--weight-decay", type=nonnegative_float, default=1.0e-4)
     train_parser.add_argument("--base-channels", type=positive_int, default=16)
     train_parser.add_argument("--dropout", type=dropout_float, default=0.15)

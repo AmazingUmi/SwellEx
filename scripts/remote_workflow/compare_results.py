@@ -28,6 +28,8 @@ from scripts.remote_workflow.metrics_contract import (
 )
 from scripts.remote_workflow.model_plan import validate_selection
 from scripts.remote_workflow.packs import DEFAULT_PACK
+from scripts.remote_workflow.paper_study import study_selection
+from scripts.remote_workflow.paper_study_identity import parse_study_run_id, verify_study_report_route
 from scripts.remote_workflow.visualization.results import LEGACY_TASKS_SHA256, TASKS_SOURCE, is_grnn, load_run
 
 def digest(value: bytes) -> str:
@@ -35,14 +37,16 @@ def digest(value: bytes) -> str:
 
 
 def read_json(path: Path, sources: dict) -> object:
-    remember(path, sources)
-    return json.loads(path.read_text(encoding="utf-8"))
+    data = path.read_bytes()
+    remember(path, sources, data=data)
+    return json.loads(data.decode("utf-8"))
 
 
-def remember(path: Path, sources: dict) -> dict:
+def remember(path: Path, sources: dict, *, data: bytes | None = None) -> dict:
     path = path.resolve()
-    item = {"path": str(path), "size_bytes": path.stat().st_size,
-            "sha256": digest(path.read_bytes())}
+    if data is None:
+        data = path.read_bytes()
+    item = {"path": str(path), "size_bytes": len(data), "sha256": digest(data)}
     sources[str(path)] = item
     return item
 
@@ -95,16 +99,21 @@ def prediction_metrics(path: Path, reported: dict, sources: dict) -> dict:
     }
 
 
-def run_records(run: Path, sources: dict) -> list[dict]:
-    report = read_json(run / "report.json", sources)
+def validate_report_identity(run: Path, report: dict) -> None:
+    if type(report.get("schema_version")) is not int or report["schema_version"] != 1 or report.get("run_id") != run.name:
+        raise ValueError(f"Recorded result schema/run identity differs: {run}")
+
+
+def run_records(run: Path, sources: dict, *, report: object = None) -> list[dict]:
+    if report is None:
+        report = read_json(run / "report.json", sources)
     if not isinstance(report, dict):
         raise ValueError(f"Invalid recorded result report: {run}")
     if report.get("pack", DEFAULT_PACK) != DEFAULT_PACK:
         return []
     if report.get("status") != "PASS" or not ("metrics" in report or "predictions" in report):
         return []
-    if type(report.get("schema_version")) is not int or report["schema_version"] != 1 or report.get("run_id") != run.name:
-        raise ValueError(f"Recorded result schema/run identity differs: {run}")
+    validate_report_identity(run, report)
     local = "predictions" in report
     if local and report.get("purpose") != "complete_range_overlap_grnn_without_accuracy_acceptance_threshold":
         raise ValueError(f"Local GRNN result purpose differs: {run}")
@@ -249,10 +258,27 @@ def run_records(run: Path, sources: dict) -> list[dict]:
 
 
 def merge(input_dir: Path) -> tuple[dict, dict]:
-    sources, records, summaries, diagnostics = {}, [], [], []
+    sources, records, summaries, diagnostics, excluded_runs = {}, [], [], [], []
     for run in sorted(path for path in input_dir.iterdir() if path.is_dir()):
-        if (run / "report.json").is_file():
-            records.extend(run_records(run, sources))
+        report_path = run / "report.json"
+        if report_path.is_file():
+            report = read_json(report_path, sources)
+            if isinstance(report, dict) and report.get("suite") == "paper-study" and report.get("pack") == DEFAULT_PACK:
+                validate_report_identity(run, report)
+                fields = parse_study_run_id(run.name)
+                verify_study_report_route(run.name, report)
+                study = report.get("study")
+                selection = study_selection(study, {"case": {"model": fields["network"]}})
+                if fields["method"] != "+".join(selection["methods"]) or fields["network"].split("+") != selection["networks"]:
+                    raise ValueError(f"Paper-study route differs from recorded run identity: {run}")
+                excluded_runs.append({
+                    "run_id": run.name,
+                    "suite": report["suite"],
+                    "reason": "paper_study_uses_dedicated_summary",
+                    "source_report": sources[str(report_path.resolve())],
+                })
+                continue
+            records.extend(run_records(run, sources, report=report))
         if (run / "diagnostics.json").is_file():
             diagnostic = read_json(run / "diagnostics.json", sources)
             source = remember(run / "diagnostics.json", sources)
@@ -294,8 +320,10 @@ def merge(input_dir: Path) -> tuple[dict, dict]:
              "created_at": datetime.now(timezone.utc).isoformat(), "input_dir": str(input_dir),
              "historical_split_mapping": {"periodic_4_1": "full_interleaved; analysis only, no execution alias"},
              "records": sorted(canonical, key=lambda r: (r["analysis_split"], r["run_id"], r["method"], r["model"])),
-             "duplicates": duplicates, "summary_only": summaries, "diagnostics": diagnostics},
-            {"schema_version": 1, "files": sorted(sources.values(), key=lambda x: x["path"])})
+             "duplicates": duplicates, "summary_only": summaries, "diagnostics": diagnostics,
+             "excluded_runs": excluded_runs},
+            {"schema_version": 1, "files": sorted(sources.values(), key=lambda x: x["path"]),
+             "excluded_runs": excluded_runs})
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -318,7 +346,8 @@ def main(argv: list[str] | None = None) -> int:
         writer.writeheader()
         writer.writerows(comparison["records"])
     print(json.dumps({"status": "PASS", "output_dir": str(target), "records": len(comparison["records"]),
-                      "duplicates": len(comparison["duplicates"]), "summary_only": len(comparison["summary_only"])}, indent=2))
+                      "duplicates": len(comparison["duplicates"]), "summary_only": len(comparison["summary_only"]),
+                      "excluded_runs": len(comparison["excluded_runs"])}, indent=2))
     return 0
 
 

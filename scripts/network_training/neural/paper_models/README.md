@@ -1,6 +1,8 @@
 # 论文核心模块与必要适配
 
-这些模块保留旧神经架构，不替换其注册名或历史结果。只支持 SCM 所属数据集；ACA 实际消费同一原始时间窗另外生成的原生双特征，不从 SCM 合成。原文核对见 [`02-paper-fidelity-audit-neural.md`](../../../../doc/report/02-paper-fidelity-audit-neural.md)。
+这些模块保留旧神经架构，不替换其注册名或历史结果。接入普通回归目录的ACA/LD/MTCL模块只支持SCM所属数据集；ACA实际消费同一原始时间窗另外生成的原生双特征，不从SCM合成。Niu2019则使用独立MAG分类协议。原文核对见[神经方法审计](../../../../doc/report/02-academic-baselines-comparison-report.md#22-神经方法原文与共享组件逐项核对)与[经典方法审计](../../../../doc/report/02-academic-baselines-comparison-report.md#21-经典学习与物理方法原文逐项核对)。
+
+后续新增 `aca_author.AcaAuthorNet` 与 `conformer_032.Conformer032` 是作者固定历史源码的完整网络候选，独立使用21阵元/210对、75帧、64 Mel/lag输入，参数40,502,545。它以独立 `ACA_Author` / `scm_aca_author_range` 接入公共训练，配置在无torch依赖的 `author_configs.py`；不能把 `ACA_Paper` 的既有结果归给它。完整网络与特征的数值对照、仍缺的定稿训练/迁移材料见[完整方法补齐清单](../../../../doc/report/02-academic-baselines-comparison-report.md#63-完整方法材料s59时间通道审计与仿真迁移门禁)。
 
 | 注册类 / 配置 | 输入 | 完整训练目标与当前身份 |
 |---|---|---|
@@ -24,6 +26,10 @@ LD和MTCL均提供`prepare_stage(stage,provenance)`。`finetune`必须先由运�
 LD的`simulation_pretrain`使用最近物理类别的one-hot CE；切换`finetune`后保留预训练类别网格，重新初始化实测训练标签状态。若标签超出类别范围直接拒绝，须显式设计类别头适配。原文未明确迁移冻结哪些层，本实现不擅自冻结。
 
 MTCL的`simulation_pretrain`要求不同的标准/扰动数据摘要和环境扰动manifest；输入为`standard`、`perturbed`、`range_perturbed_km`、`depth_standard_m`、`depth_perturbed_m`。`compute_pair_loss`按距离和深度邻域的AND规则构造标签，完整目标为两路MSE加0.1 margin loss。外部配对数据加载器负责维持跨域正负比例；当前普通单域调度器不会替代它。`finetune`冻结ResNet18参数及BN统计，只训练实测回归分支。没有深度标签时完整双域损失直接拒绝；不会用接收阵元深度冒充声源深度。
+
+完整两阶段由[`neural/transfer/`](../transfer/README.md)执行真实权重/源清单SHA核验、严格加载和目标新优化器。MTCL只更新显式S头、保留源均值/标准差；完整物理方案的邻域为原文30m/25m，区别于上文旧单域默认适配。公共`paper-study`采用独立冻结计划，分别记录原生LD、ACA、MTCL及统一Q；Q的LD使用独立0.5–10km源轴覆盖目标标签，不能截断原1–10km之外的标签。实际轮次、重建参数、门禁和结果见[完整方法记录](../../../../doc/report/02-academic-baselines-comparison-report.md#6-完整方法补齐独立运行与结果边界)。
+
+`niu2019.py` 提供完整一维ResNet50与九网预测路由。输入为 `[B,1,F]` 单水听器归一化幅度谱，每网输出分类logits；最终粗类别的argmax选择独立细距离和深度网。它不适用上述归一化 `[B,1]` 回归及 `configure_training` 契约，也不注册为SCM模型。九网训练、全环境分区及最终实测评估由独立HDF5运行器处理，固定原文锚点与适配见[Niu2019方案](../../../remote_workflow/presets/academic_baselines/full_methods_20261109/niu2019/README.md)。
 
 ## 远端验证
 

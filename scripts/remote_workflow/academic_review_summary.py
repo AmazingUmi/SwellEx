@@ -330,12 +330,13 @@ def read_entry(entry: dict, runs_root: Path, layout: str, sources: dict,
             rows[-1].update(selection_status="superseded", exclusion_reason=exclusions[job["architecture"]]["reason"],
                             replacement_run_id=exclusions[job["architecture"]]["replacement_run_id"])
     if layout == "remote":
+        resolved_run = run.resolve()
         delivery = run / "export/data"
         # Check the actual exported evidence, including training-stage summary.
         for path_text in list(sources):
             path = Path(path_text)
-            if path.is_relative_to(run):
-                exported = delivery / path.relative_to(run)
+            if path.is_relative_to(resolved_run):
+                exported = delivery / path.relative_to(resolved_run)
                 raw = exported.read_bytes() if exported.is_file() and not exported.is_symlink() else None
                 if raw is None or sha256(raw) != sources[path_text]["sha256"]:
                     raise ValueError(f"Missing/mismatched exported evidence: {exported}")

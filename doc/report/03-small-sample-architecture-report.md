@@ -1,6 +1,6 @@
 # 专题 03：项目架构与训练子集抽稀评估（历史结果复核版）
 
-复核日期：2026-11-09。本版保留历史指标与run索引，修正[神经方法审计](02-paper-fidelity-audit-neural.md)指出的方法身份、CL权重及因果解释。以下结果属于审计前冻结源码的项目模型，不能改称新注册论文路径的结果。原始叙述及完整旧报告另保存在[审计前快照](../../archive/source/topic02-pre-audit/doc/report/03-small-sample-architecture-report.md)。
+复核日期：2026-11-09。本版保留历史指标与run索引，修正[神经方法审计](02-academic-baselines-comparison-report.md#22-神经方法原文与共享组件逐项核对)指出的方法身份、CL权重及因果解释。以下结果属于审计前冻结源码的项目模型，不能改称新注册论文路径的结果。原始叙述及完整旧报告另保存在[审计前快照](../../archive/source/topic02-pre-audit/doc/report/03-small-sample-architecture-report.md)。
 
 ## 1. 方法身份与实际控制条件
 
@@ -225,9 +225,9 @@ Q3的[实产物计数审计](../../output/data/topic02-review-20261109/parity-q3
 
 [新增原生输入parity](../../output/data/topic02-review-20261109/new-input-parity-final.json)读取17个run、34份HDF5，SCM四Q的8个train/test组全部20个dataset（含4个native）跨缓存/种子及LF替代run字节一致。RBD四个split组各只有单run，状态明确为 `SINGLE_RUN_NO_CROSS_RUN_COMPARISON`，总体跨run范围仍为 `PARTIAL_SINGLE_RUN_GROUPS`；不能说RBD原生特征跨run验证已完成。上述工作检查规则及输入身份，没有重跑本专题全部种子/抽稀结果。
 
-Q3旧神经full与三个抽稀档共20份checkpoint已核实560/281/141/71、验证160，旧GRNN三个参考库401/201/101，见[计数审计](../../output/data/topic02-review-20261109/parity-q3-count-audit.json)。[首次Q3 parity的FAIL](../../output/data/topic02-review-20261109/parity-v2-Q3-initial.json)唯一为错误预期528，原数组和实际560/160索引未变；修正计划后最终parity通过。按表2–13逐表限定指标列提取，107个模型结果行的887个指标单元格与审计前快照字符串完全一致；此口径排除训练计数表头、机制说明、run码与附注，不声称整行字节相同。该文档计数纠错不改变误差指标。复核仅读取两份Markdown文本，[提取脚本](../../output/data/topic02-review-20261109/topic03-historical-metrics-text-check.py)与[逐表计数及PASS结果](../../output/data/topic02-review-20261109/topic03-historical-metrics-text-check.json)记录明确列范围及文本哈希；不读取预测、HDF5或checkpoint，不重算统计。[Q1初轮PARTIAL](../../output/data/topic02-review-20261109/parity-Q1-initial.json)、缺产物负对照及[6项边界检查](../../output/data/topic02-review-20261109/parity-v2-boundary-checks.json)全部保留。
+Q3旧神经full与三个抽稀档共20份checkpoint已核实560/281/141/71、验证160，旧GRNN三个参考库401/201/101，见[计数审计](../../output/data/topic02-review-20261109/parity-q3-count-audit.json)。[首次Q3 parity的FAIL](../../output/data/topic02-review-20261109/parity-v2-Q3-initial.json)唯一为错误预期528，原数组和实际560/160索引未变；修正计划后最终parity通过。按表2–13逐表限定指标列提取，107个模型结果行的887个指标单元格与审计前快照字符串完全一致；此口径排除训练计数表头、机制说明、run码与附注，不声称整行字节相同。该文档计数纠错不改变误差指标。复核仅读取两份Markdown文本，[逐表计数及PASS结果](../../output/data/topic02-review-20261109/topic03-historical-metrics-text-check.json)记录明确列范围及文本哈希；不读取预测、HDF5或checkpoint，不重算统计。[Q1初轮PARTIAL](../../output/data/topic02-review-20261109/parity-Q1-initial.json)、缺产物负对照及[6项边界检查](../../output/data/topic02-review-20261109/parity-v2-boundary-checks.json)全部保留。
 
-LFDMFP v1短程PASS未验证宽频水柱积分充分性，后续开放GL8 v2按独立同精度门禁完成四Q全网格、build/predict和整run，Q1–Q3三条替代链验收通过；完整范围见[求积审计](02-lfdmfp-quadrature-audit.md)。相邻离散规则成本差界不是连续积分真误差或物理场真实性证明，海试误差不用于反向选择参数。神经网络与GRNN未因求积修复重跑。
+LFDMFP v1短程PASS未验证宽频水柱积分充分性，后续开放GL8 v2按独立同精度门禁完成四Q全网格、build/predict和整run，Q1–Q3三条替代链验收通过；完整范围见[求积审计](02-academic-baselines-comparison-report.md#56-lfdmfp全水柱开放gl8算子与收敛证书)。相邻离散规则成本差界不是连续积分真误差或物理场真实性证明，海试误差不用于反向选择参数。神经网络与GRNN未因求积修复重跑。
 
 旧模型出处/机制归因更正有[7文件AST证明](../../output/data/topic02-review-20261109/legacy-model-docstring-proof.json)，当前49项运行时源码为42项raw相同＋7项仅docstring不同且可执行AST一致；最终审计逐run区分这两种快照，不笼统宣称当前49项raw均相同。所有49神经槽100 epochs是元数据验收，不是checkpoint张量逐元素比较。
 

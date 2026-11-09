@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import copy
+from contextlib import redirect_stdout
 import csv
+import hashlib
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -112,6 +115,59 @@ class CompareResultsTests(unittest.TestCase):
                          ["rbd_grnn_range", "scm_grnn_range"])
         self.assertTrue(all(record["model_plan_contract"] == "explicit_current" for record in records))
 
+    def paper_study_fixture(self, route, study, status):
+        run_id = f"20261109T015903Z-base-full-{route}-f5a4f8fa"
+        path = self.root / run_id / "report.json"
+        path.parent.mkdir()
+        report = {"schema_version": 1, "pack": "base_pack", "run_id": run_id,
+                  "suite": "paper-study", "study": study, "status": status}
+        if status == "PASS":
+            report["metrics"] = {"heldout_prediction": {"mae_km": 1.043304}}
+        path.write_text(json.dumps(report))
+        return path
+
+    def test_cli_separates_paper_study_reports_from_verified_ordinary_results(self):
+        ordinary = self.remote_fixture()
+        reports = [
+            self.paper_study_fixture("SCM-LD_Paper", "ld2022", "PASS"),
+            self.paper_study_fixture("MAG-Niu2019", "niu2019", "STARTING"),
+        ]
+        target = self.root / "comparison"
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            self.assertEqual(compare.main(["--input-dir", str(self.root), "--output-dir", str(target)]), 0)
+        comparison = json.loads((target / "comparison.json").read_text())
+        provenance = json.loads((target / "provenance.json").read_text())
+        self.assertEqual(json.loads(stdout.getvalue())["excluded_runs"], 2)
+        self.assertEqual(len(comparison["records"]), 4)
+        self.assertEqual({record["run_id"] for record in comparison["records"]}, {ordinary.name})
+        self.assertEqual(comparison["excluded_runs"], provenance["excluded_runs"])
+        self.assertEqual({entry["run_id"] for entry in comparison["excluded_runs"]},
+                         {path.parent.name for path in reports})
+        for entry in comparison["excluded_runs"]:
+            path = self.root / entry["run_id"] / "report.json"
+            self.assertEqual(entry["suite"], "paper-study")
+            self.assertEqual(entry["reason"], "paper_study_uses_dedicated_summary")
+            self.assertEqual(entry["source_report"]["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+            self.assertIn(entry["source_report"], provenance["files"])
+        with (target / "metrics.csv").open(newline="") as stream:
+            self.assertEqual({row["run_id"] for row in csv.DictReader(stream)}, {ordinary.name})
+
+    def test_mixed_directory_rejects_malformed_ordinary_report(self):
+        self.paper_study_fixture("SCM-LD_Paper", "ld2022", "PASS")
+        path = self.remote_fixture() / "report.json"
+        report = json.loads(path.read_text())
+        for overrides in ({"schema_version": True}, {"run_id": "different-run"}):
+            with self.subTest(overrides=overrides):
+                path.write_text(json.dumps({**report, **overrides}))
+                with self.assertRaisesRegex(ValueError, "schema/run identity differs"):
+                    compare.merge(self.root)
+
+    def test_mislabelled_paper_study_route_is_rejected(self):
+        self.paper_study_fixture("SCM-LD_Paper", "mtcl2026", "PASS")
+        with self.assertRaisesRegex(ValueError, "Paper-study route differs"):
+            compare.merge(self.root)
+
     def test_missing_grnn_or_method_specific_log_does_not_use_legacy_fallback(self):
         run = self.remote_fixture()
         (run / "logs/grnn_RBD_build.log").rename(run / "logs/grnn_build.log")
@@ -185,7 +241,7 @@ class CompareResultsTests(unittest.TestCase):
             (self.root / record["run_id"]).mkdir(exist_ok=True)
             (self.root / record["run_id"] / "report.json").write_text("{}")
         by_run = {r["run_id"]: r for r in records}
-        with mock.patch.object(compare, "run_records", side_effect=lambda run, sources: [by_run[run.name]]):
+        with mock.patch.object(compare, "run_records", side_effect=lambda run, sources, report: [by_run[run.name]]):
             return compare.merge(self.root)[0]
 
     def grnn_record(self, run):

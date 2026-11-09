@@ -26,7 +26,10 @@ from scripts.remote_workflow.config import (
 )
 from scripts.remote_workflow.model_plan import ARCHITECTURES, METHODS, model_plan, resolve_selection
 from scripts.remote_workflow.packs import DEFAULT_PACK
-from scripts.remote_workflow.run_identity import make_run_id, parse_run_id, validate_filters
+from scripts.remote_workflow.run_identity import make_run_id, validate_filters
+from scripts.remote_workflow.paper_study_identity import (
+    make_study_run_id, native_study_selection, parse_study_run_id, verify_study_report_route,
+)
 from scripts.remote_workflow.run_monitor import LOG_PROGRESS_CODE, RemoteConnectionError, follow
 
 DEFAULT_CONFIG = Path(__file__).parent / "presets" / "full.toml"
@@ -77,8 +80,13 @@ def source_paths(project: Path = PROJECT) -> list[Path]:
     return paths
 
 
-def freeze_source(stage: Path, config: dict, run_id: str, suite: str, project: Path = PROJECT, *, selection: dict | None = None) -> dict:
-    model_plan(suite, selection)  # Validate the complete selection before any side effects.
+def freeze_source(stage: Path, config: dict, run_id: str, suite: str, project: Path = PROJECT, *,
+                  selection: dict | None = None, study_plan: dict | None = None) -> dict:
+    if suite == "paper-study":
+        from scripts.remote_workflow.paper_study import validate_plan
+        validate_plan(study_plan)
+    else:
+        model_plan(suite, selection)  # Validate the complete selection before any side effects.
     validated_selection = validate_filters(PACK, selection) if suite == "selected" else None
     inventory = []
     for rel in source_paths(project):
@@ -93,6 +101,10 @@ def freeze_source(stage: Path, config: dict, run_id: str, suite: str, project: P
     manifest = {"schema_version": 1, "pack": PACK, "run_id": run_id, "suite": suite, "created_at": datetime.now(timezone.utc).isoformat(), "git_head": head, "git_status": dirty, "source_sha256": digest, "files": inventory, "config_sha256": hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()}
     if suite == "selected":
         manifest["selection"] = validated_selection
+    if suite == "paper-study":
+        from scripts.remote_workflow.paper_study import plan_sha256, validate_frozen_plan_input
+        validate_frozen_plan_input(stage, study_plan)
+        manifest["study_plan_sha256"] = plan_sha256(study_plan)
     return manifest
 
 
@@ -163,8 +175,9 @@ for n in ['manifest.json','request.json','generation_config.json']: (project/n).
 lock_hash=hashlib.sha256((project/'uv.lock').read_bytes()).hexdigest()
 venv=pathlib.Path(p['workspace'])/'environments'/lock_hash/'.venv'
 worker_env={**os.environ,'PYTHONUNBUFFERED':'1','PYTHONDONTWRITEBYTECODE':'1','UV_PROJECT_ENVIRONMENT':str(venv),'UV_CACHE_DIR':str(pathlib.Path(p['workspace'])/'uv_cache'),'UV_PYTHON_DOWNLOADS':'never'}
+worker_script='paper_study_worker.py' if json.loads((run/'request.json').read_text()).get('suite')=='paper-study' else 'worker.py'
 with (run/'logs'/'worker.log').open('ab') as log:
-    child=subprocess.Popen([p['uv'],'run','--frozen','--python',p['base_python'],'--project',str(project),'python','-B',str(project/'scripts/remote_workflow/worker.py'),'--run-dir',str(run)],cwd=project,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,start_new_session=True,env=worker_env)
+    child=subprocess.Popen([p['uv'],'run','--frozen','--python',p['base_python'],'--project',str(project),'python','-B',str(project/'scripts/remote_workflow'/worker_script),'--run-dir',str(run)],cwd=project,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,start_new_session=True,env=worker_env)
 identity={'pid':child.pid,'boot_id':pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip(),'start_ticks':pathlib.Path(f'/proc/{child.pid}/stat').read_text().split()[21]}
 launch=run/'launch.json'; temporary=run/'launch.json.tmp'; temporary.write_text(json.dumps(identity)); temporary.replace(launch)
 print(json.dumps({'run_dir':str(run),**identity}))'''
@@ -185,7 +198,7 @@ print(json.dumps(result))'''
 
 
 def run_dir(config: dict, run_id: str) -> str:
-    parse_run_id(run_id, PACK)
+    parse_study_run_id(run_id)
     return f"{config['remote']['workspace']}/runs/{run_id}"
 
 
@@ -193,6 +206,7 @@ def status(config: dict, run_id: str) -> dict:
     report = remote_python(config, STATUS_CODE, {"run_dir": run_dir(config, run_id)})
     if report.get("pack") != PACK or report.get("run_id") != run_id:
         raise ValueError(f"Run identity mismatch: expected {PACK}/{run_id}")
+    verify_study_report_route(run_id, report)
     return report
 
 
@@ -202,6 +216,7 @@ def progress(config: dict, run_id: str, offsets: dict) -> dict:
     report = update["report"]
     if report.get("pack") != PACK or report.get("run_id") != run_id:
         raise ValueError(f"Run identity mismatch: expected {PACK}/{run_id}")
+    verify_study_report_route(run_id, report)
     return update
 
 
@@ -287,13 +302,18 @@ def fetch(config: dict, run_id: str) -> dict:
     dump(local / "report.json", report)
     if report["status"] in TERMINAL:
         try:
-            verification = verify_visualization_delivery(local, figures, run_id)
+            if report.get("suite") == "paper-study":
+                from scripts.remote_workflow.paper_study import verify_study_delivery
+                verification = verify_study_delivery(local, report)
+            else:
+                verification = verify_visualization_delivery(local, figures, run_id)
             if (verification is None and report["status"] == "PASS"
                     and report.get("suite") in {"selected", "smoke", "experiment"}):
                 raise ValueError("Completed model run is missing its visualization delivery manifest")
         except (ValueError, OSError, KeyError, TypeError) as exc:
+            scope = "paper_study_manifest_files" if report.get("suite") == "paper-study" else "visualization_manifest_files"
             dump(local / "delivery-verification.json", {"schema_version": 1, "status": "FAIL", "run_id": run_id,
-                                                       "scope": "visualization_manifest_files", "error": str(exc)})
+                                                       "scope": scope, "error": str(exc)})
             raise
         if verification is not None:
             dump(local / "delivery-verification.json", verification)
@@ -307,17 +327,39 @@ def dispatch(config: dict, suite: str, no_cache: bool, *, selection: dict | None
     plan = model_plan(suite, selection)  # Validate the complete selection before any side effects.
     validated_selection = validate_filters(PACK, selection) if suite == "selected" else None
     run_id = make_run_id(PACK, config, validated_selection)
-    remote = config["remote"]
-    remote_dir = run_dir(config, run_id)
     request = {"schema_version": 1, "pack": PACK, "run_id": run_id, "suite": suite, "config": config, "use_cache": not no_cache}
     if suite == "selected":
         request["selection"] = validated_selection
     generation_config = generation_payload(config, methods=generation_methods(config, plan))
+    return _launch_request(config, request, generation_config)
+
+
+def dispatch_paper_study(config: dict, path: Path) -> int:
+    from scripts.remote_workflow.paper_study import load_plan, plan_sha256, study_selection, validate_study_runtime
+    config = validate_config(config)
+    validate_study_runtime(config)
+    plan = load_plan(path)
+    study = plan["study"]
+    selection = study_selection(study, plan)
+    run_id = (make_study_run_id(config, study, selection) if native_study_selection(study)
+              else make_run_id(PACK, config, selection))
+    request = {"schema_version": 1, "pack": PACK, "run_id": run_id, "suite": "paper-study",
+               "config": config, "study_plan": plan, "study_plan_sha256": plan_sha256(plan)}
+    return _launch_request(config, request, plan["data"])
+
+
+def _launch_request(config: dict, request: dict, generation_config: dict) -> int:
+    run_id, suite = request["run_id"], request["suite"]
+    remote = config["remote"]
+    remote_dir = run_dir(config, run_id)
     local = LOCAL_RUNS / run_id
     dispatch_token = uuid.uuid4().hex
     starting = {"schema_version": 1, "pack": PACK, "run_id": run_id, "suite": suite, "status": "STARTING", "started_at": datetime.now(timezone.utc).isoformat(), "checks": [], "remote_run_dir": remote_dir}
     if suite == "selected":
-        starting["selection"] = validate_filters(PACK, validated_selection)
+        starting["selection"] = request["selection"]
+    elif suite == "paper-study":
+        starting.update(study=request["study_plan"]["study"], profile=request["study_plan"]["profile"],
+                        study_plan_sha256=request["study_plan_sha256"])
     # A collision never overwrites an earlier run or its evidence.
     local.mkdir(parents=True, exist_ok=False)
     dump(local / "request.json", request)
@@ -329,7 +371,9 @@ def dispatch(config: dict, suite: str, no_cache: bool, *, selection: dict | None
         stage = Path(temp)
         init_attempted = False
         try:
-            manifest = freeze_source(stage, config, run_id, suite, selection=validated_selection) if suite == "selected" else freeze_source(stage, config, run_id, suite)
+            kwargs = ({"selection": request["selection"]} if suite == "selected" else
+                      {"study_plan": request["study_plan"]} if suite == "paper-study" else {})
+            manifest = freeze_source(stage, config, run_id, suite, **kwargs)
             dump(local / "manifest.json", manifest)
             dump(stage / "manifest.json", manifest)
             dump(stage / "request.json", request)
@@ -414,6 +458,8 @@ def main(argv: list[str] | None = None) -> int:
         from scripts.remote_workflow.pack_cli import config_path
         path = config_path(args).resolve()
         config = load_config(path)
+        if args.command == "paper-study":
+            return dispatch_paper_study(config, args.plan)
         if args.command == "local-grnn":
             return local_grnn(config, path, args.python, args.data, method=args.method[0])
         if args.command == "check":

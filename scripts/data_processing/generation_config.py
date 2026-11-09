@@ -126,9 +126,9 @@ def validate_generation_tables(
 
     supplemental = d["supplemental_features"]
     if (not isinstance(supplemental, list)
-            or any(not isinstance(value, str) or value not in {"pressure", "aca"} for value in supplemental)
+            or any(not isinstance(value, str) or value not in {"pressure", "aca", "aca_author"} for value in supplemental)
             or len(set(supplemental)) != len(supplemental)):
-        raise ValueError("supplemental_features must be a unique list drawn from pressure, aca")
+        raise ValueError("supplemental_features must be a unique list drawn from pressure, aca, aca_author")
 
     if not isinstance(d["event_name"], str) or not re.fullmatch(r"S\d+", d["event_name"]):
         raise ValueError("event_name must match S followed by digits")
@@ -255,6 +255,12 @@ def validate_generation_tables(
     _number(s["snapshot_overlap_count"], "snapshot_overlap_count", 0, integer=True)
     if s["snapshot_overlap_count"] >= s["num_snapshots_per_segment"]:
         raise ValueError("snapshot_overlap_count must be less than num_snapshots_per_segment")
+    if "aca_author" in supplemental:
+        if active_methods != ("SCM",):
+            raise ValueError("aca_author requires an SCM-only dataset")
+        if (d["fs"] != 1500 or d["segment_duration_s"] != 1.0 or d["signal_centering"] != "none"
+                or s["num_snapshots_per_segment"] != 1):
+            raise ValueError("aca_author requires 1500 Hz raw 1 s audio, one snapshot and signal_centering=none")
     _number(s["norm_floor"], "norm_floor", 0, positive=True)
     if s["norm_floor"] > 1.0:
         raise ValueError("norm_floor must be <= 1.0")

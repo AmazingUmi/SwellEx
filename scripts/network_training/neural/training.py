@@ -65,6 +65,13 @@ def subsample_train_bundle(bundle: DatasetBundle, stride: int) -> DatasetBundle:
 
 
 def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, object]:
+    from .optimizers import (
+        grad_clip_norm, make_optimizer, make_scheduler, optimizer_name as checked_optimizer_name,
+        schedule_name as checked_schedule_name, validate_resume_optimization,
+    )
+    optimizer_name = checked_optimizer_name(getattr(args, "optimizer", "adamw"))
+    lr_schedule = checked_schedule_name(getattr(args, "lr_schedule", "cosine"))
+    grad_clip_max_norm = grad_clip_norm(getattr(args, "grad_clip_max_norm", 5.0))
     if args.no_resume and args.resume_checkpoint is not None:
         raise ValueError("--no-resume and --resume-checkpoint are mutually exclusive.")
     if args.epochs <= 0 or args.batch_size <= 0 or args.num_workers < 0:
@@ -97,6 +104,8 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
         resume_checkpoint = torch.load(resume_path, map_location=args.device)
         validate_checkpoint(resume_checkpoint, method=bindings.method,
                             model_name=args.model, dataset_name=args.data)
+        validate_resume_optimization(resume_checkpoint, requested=optimizer_name,
+                                     requested_schedule=lr_schedule, requested_grad_clip=grad_clip_max_norm)
         required = {"optimizer_state", "history", "epoch", "best_rmse_km",
                     "best_checkpoint_path", "train_indices", "val_indices", "split_mode", "seed"}
         if not required.issubset(resume_checkpoint):
@@ -252,8 +261,8 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
         raise ValueError("Resume native input representation differs from checkpoint")
     huber_beta = args.huber_beta if resume_checkpoint is None else resume_checkpoint["huber_beta"]
     criterion = nn.SmoothL1Loss(beta=huber_beta)
-    optimizer = torch.optim.AdamW(
-        model.parameters(), lr=args.lr, weight_decay=args.weight_decay
+    optimizer = make_optimizer(
+        model.parameters(), name=optimizer_name, lr=args.lr, weight_decay=args.weight_decay
     )
 
     start_epoch = 1
@@ -276,14 +285,15 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
         )
         history = list(resume_checkpoint.get("history", []))
 
-    # Additional epochs form a fresh cosine stage from requested --lr to zero.
+    # Additional epochs form an explicit new schedule phase from requested --lr.
     # Restore optimizer momentum, but never continue the old periodic LR curve.
     for group in optimizer.param_groups:
         group["lr"] = args.lr
         group["initial_lr"] = args.lr
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
-    scheduler_plan = {"policy": "new_cosine_phase", "start_epoch": start_epoch,
-                      "phase_epochs": args.epochs, "initial_lr": float(args.lr), "eta_min": 0.0}
+    scheduler = make_scheduler(optimizer, name=lr_schedule, epochs=args.epochs)
+    scheduler_plan = {"policy": "new_cosine_phase" if lr_schedule == "cosine" else "constant",
+                      "start_epoch": start_epoch, "phase_epochs": args.epochs,
+                      "initial_lr": float(args.lr), "eta_min": 0.0 if lr_schedule == "cosine" else float(args.lr)}
     run_suffix = time_suffix()
     dataset_name = safe_name(args.data)
     output_dir = train_output_dir(args.output_dir, model_name)
@@ -318,7 +328,7 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
     if resume_checkpoint is not None:
         print(f"Resume checkpoint: {resume_path}")
         print(f"Resume epochs: {start_epoch}-{end_epoch}")
-        print(f"Resume scheduler: new cosine phase from --lr={args.lr:g} to 0; optimizer momentum/history restored.")
+        print(f"Resume scheduler: {scheduler_plan['policy']} from --lr={args.lr:g}; {optimizer_name} momentum/history restored.")
 
     for epoch in range(start_epoch, end_epoch + 1):
         train_metrics = run_epoch(
@@ -330,6 +340,7 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
             y_std,
             loss_space,
             optimizer,
+            grad_clip_max_norm=grad_clip_max_norm,
         )
         if hasattr(model, "on_epoch_end"):
             model.on_epoch_end()
@@ -387,6 +398,9 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
             "epoch": epoch,
             "metrics": row,
             "optimizer_state": optimizer.state_dict(),
+            "optimizer_name": optimizer_name,
+            "scheduler_name": lr_schedule,
+            "grad_clip_max_norm": grad_clip_max_norm,
             "scheduler_state": scheduler.state_dict(),
             "best_rmse_km": min(best_rmse, val_metrics["rmse_km"]),
             "history": history,
@@ -406,6 +420,11 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
         "dataset_name": args.data,
         "model_config": bindings.model.serialize_model_config(config),
         "objective": objective,
+        "optimizer_name": optimizer_name,
+        "scheduler_name": lr_schedule,
+        "grad_clip_max_norm": grad_clip_max_norm,
+        "optimizer_defaults": {"lr": float(args.lr), "weight_decay": float(args.weight_decay),
+                               "betas": [0.9, 0.999], "eps": 1e-8},
         "paper_status": getattr(model, "PAPER_STATUS", "project_baseline_or_inspired_variant"),
         "training_stage": getattr(model, "stage", "supervised_training"),
         "parameter_count": sum(parameter.numel() for parameter in model.parameters()),

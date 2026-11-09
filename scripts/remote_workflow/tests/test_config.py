@@ -41,8 +41,8 @@ class LfdIntegrationConfigurationTests(unittest.TestCase):
         registered = [resolve_selection(method, architecture)
                       for method in METHODS for architecture in ARCHITECTURES
                       if method == "SCM" or architecture not in SCM_ONLY_MODELS]
-        self.assertEqual(len(registered), 31)
-        self.assertEqual(len({(item["method"], item["model"]) for item in registered}), 31)
+        self.assertEqual(len(registered), 32)
+        self.assertEqual(len({(item["method"], item["model"]) for item in registered}), 32)
 
     def test_invalid_integration_limits_and_boolean_values_are_rejected(self):
         invalid = {

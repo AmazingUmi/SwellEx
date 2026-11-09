@@ -34,12 +34,15 @@ class PackArgumentParser(argparse.ArgumentParser):
             "status": {"--config", "--run"},
             "fetch": {"--config", "--run"},
             "local-grnn": {"--preset", "--config", "--method", "--python", "--data"},
+            "paper-study": {"--config", "--plan"},
         }[command]
         invalid = seen - allowed
         if invalid:
             self.error(f"{command or 'experiment'} does not accept {', '.join(sorted(invalid))}")
         if command in {"status", "fetch"} and result.run is None:
             self.error(f"{command} requires --run")
+        if command == "paper-study" and result.plan is None:
+            self.error("paper-study requires --plan")
         if command == "local-grnn" and (
             result.method is None or len(result.method) != 1 or result.python is None
         ):
@@ -65,7 +68,7 @@ def make_pack_parser(
         epilog="Omit --method or --network to use the [experiment] scope from the TOML configuration.",
     )
     parser.pack_name = pack_name
-    commands = ["check", "validate", "status", "fetch"]
+    commands = ["check", "validate", "status", "fetch", "paper-study"]
     if pack.local_grnn:
         commands.append("local-grnn")
     parser.add_argument("command", nargs="?", choices=commands, help="Maintenance command; omit to run an experiment")
@@ -81,6 +84,7 @@ def make_pack_parser(
     maintenance.add_argument("--suite", choices=("quick", "smoke", "experiment"), default="smoke", help="validate only (default: smoke)")
     maintenance.add_argument("--no-cache", action="store_true", help="Regenerate feature datasets")
     maintenance.add_argument("--run", metavar="RUN_ID", help="Required for status/fetch")
+    maintenance.add_argument("--plan", type=Path, help="paper-study: frozen native method or Q study JSON")
     if pack.local_grnn:
         maintenance.add_argument("--python", type=Path, help="local-grnn: existing CPU interpreter")
         maintenance.add_argument("--data", type=Path, help="local-grnn: matching dataset to reuse")

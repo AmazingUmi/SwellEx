@@ -57,25 +57,25 @@ class PredictionGridTests(unittest.TestCase):
         ])
         self.assertEqual([model.name for model in models], names)
 
-    def test_full_sparse_registry_has_31_slots_without_extending_default_experiment(self):
+    def test_full_sparse_registry_has_32_slots_without_extending_default_experiment(self):
         plan = [resolve_selection(method, architecture)
                 for method in METHODS for architecture in ARCHITECTURES
                 if method == "SCM" or architecture not in SCM_ONLY_MODELS]
-        self.assertEqual(len(plan), 31)
+        self.assertEqual(len(plan), 32)
         self.assertEqual(len(model_plan("experiment")), 26)
         layout = prediction_grid_layout(self.models(plan))
         self.assertEqual(layout, [
-            [*range(14), None, None, None],
-            [*range(14, 31)],
+            [*range(14), None, None, None, None],
+            [*range(14, 32)],
         ])
-        self.assertEqual(sorted(index for row in layout for index in row if index is not None), list(range(31)))
+        self.assertEqual(sorted(index for row in layout for index in row if index is not None), list(range(32)))
 
-    def test_actual_five_model_paper_selection_keeps_one_scm_row(self):
+    def test_full_opt_in_paper_selection_keeps_one_scm_row(self):
         plan = model_plan("selected", {"methods": ["SCM"],
                          "networks": ["LFDMFP", *PAPER_NEURAL_MODELS]})
-        self.assertEqual(len(plan), 5)
+        self.assertEqual(len(plan), 6)
         models = self.models(list(reversed(plan)))
-        self.assertEqual(prediction_grid_layout(models), [[4, 3, 2, 1, 0]])
+        self.assertEqual(prediction_grid_layout(models), [[5, 4, 3, 2, 1, 0]])
 
     def test_mixed_feature_paper_subset_preserves_missing_slots(self):
         models = self.models([resolve_selection("SCM", "ACA_Paper"),
@@ -226,7 +226,7 @@ class ResultsTests(unittest.TestCase):
         manifest = json.loads((output/"manifest.json").read_text())
         self.assertEqual(len(manifest["models"]), 1)
 
-    def test_actual_five_model_paper_selection_loads_and_renders(self):
+    def test_full_opt_in_paper_selection_loads_and_renders(self):
         selection = {"methods": ["SCM"], "networks": ["LFDMFP", *PAPER_NEURAL_MODELS]}
         plan = model_plan("selected", selection)
         self.report.update(suite="selected", selection=selection, model_plan=plan,
@@ -236,7 +236,7 @@ class ResultsTests(unittest.TestCase):
         data = load_run(self.run)
         self.assertEqual({model.name for model in data.models},
                          {f"{item['method']}/{item['model']}" for item in plan})
-        output = self.root / "selected-paper-five"
+        output = self.root / "selected-paper-all"
         import matplotlib.figure
         original_savefig = matplotlib.figure.Figure.savefig
         loss_labels = []
@@ -246,11 +246,11 @@ class ResultsTests(unittest.TestCase):
             return original_savefig(figure, *args, **kwargs)
         with patch.object(matplotlib.figure.Figure, "savefig", capture_loss_labels):
             result = render_run(self.run, output, dpi=72)
-        self.assertEqual(loss_labels, ["Training objective loss"] * 4)
+        self.assertEqual(loss_labels, ["Training objective loss"] * 5)
         self.assertTrue(result["figures"])
         self.assertTrue(all((output / path).read_bytes().startswith(b"%PDF-") for path in result["figures"]))
         manifest = json.loads((output / "manifest.json").read_text())
-        self.assertEqual(len(manifest["models"]), 5)
+        self.assertEqual(len(manifest["models"]), 6)
         for item in plan:
             self.assertTrue((output / "models" / item["method"] / item["model"] /
                              "test_outputs/prediction.pdf").is_file())

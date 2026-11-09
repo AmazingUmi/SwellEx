@@ -1,0 +1,70 @@
+{
+  "profile": "formal",
+  "purpose": "LD-Q shared pure simulation source; predetermined 0.5-10 km support; no measured-data reads",
+  "input_env": "/mnt/SDD/project/SwellEx/simulation/kraken/input_kraken.env",
+  "build_manifest": "/mnt/SDD/project/SwellEx_validation/audits/topic02-full-methods-20261109-kraken-20261109T005832Z/build-manifest.json",
+  "inputs": {
+    "/mnt/SDD/project/SwellEx/simulation/kraken/input_kraken.env": "62d7b8e2d12de518c38e28c777fc34d9fbcd6c8ba390d6c461535b00c30ec9f0",
+    "/mnt/SDD/project/SwellEx_validation/audits/topic02-full-methods-20261109-kraken-20261109T005832Z/build-manifest.json": "0d6bb7c7860ae823d300782756b1c5722573684d838e6c2ca8da68696b694a8e",
+    "/mnt/SDD/project/SwellEx_validation/audits/topic02-full-methods-20261109-kraken-20261109T005832Z/source-manifest.json": "4124ba4b251f1f7adcc9cb3584d552d79c581f2ea742add157bc2d9b37ae2488",
+    "/mnt/SDD/project/SwellEx_validation/audits/topic02-full-methods-20261109-kraken-20261109T005832Z/source/Kraken/kraken.exe": "c463eed3b76c1154b539e636b59cc6e1ffc641d7a71ebd645af2ff53aebdb7a1",
+    "/mnt/SDD/project/SwellEx_validation/audits/topic02-full-methods-20261109-kraken-20261109T005832Z/source/KrakenField/field.exe": "bf13ad6665c53707bd9a19f477acd78f03f3038daf191b4e6692d241103ea96b"
+  },
+  "frequencies_hz": [
+    109,
+    127,
+    145,
+    163,
+    198,
+    232,
+    280,
+    335,
+    385
+  ],
+  "receiver_depths_m": [
+    94.125,
+    99.755,
+    105.38,
+    111.0,
+    116.62,
+    122.25,
+    127.88,
+    139.12,
+    144.74,
+    150.38,
+    155.99,
+    161.62,
+    167.26,
+    172.88,
+    178.49,
+    184.12,
+    189.76,
+    195.38,
+    200.99,
+    206.62,
+    212.25
+  ],
+  "source": {
+    "depths_m": [
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "range_first_km": 0.5,
+    "range_last_km": 10.0,
+    "range_count": 7590,
+    "validation_modulus": 10,
+    "validation_remainder": 5
+  },
+  "schema": "swellex-nativeq-ld-source-data-plan-v1",
+  "class_grid_km": {
+    "first": 0.5,
+    "last": 10.0,
+    "count": 165,
+    "construction": "torch.linspace float32"
+  }
+}
