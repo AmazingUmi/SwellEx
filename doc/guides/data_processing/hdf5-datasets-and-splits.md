@@ -44,6 +44,25 @@
 |---|---|
 | 生成期 `full_interleaved` | 按 `train_test_ratio`（默认 `[4, 1]`）在候选时间窗上执行确定性周期交错划分 |
 | 生成期 `range_overlap` | 剔除最近会遇点（CPA）邻域 `± floor(gap_s / step_s)` 个时间窗，两侧各截取至多 `half_duration_s`，仅保留落入双侧共有距离交集 `[max(Lmin, Rmin), min(Lmax, Rmax)]` 的时间窗，按 `train_side`（`before` 或 `after`）指定训练侧，并可按 `test_step_s` 对测试集做时序降采样 |
-| 训练期验证切分（`--val-split-mode`） | 若未显式提供 `--val-data` 或 `*_val.h5`，`neural/data.py` 从训练集切分验证集：支持 `random`（固定种子随机留出）、`blocked`（时序末尾整块留出）与 `periodic_blocked`（保留航迹首尾端点、在内部均匀切出多段验证块，并依据 `/time/{window_start_s,window_stop_s}` 强制剔除验证块两侧时间间隔 `< val_gap_s` 的训练样本以消除滑动/多快拍窗口重叠泄漏） |
+| 训练期验证切分（`--val-split-mode`） | 若未显式提供 `--val-data` 或 `*_val.h5`，`neural/data.py` 从训练集切分验证集：支持 `random`（固定种子随机留出）、`blocked`（时序末尾整块留出）与 `periodic_blocked`（保留航迹首尾端点、在内部均匀切出多段验证块，按中心时刻施加 `val_gap_s` 隔离带，并使用 `/time/{window_start_s,window_stop_s}` 独立剔除与验证窗口真实支持重叠的训练样本） |
 
 `range_overlap` 保证双侧距离区间存在交集（不强制两侧样本数相等或标签分布一致），并在任一侧为空或距离区间无交集时直接报错拒绝。
+
+## 可选原生特征旁路
+
+`dataset.supplemental_features` 是可选的去重列表，缺省为 `[]`，可选值为 `"pressure"`、`"aca"`。它们由原始时间窗另外生成，不改动 RBD/SCM `/X` 的定义，选择与溯源写入数据集清单并参与缓存区分。默认 `full`、`train_before`、`train_after` 请求 `["pressure"]`；专题02 `review_20261109` 请求两者，旧缓存不能当作包含旁路的新缓存复用。
+
+| HDF5 路径 | 形状与定义 |
+|---|---|
+| `/pressure/snapshots` | `float32 [sample,snapshot,element,frequency,real_imag]`，同步、未归一化的 FFT 复声压，不做跨频或跨快拍平均 |
+| `/pressure/snapshot_start_s` | `[sample,snapshot]`，以秒记录各快拍起始时刻；组属性含 `schema=synchronous-pressure-v1`、`normalization=none`、FFT窗、去均值、快拍时长及步长 |
+| `/aca/log_mel` | `[sample,4,64,frame]`（21阵元VLA默认均匀选四阵元，0-based `[0,7,13,20]`），保留原始音频能量的自然对数 Mel 滤波器组功率 |
+| `/aca/gcc_phat` | `[sample,6,129,frame]`，四阵元全部六对的带符号时延 `-64..64` 样本 GCC-PHAT |
+
+ACA 直接从对应原始音频片段生成，Hann 40样本、hop20，不补帧；`n_fft=256`、64个Mel滤波器、时延范围与子阵选择是明确披露的实现适配。它有真实片段内时间轴，不是选取64个Mel刻度频点，也不从归一化SCM对角线/相位合成。`/aca` 元数据保存帧起点，结合 `/time/window_start_s` 恢复绝对时间；全阵元物理签名与子阵/阵元对签名均须保留。原生表示通过 `native_input_signature` 另作跨训练、验证、测试及检查点比对。
+
+LFDMFP 必须消费同步声压旁路，缺失时拒绝，不能用旧平均SCM或波束响应静默替代。同一时间/频率协议下，RBD与SCM载体的同声压评估不构成两个独立物理方法。
+
+周期验证切分共享 `common/h5_utils.py:periodic_blocked_split_indices`：使用真实 `[window_start_s,window_stop_s)` 支持拒绝训练/验证原始采样点重叠，不能仅以中心间隔代替窗口支持。GRNN 的显式 `periodic_blocked` 模式与神经网络复用该函数；验证切分后再分别进行训练/参考库抽稀。当前Q协议 `val_gap_s=T_eff` 的索引是否保持，须以远端契约测试与对应报告核实，不把测试文件存在写成通过。
+
+声压旁路的数值定义不受LFDMFP v2求积修复影响：开放GL8节点、预积分算子与收敛证据属于MFP参考库，不属于HDF5特征。求积精度在固定模态场上预先判定，不用海试压力或标签调参；见[积分精度审计](../../report/02-lfdmfp-quadrature-audit.md)。

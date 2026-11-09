@@ -233,7 +233,7 @@ class NetworkContractTests(unittest.TestCase):
         dataset = TensorDataset(torch.tensor([[[[1.]], [[2.]]], [[[2.]], [[1.]]]]), torch.tensor([[1.], [3.]]))
         signature = {"method": "RBD", "input_shape": [2, 1, 1]}
         def bundle(*args, **kwargs):
-            return SimpleNamespace(input_shape=(2, 1, 1), input_signature=signature,
+            return SimpleNamespace(dataset=dataset, input_shape=(2, 1, 1), input_signature=signature,
                                    train_dataset=dataset, val_dataset=dataset,
                                    train_idx=[0, 1], val_idx=[0, 1], train_labels=dataset.tensors[1],
                                    split_mode=kwargs["split_mode"])
@@ -467,21 +467,26 @@ expected = [
     "complex_freq_resnet_range",
     "mtcl_net_range",
     "niu_classifier_range",
+    "niu_fnn_range",
     "resnet18_range",
     "resnet50_range",
+    "scm_aca_paper_range",
     "scm_aca_res_conformer_range",
     "scm_complex_cnn_range",
     "scm_complex_freq_conformer_ld_range",
     "scm_complex_freq_resnet_ld_mtcl_range",
     "scm_complex_freq_resnet_ld_range",
     "scm_complex_freq_resnet_range",
+    "scm_ld_paper_range",
     "scm_mtcl_net_range",
+    "scm_mtcl_paper_range",
     "scm_niu_classifier_range",
+    "scm_niu_fnn_range",
     "scm_resnet18_range",
     "scm_resnet50_range",
 ]
 assert sorted(MODEL_REGISTRY) == expected
-assert len(MODEL_REGISTRY) == 20
+assert len(MODEL_REGISTRY) == 25
 assert "resnet18_range" in MODEL_REGISTRY
 assert "complex_freq_resnet_range" in MODEL_REGISTRY
 assert "scm_mtcl_net_range" in MODEL_REGISTRY
@@ -489,10 +494,16 @@ assert "scm_complex_freq_resnet_ld_mtcl_range" in MODEL_REGISTRY
 assert "scm_complex_freq_conformer_ld_range" in MODEL_REGISTRY
 assert "unknown_model" not in MODEL_REGISTRY
 assert list(MODEL_REGISTRY.keys()) == list(MODEL_REGISTRY)
-assert len(models_for("RBD")) == 10 and len(models_for("SCM")) == 10
+assert len(models_for("RBD")) == 11 and len(models_for("SCM")) == 14
+assert not any(name in MODEL_REGISTRY for name in ("aca_paper_range", "ld_paper_range", "mtcl_paper_range"))
 for norm_true in ("complex_cnn_range", "scm_complex_cnn_range", "resnet18_range", "scm_resnet50_range"):
     assert model_uses_dataset_input_norm(norm_true) is True
 for norm_false in (
+    "niu_fnn_range",
+    "scm_niu_fnn_range",
+    "scm_aca_paper_range",
+    "scm_ld_paper_range",
+    "scm_mtcl_paper_range",
     "complex_freq_resnet_range",
     "scm_complex_freq_resnet_range",
     "niu_classifier_range",
@@ -526,8 +537,11 @@ for deferred in (
     "mtcl_net",
     "complex_freq_resnet_ld_mtcl",
     "complex_freq_conformer_ld",
+    "niu_fnn",
 ):
     assert f"scripts.network_training.neural.models.{deferred}" not in sys.modules
+for deferred in ("aca", "ld", "mtcl"):
+    assert f"scripts.network_training.neural.paper_models.{deferred}" not in sys.modules
 
 cfr_cfg, cfr_cls = MODEL_REGISTRY["scm_complex_freq_resnet_range"]
 assert cfr_cls.__name__ == "ComplexFreqResNet"
@@ -703,6 +717,8 @@ assert "scripts.network_training.neural.models.resnet" in sys.modules
                 handle["y_range_km"] = y_vals
                 handle["split/source_segment_idx"] = np.arange(25, dtype=np.int64) + 1
                 handle["time/window_center_s"] = t_vals
+                handle["time/window_start_s"] = t_vals - 0.5
+                handle["time/window_stop_s"] = t_vals + 0.5
 
             base_bundle = periodic_blocked_split_bundle(
                 RbdRangeH5Dataset,
@@ -818,6 +834,8 @@ assert "scripts.network_training.neural.models.resnet" in sys.modules
                     handle["y_range_km"] = np.linspace(0.9, 2.2, n_win, dtype=np.float64)
                     handle["split/source_segment_idx"] = np.arange(1, n_win + 1, dtype=np.int64)
                     handle["time/window_center_s"] = np.arange(n_win, dtype=np.float64)
+                    handle["time/window_start_s"] = np.arange(n_win, dtype=np.float64) - 0.5
+                    handle["time/window_stop_s"] = np.arange(n_win, dtype=np.float64) + 0.5
 
             for bn_model in ("complex_cnn_range", "complex_freq_conformer_ld_range"):
                 out_bn = root / f"out_{bn_model}"

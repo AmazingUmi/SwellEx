@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from scripts.network_training.catalog import NEURAL_MODELS, PAPER_NEURAL_MODELS, SCM_ONLY_MODELS
 from scripts.remote_workflow.packs import PACKS
 from scripts.remote_workflow.run import PROJECT, main
 from scripts.remote_workflow.run_identity import make_run_id, parse_run_id, validate_run_identity
@@ -23,7 +24,7 @@ class PackRoutingTests(unittest.TestCase):
         for pack in PACKS.values():
             remote = import_module(pack.dispatcher)
             for preset, split, side in [('full','full_interleaved','before'),('train_before','range_overlap','before'),('train_after','range_overlap','after')]:
-                for method, network in [(None,None), (pack.methods[-1],None), (None,pack.networks[-1]), (pack.methods[-1],'ResNet18' if 'ResNet18' in pack.networks else pack.networks[1])]:
+                for method, network in [(None,None), (pack.methods[-1],None), (None,'LFDMFP'), (pack.methods[-1],'ResNet18')]:
                     args=[pack.name,'--preset',preset]
                     if method: args += ['--method',method]
                     if network: args += ['--network',network]
@@ -34,10 +35,33 @@ class PackRoutingTests(unittest.TestCase):
                     self.assertEqual(config['training']['epochs'],100)
                     selection=dispatch.call_args.kwargs.get('selection')
                     plan=remote.model_plan(suite,selection)
-                    self.assertEqual(len(plan),(1 if method else len(pack.methods))*(1 if network else len(pack.networks)))
+                    preset_networks = config['experiment']['networks']
+                    self.assertEqual(set(preset_networks), {*NEURAL_MODELS, 'GRNN', 'Bartlett_MFP', 'LFDMFP'})
+                    self.assertEqual(len(preset_networks), 13)
+                    self.assertEqual(len(plan),(1 if method else len(pack.methods))*(1 if network else len(preset_networks)))
                     self.assertEqual({job['method'] for job in plan}, {method} if method else set(pack.methods))
-                    self.assertEqual({job['architecture'] for job in plan}, {network} if network else set(pack.networks))
+                    self.assertEqual({job['architecture'] for job in plan}, {network} if network else set(preset_networks))
                     self.assertFalse(no_cache)
+
+    def test_paper_models_are_opt_in_and_scm_requirements_are_enforced(self):
+        for pack in PACKS.values():
+            remote = import_module(pack.dispatcher)
+            config = remote.load_config(remote.DEFAULT_CONFIG)
+            self.assertFalse(set(config['experiment']['networks']) & set(PAPER_NEURAL_MODELS))
+            self.assertEqual(len(remote.model_plan('experiment')), 26)
+            for architecture in PAPER_NEURAL_MODELS:
+                with self.subTest(architecture=architecture), patch.object(remote, 'dispatch', return_value=0) as dispatch:
+                    self.assertEqual(main([pack.name, '--method', 'SCM', '--network', architecture]), 0)
+                    selection = dispatch.call_args.kwargs['selection']
+                    plan = remote.model_plan('selected', selection)
+                    self.assertEqual([(job['method'], job['architecture']) for job in plan], [('SCM', architecture)])
+            for architecture in SCM_ONLY_MODELS:
+                for methods in (['RBD'], ['RBD', 'SCM']):
+                    selection = {'methods': methods, 'networks': [architecture]}
+                    with self.subTest(architecture=architecture, methods=methods), patch.object(remote, 'remote_python') as ssh:
+                        with self.assertRaisesRegex(ValueError, 'requires SCM'):
+                            remote.dispatch(config, 'selected', False, selection=selection)
+                        ssh.assert_not_called()
 
     def test_custom_config_override(self):
         for pack in PACKS.values():

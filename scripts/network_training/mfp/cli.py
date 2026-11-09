@@ -37,6 +37,8 @@ from scripts.network_training.mfp.bindings import (
 )
 from scripts.network_training.mfp.paths import default_output_dir, reference_output_dir, test_output_dir
 from scripts.network_training.mfp.processors import build_mfp_reference, load_mfp_dataset, predict_mfp
+from scripts.network_training.mfp.lfdmfp import validate_lfd_artifact
+from scripts.network_training.mfp.quadrature import validate_integration_parameters
 
 DEFAULT_ENV_PATH = PROJECT_ROOT / "simulation" / "kraken" / "input_kraken.env"
 
@@ -135,9 +137,11 @@ def load_artifact(path: Path, device: torch.device, *, method: str, processor: s
     ):
         raise ValueError("MFP artifact input_shape must be [2,E|P,F] with positive integer axes.")
     _validate_artifact_signature(artifact["input_signature"], shape, method)
-    if method == "SCM" and "unit_replica" not in artifact:
+    if processor == "lfdmfp":
+        validate_lfd_artifact(artifact)
+    elif method == "SCM" and "unit_replica" not in artifact:
         raise ValueError("SCM-MFP artifact missing unit_replica.")
-    if method == "RBD" and ("unit_beam_replica" not in artifact or "steering_matrix" not in artifact):
+    elif method == "RBD" and ("unit_beam_replica" not in artifact or "steering_matrix" not in artifact):
         raise ValueError("RBD-MFP artifact missing unit_beam_replica or steering_matrix.")
     return artifact
 
@@ -154,7 +158,7 @@ def build_command(args: argparse.Namespace) -> None:
         args.train_data if args.train_data is not None else [dataset_train_glob(args.data)]
     )
     print(f"Loading HDF5 axis metadata from {len(train_paths)} file(s)")
-    bundle = load_mfp_dataset(train_paths, method=args.method, max_samples=1)
+    bundle = load_mfp_dataset(train_paths, method=args.method, max_samples=1, require_pressure=args.processor == "lfdmfp")
     artifact = build_mfp_reference(
         bundle,
         method=args.method,
@@ -168,6 +172,9 @@ def build_command(args: argparse.Namespace) -> None:
         depth_max_m=args.depth_max_m,
         depth_step_m=args.depth_step_m,
         lfd_max_delta_freq_hz=args.lfd_max_delta_freq_hz,
+        lfd_integration_max_cell_m=args.lfd_integration_max_cell_m,
+        lfd_integration_rtol=args.lfd_integration_rtol,
+        lfd_integration_max_refinements=args.lfd_integration_max_refinements,
         points_per_wavelength=args.points_per_wavelength,
         device=device,
     )
@@ -202,6 +209,14 @@ def build_command(args: argparse.Namespace) -> None:
         "num_lfd_freq_pairs": int(freq_pairs.size(0)),
         "lfd_max_delta_freq_hz": float(args.lfd_max_delta_freq_hz),
     }
+    if args.processor == "lfdmfp":
+        summary.update({name: artifact[name] for name in (
+            "algorithm_version", "input_representation", "lfd_aggregation", "lfd_score_definition",
+            "lfd_depth_estimator", "lfd_endpoint_policy", "excluded_frequency_indices_no_modes", "lfd_quadrature",
+        )})
+        summary["integration_depth_grid_m"] = artifact["integration_depth_grid_m"].tolist()
+        summary["integration_weights_m"] = artifact["integration_weights_m"].tolist()
+        summary["frequency_pair_indices"] = freq_pairs.tolist()
     summary_path = with_time_suffix(ref_dir / f"{dataset_name}_mfp_summary.json", run_suffix)
     summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
@@ -236,7 +251,7 @@ def predict_command(args: argparse.Namespace) -> None:
     input_paths = resolve_h5_paths(
         args.input_data if args.input_data is not None else [dataset_test_glob(args.data)]
     )
-    bundle = load_mfp_dataset(input_paths, method=args.method, max_samples=args.max_predict_samples)
+    bundle = load_mfp_dataset(input_paths, method=args.method, max_samples=args.max_predict_samples, require_pressure=args.processor == "lfdmfp")
 
     artifact_shape = tuple(int(v) for v in artifact["input_shape"])
     if tuple(bundle.input_shape) != artifact_shape:
@@ -276,6 +291,17 @@ def predict_command(args: argparse.Namespace) -> None:
     csv_base = out_dir / f"{dataset_name}_predictions.csv" if args.predictions_csv is None else args.predictions_csv
     csv_path = with_time_suffix(csv_base, run_suffix)
     write_predictions_csv(rows, csv_path)
+    if args.processor == "lfdmfp":
+        metadata_path = csv_path.with_suffix(".metadata.json")
+        metadata_path.write_text(json.dumps({
+            "algorithm_version": artifact["algorithm_version"],
+            "input_representation": artifact["input_representation"],
+            "lfd_aggregation": artifact["lfd_aggregation"],
+            "score_definition": artifact["lfd_score_definition"],
+            "auxiliary_depth_definition": artifact["lfd_depth_estimator"],
+            "lfd_quadrature": artifact["lfd_quadrature"],
+            "reference_artifact": str(reference_path),
+        }, indent=2), encoding="utf-8")
     print(f"Wrote predictions: {csv_path}")
 
     if not args.no_plot:
@@ -290,7 +316,7 @@ def predict_command(args: argparse.Namespace) -> None:
     print(f"Reference artifact: {reference_path}")
     print(
         f"Predicted {len(rows)} samples | MAE {mae:.3f} km | "
-        f"mean est depth {mean_depth:.1f} m | mean ambiguity peak {mean_score:.4f}"
+        f"mean est depth {mean_depth:.1f} m | mean processor score {mean_score:.4f}"
     )
     for row in rows[: args.print_first]:
         print(
@@ -323,8 +349,12 @@ def build_parser() -> argparse.ArgumentParser:
     build_p.add_argument("--range-step-km", type=float, default=0.005)
     build_p.add_argument("--depth-min-m", type=float, default=4.0)
     build_p.add_argument("--depth-max-m", type=float, default=100.0)
-    build_p.add_argument("--depth-step-m", type=float, default=2.0)
+    build_p.add_argument("--depth-step-m", type=float, default=2.0,
+                         help="Auxiliary source-depth search spacing, independent of LFDMFP integration accuracy.")
     build_p.add_argument("--lfd-max-delta-freq-hz", type=float, default=25.0)
+    build_p.add_argument("--lfd-integration-max-cell-m", type=float, default=2.0)
+    build_p.add_argument("--lfd-integration-rtol", type=float, default=1e-5)
+    build_p.add_argument("--lfd-integration-max-refinements", type=int, default=6)
     build_p.add_argument("--points-per-wavelength", type=float, default=20.0)
     build_p.add_argument("--device", default=default_device())
     build_p.set_defaults(func=build_command)
@@ -373,6 +403,11 @@ def validate_arguments(args: argparse.Namespace, parser: argparse.ArgumentParser
             parser.error("Invalid depth grid: require 0 < depth-min-m <= depth-max-m and depth-step-m > 0")
         if args.lfd_max_delta_freq_hz <= 0.0:
             parser.error("--lfd-max-delta-freq-hz must be positive")
+        try:
+            validate_integration_parameters(args.lfd_integration_max_cell_m, args.lfd_integration_rtol,
+                                            args.lfd_integration_max_refinements)
+        except ValueError as exc:
+            parser.error(str(exc))
         if args.points_per_wavelength < 8.0:
             parser.error("--points-per-wavelength must be >= 8.0")
 

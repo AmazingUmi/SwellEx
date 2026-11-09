@@ -18,6 +18,9 @@ from scripts.remote_workflow.visualization.results import (LEGACY_TASKS_SHA256, 
                                           PREDICTION_FIELDS, load_run, read_predictions, summarize)
 from scripts.remote_workflow.visualization.plot_results import main, prediction_grid_layout, render_run
 from scripts.remote_workflow.model_plan import architecture_family, model_plan
+from scripts.network_training.catalog import (
+    ARCHITECTURES, METHODS, PAPER_NEURAL_MODELS, SCM_ONLY_MODELS, resolve_selection,
+)
 
 
 def csv_bytes(rows):
@@ -54,8 +57,47 @@ class PredictionGridTests(unittest.TestCase):
         ])
         self.assertEqual([model.name for model in models], names)
 
+    def test_full_sparse_registry_has_31_slots_without_extending_default_experiment(self):
+        plan = [resolve_selection(method, architecture)
+                for method in METHODS for architecture in ARCHITECTURES
+                if method == "SCM" or architecture not in SCM_ONLY_MODELS]
+        self.assertEqual(len(plan), 31)
+        self.assertEqual(len(model_plan("experiment")), 26)
+        layout = prediction_grid_layout(self.models(plan))
+        self.assertEqual(layout, [
+            [*range(14), None, None, None],
+            [*range(14, 31)],
+        ])
+        self.assertEqual(sorted(index for row in layout for index in row if index is not None), list(range(31)))
+
+    def test_actual_five_model_paper_selection_keeps_one_scm_row(self):
+        plan = model_plan("selected", {"methods": ["SCM"],
+                         "networks": ["LFDMFP", *PAPER_NEURAL_MODELS]})
+        self.assertEqual(len(plan), 5)
+        models = self.models(list(reversed(plan)))
+        self.assertEqual(prediction_grid_layout(models), [[4, 3, 2, 1, 0]])
+
+    def test_mixed_feature_paper_subset_preserves_missing_slots(self):
+        models = self.models([resolve_selection("SCM", "ACA_Paper"),
+                              resolve_selection("RBD", "NiuFNN"),
+                              resolve_selection("SCM", "NiuFNN")])
+        self.assertEqual(prediction_grid_layout(models), [[1, None], [2, 0]])
+
+    def test_unknown_duplicate_and_unsupported_feature_pairs_are_rejected(self):
+        valid = self.models([resolve_selection("SCM", "ACA_Paper")])[0]
+        invalid_pairs = [[valid, valid],
+                         [ModelResult("RBD", "aca_paper_range", [], [], [], {})],
+                         [ModelResult("SCM", "scm_unknown_range", [], [], [], {})]]
+        for models in invalid_pairs:
+            with self.subTest(names=[model.name for model in models]):
+                with self.assertRaisesRegex(ValueError, "unique canonical"):
+                    prediction_grid_layout(models)
+
     def test_single_selected_model_has_one_panel(self):
-        for model in self.models(model_plan("experiment")):
+        plan = [resolve_selection(method, architecture)
+                for method in METHODS for architecture in ARCHITECTURES
+                if method == "SCM" or architecture not in SCM_ONLY_MODELS]
+        for model in self.models(plan):
             with self.subTest(model=model.name):
                 self.assertEqual(prediction_grid_layout([model]), [[0]])
 
@@ -183,6 +225,35 @@ class ResultsTests(unittest.TestCase):
         self.assertFalse((output/"training").exists())
         manifest = json.loads((output/"manifest.json").read_text())
         self.assertEqual(len(manifest["models"]), 1)
+
+    def test_actual_five_model_paper_selection_loads_and_renders(self):
+        selection = {"methods": ["SCM"], "networks": ["LFDMFP", *PAPER_NEURAL_MODELS]}
+        plan = model_plan("selected", selection)
+        self.report.update(suite="selected", selection=selection, model_plan=plan,
+                           purpose="configured_model_selection_without_accuracy_acceptance_threshold")
+        self.populate_plan(plan)
+        self.save_report()
+        data = load_run(self.run)
+        self.assertEqual({model.name for model in data.models},
+                         {f"{item['method']}/{item['model']}" for item in plan})
+        output = self.root / "selected-paper-five"
+        import matplotlib.figure
+        original_savefig = matplotlib.figure.Figure.savefig
+        loss_labels = []
+        def capture_loss_labels(figure, *args, **kwargs):
+            loss_labels.extend(axis.get_ylabel() for axis in figure.axes
+                               if "loss" in axis.get_ylabel().lower())
+            return original_savefig(figure, *args, **kwargs)
+        with patch.object(matplotlib.figure.Figure, "savefig", capture_loss_labels):
+            result = render_run(self.run, output, dpi=72)
+        self.assertEqual(loss_labels, ["Training objective loss"] * 4)
+        self.assertTrue(result["figures"])
+        self.assertTrue(all((output / path).read_bytes().startswith(b"%PDF-") for path in result["figures"]))
+        manifest = json.loads((output / "manifest.json").read_text())
+        self.assertEqual(len(manifest["models"]), 5)
+        for item in plan:
+            self.assertTrue((output / "models" / item["method"] / item["model"] /
+                             "test_outputs/prediction.pdf").is_file())
 
     def test_network_filter_accepts_all_methods_and_rejects_partial_or_duplicate_metrics(self):
         selection = {"method": None, "network": "GRNN"}

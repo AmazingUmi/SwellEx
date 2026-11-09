@@ -159,7 +159,7 @@ class SelectedWorkerTests(unittest.TestCase):
 
     def test_independent_filters_execute_the_complete_selected_plan(self):
         for method, network, neural_count, grnn_count, mfp_count in (
-            ("SCM", None, 10, 1, 2),
+            ("SCM", None, 14, 1, 2),
             (None, "GRNN", 0, 2, 0),
             (None, "Bartlett_MFP", 0, 0, 2),
         ):
@@ -172,6 +172,12 @@ class SelectedWorkerTests(unittest.TestCase):
             self.assertEqual(calls["mfp"].call_count, mfp_count)
             calls["resume"].assert_not_called()
             self.assertEqual(instance.report["model_plan"], tasks.model_plan("selected", self.request["selection"]))
+            if method == "SCM" and network is None:
+                self.assertEqual({job["architecture"] for job in instance.report["model_plan"]}, set(tasks.ARCHITECTURES))
+                self.assertIn(mock.call("SCM", "scm_niu_fnn_range"), calls["neural"].call_args_list)
+                self.assertIn(mock.call("SCM", "scm_aca_paper_range"), calls["neural"].call_args_list)
+                self.assertIn(mock.call("SCM", "scm_ld_paper_range"), calls["neural"].call_args_list)
+                self.assertIn(mock.call("SCM", "scm_mtcl_paper_range"), calls["neural"].call_args_list)
 
     def test_id_must_describe_the_actual_frozen_filters(self):
         self.request["selection"] = self.manifest["selection"] = {"method": "RBD", "network": "GRNN"}
@@ -433,42 +439,63 @@ class SelectedWorkerTests(unittest.TestCase):
                 self.assertEqual(result["mae_km"], 0.25)
 
     def test_mfp_commands_only_build_and_predict_explicit_reference(self):
-        for method in tasks.METHODS:
-            for arch, processor in (("Bartlett_MFP", "bartlett"), ("LFDMFP", "lfdmfp")):
-                with self.subTest(method=method, arch=arch):
-                    self.select(method, arch)
-                    instance = self.prepare_operation()
-                    model = tasks.resolve_selection(method, arch)["model"]
-                    output = self.project / "outputs/networks_results" / method / model
-                    reference = output / "reference_outputs/fixture_reference_1008_120000.pt"
-                    summary = output / "reference_outputs/fixture_mfp_summary_1008_120000.json"
+        integration_flags = {
+            "lfd_integration_max_cell_m": "--lfd-integration-max-cell-m",
+            "lfd_integration_rtol": "--lfd-integration-rtol",
+            "lfd_integration_max_refinements": "--lfd-integration-max-refinements",
+        }
+        for overrides in ({}, {"lfd_integration_max_cell_m": .5,
+                               "lfd_integration_rtol": 2e-6,
+                               "lfd_integration_max_refinements": 6}):
+            self.config["mfp"] = dict(overrides)
+            for method in tasks.METHODS:
+                for arch, processor in (("Bartlett_MFP", "bartlett"), ("LFDMFP", "lfdmfp")):
+                    with self.subTest(method=method, arch=arch, overrides=overrides):
+                        self.select(method, arch)
+                        instance = self.prepare_operation()
+                        model = tasks.resolve_selection(method, arch)["model"]
+                        output = self.project / "outputs/networks_results" / method / model
+                        reference = output / "reference_outputs/fixture_reference_1008_120000.pt"
+                        summary = output / "reference_outputs/fixture_mfp_summary_1008_120000.json"
 
-                    def command(name, argv, timeout):
-                        if name == f"mfp_{method}_{model}_build":
-                            reference.parent.mkdir(parents=True, exist_ok=True)
-                            reference.write_bytes(b"mfp reference fixture")
-                            summary.write_text('{"status":"ok"}')
-                        else:
-                            self.predictions(output / "test_outputs")
+                        def command(name, argv, timeout):
+                            if name == f"mfp_{method}_{model}_build":
+                                reference.parent.mkdir(parents=True, exist_ok=True)
+                                reference.write_bytes(b"mfp reference fixture")
+                                summary.write_text('{"status":"ok"}')
+                            else:
+                                self.predictions(output / "test_outputs")
 
-                    with mock.patch.object(instance, "command", side_effect=command) as commands, mock.patch.object(instance, "test_rows", return_value=[(5, 4.5, 2.0)]):
-                        result = instance.mfp(method, arch)
-                    self.assertEqual([call.args[0] for call in commands.call_args_list],
-                                     [f"mfp_{method}_{model}_build", f"mfp_{method}_{model}_predict"])
-                    build, predict = [call.args[1] for call in commands.call_args_list]
-                    self.assertEqual(build[3], "build")
-                    self.assertEqual(predict[3], "predict")
-                    for argv in (build, predict):
-                        self.assertNotIn("--epochs", argv)
-                        self.assertNotIn("train", argv)
-                        self.assertEqual(argv[argv.index("--method") + 1], method)
-                        self.assertEqual(argv[argv.index("--processor") + 1], processor)
-                        self.assertEqual(argv[argv.index("--data") + 1], instance.dataset_dirs[method])
-                    self.assertEqual(predict[predict.index("--reference") + 1], str(reference))
-                    self.assertIn("--no-plot", predict)
-                    self.assertEqual((result["method"], result["model"]), (method, model))
-                    self.assertEqual(result["reference"], str(reference))
-                    self.assertEqual(result["mae_km"], 0.25)
+                        with mock.patch.object(instance, "command", side_effect=command) as commands, mock.patch.object(instance, "test_rows", return_value=[(5, 4.5, 2.0)]):
+                            result = instance.mfp(method, arch)
+                        self.assertEqual([call.args[0] for call in commands.call_args_list],
+                                         [f"mfp_{method}_{model}_build", f"mfp_{method}_{model}_predict"])
+                        build, predict = [call.args[1] for call in commands.call_args_list]
+                        self.assertEqual(build[3], "build")
+                        self.assertEqual(predict[3], "predict")
+                        for argv in (build, predict):
+                            self.assertNotIn("--epochs", argv)
+                            self.assertNotIn("train", argv)
+                            self.assertEqual(argv[argv.index("--method") + 1], method)
+                            self.assertEqual(argv[argv.index("--processor") + 1], processor)
+                            self.assertEqual(argv[argv.index("--data") + 1], instance.dataset_dirs[method])
+                        effective = config.mfp_config(self.config)
+                        for field, flag in integration_flags.items():
+                            if processor == "lfdmfp":
+                                self.assertEqual(build.count(flag), 1)
+                                self.assertEqual(build[build.index(flag) + 1], str(effective[field]))
+                                if not overrides and field == "lfd_integration_max_refinements":
+                                    self.assertEqual(build[build.index(flag) + 1], "6")
+                            else:
+                                self.assertNotIn(flag, build)
+                            # Prediction consumes the reference's frozen quadrature;
+                            # it never accepts a second set of build-only controls.
+                            self.assertNotIn(flag, predict)
+                        self.assertEqual(predict[predict.index("--reference") + 1], str(reference))
+                        self.assertIn("--no-plot", predict)
+                        self.assertEqual((result["method"], result["model"]), (method, model))
+                        self.assertEqual(result["reference"], str(reference))
+                        self.assertEqual(result["mae_km"], 0.25)
 
     def test_list_selection_forwarding_and_independent_per_method_windows(self):
         self.config["training"].update(

@@ -1,13 +1,16 @@
-"""Dual-constraint ablation anchor (`complex_FreqResNet_LD_MTCL`).
+"""Project combined LD and distance-kernel KL variant (`complex_FreqResNet_LD_MTCL`).
 
-Couples the frozen dual-stream physical complex residual encoder (`ComplexFreqResNet`)
-orthogonally with both:
-1. Soft Gaussian label-distribution readout (`GaussianLabelDistributionHead`, `K = 64`,
-   `sigma = 0.12`, `kl_weight = 0.15`; Ge et al., JASA 2022, 151(6), 4140-4149) to eliminate
-   boundary regression collapse under cross-CPA signal-to-noise shifts;
-2. L2-normalized hyperspherical range-manifold contrastive regularization
-   (`mtcl_contrastive_loss`, `lambda_cl = 0.20`, `tau_r = 0.08 km`, `tau_f = 0.15`;
-   Zhao et al., JASA 2026) to suppress cross-seed representation variance.
+The dual-stream complex residual encoder feeds a K=64 fixed standardized Gaussian
+LD head (sigma=0.12, KL weight=0.15, expectation readout) plus an L2-normalized
+projection regularized by within-batch distance-kernel KL (lambda_cl=0.20,
+tau_r=0.08 km, tau_f=0.15). The affinity is exp(-abs(delta_range)/tau_r), not a
+Gaussian distance kernel or the Siamese margin objective of Zhao et al., Remote
+Sensing 2026, 18, 1343. LD is inspired by Ge et al., JASA 2022, 151(6), 4140-4149;
+this variant does not implement that paper's dynamic labels or transfer stages.
+
+Reduced boundary error or seed variance are hypotheses to test. Historical
+`mtcl_Net` uses CL weight=0.25, so the combination is not an equal-weight orthogonal
+2x2 design and cannot by itself identify LD/CL interaction or physical causes.
 """
 from __future__ import annotations
 
@@ -29,7 +32,7 @@ from .heads import (
 
 
 class ComplexFreqResNetLDMTCL(nn.Module):
-    """Dual-stream complex residual regressor with joint LD readout and MTCL regularization."""
+    """Project LD expectation regressor with distance-kernel KL regularization."""
 
     DATASET_INPUT_NORM: bool = False
     kl_weight: float = 0.15

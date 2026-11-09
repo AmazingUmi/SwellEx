@@ -93,8 +93,9 @@ FIELDS = {
 }
 
 OPTIONAL_FIELDS = {
+    "dataset": {"supplemental_features"},
     "training": {"train_subsample_stride"},
-    "grnn": {"reference_subsample_stride"},
+    "grnn": {"reference_subsample_stride", "val_split_mode", "val_fraction", "val_gap_s"},
 }
 
 MFP_DEFAULTS = {
@@ -106,6 +107,9 @@ MFP_DEFAULTS = {
     "depth_max_m": 100.0,
     "depth_step_m": 2.0,
     "lfd_max_delta_freq_hz": 25.0,
+    "lfd_integration_max_cell_m": 2.0,
+    "lfd_integration_rtol": 1e-5,
+    "lfd_integration_max_refinements": 6,
     "points_per_wavelength": 20.0,
     "batch_size": 64,
 }
@@ -254,6 +258,17 @@ def validate_config(config: dict) -> dict:
         positive(g[key], f"grnn.{key}", integer=True, zero=True)
     if "reference_subsample_stride" in g:
         positive(g["reference_subsample_stride"], "grnn.reference_subsample_stride", integer=True)
+    if g.get("val_split_mode", "legacy") not in {"legacy", "periodic_blocked"}:
+        raise ValueError("grnn.val_split_mode must be legacy or periodic_blocked")
+    positive(g.get("val_fraction", 0.2), "grnn.val_fraction")
+    if g.get("val_fraction", 0.2) >= 1:
+        raise ValueError("grnn.val_fraction must be < 1")
+    positive(g.get("val_gap_s", 0.0), "grnn.val_gap_s", zero=True)
+    if g.get("val_split_mode") == "periodic_blocked":
+        if g["max_reference_samples"] or g["max_validation_samples"]:
+            raise ValueError("GRNN periodic holdout requires uncapped reference/validation data")
+        if not g["sigma_candidates"]:
+            raise ValueError("GRNN periodic holdout requires explicit sigma_candidates")
 
     if "mfp" in config:
         raw_m = config["mfp"]
@@ -277,6 +292,8 @@ def validate_config(config: dict) -> dict:
             "depth_max_m",
             "depth_step_m",
             "lfd_max_delta_freq_hz",
+            "lfd_integration_max_cell_m",
+            "lfd_integration_rtol",
             "points_per_wavelength",
         ):
             positive(m[key], f"mfp.{key}")
@@ -286,6 +303,11 @@ def validate_config(config: dict) -> dict:
             raise ValueError("mfp.depth_max_m must be >= mfp.depth_min_m")
         if m["points_per_wavelength"] < 8.0:
             raise ValueError("mfp.points_per_wavelength must be >= 8.0")
+        if m["lfd_integration_rtol"] >= 1.0:
+            raise ValueError("mfp.lfd_integration_rtol must be < 1.0")
+        positive(m["lfd_integration_max_refinements"], "mfp.lfd_integration_max_refinements", integer=True)
+        if not 2 <= m["lfd_integration_max_refinements"] <= 8:
+            raise ValueError("mfp.lfd_integration_max_refinements must be between 2 and 8")
         positive(m["batch_size"], "mfp.batch_size", integer=True)
     return config
 

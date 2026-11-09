@@ -34,6 +34,17 @@ def target_stats(labels: torch.Tensor) -> tuple[float, float]:
     return mean, std
 
 
+def move_model_input(value, device):
+    """Move explicit tensor inputs, including native multi-branch representations."""
+    if isinstance(value, torch.Tensor):
+        if not bool(torch.isfinite(value).all()):
+            raise ValueError("Epoch input features contain nonfinite values.")
+        return value.to(device, non_blocking=True)
+    if isinstance(value, dict) and value:
+        return {key: move_model_input(tensor, device) for key, tensor in value.items()}
+    raise TypeError("Model input must be a tensor or nonempty tensor dictionary")
+
+
 def resolve_resume_checkpoint(args: argparse.Namespace) -> Path | None:
     if args.no_resume and args.resume_checkpoint is not None:
         raise ValueError("--no-resume and --resume-checkpoint are mutually exclusive.")
@@ -76,14 +87,17 @@ def run_epoch(
     total_count = 0
 
     for x, y_km in loader:
-        x = x.to(device, non_blocking=True)
+        x = move_model_input(x, device)
         y_km = y_km.to(device, non_blocking=True)
-        if not bool(torch.isfinite(x).all()) or not bool(torch.isfinite(y_km).all()):
+        if not bool(torch.isfinite(y_km).all()):
             raise ValueError("Epoch input features/labels contain nonfinite values.")
         y_norm = (y_km - y_mean) / y_std
 
         with torch.set_grad_enabled(training):
-            use_aux = hasattr(model, "forward_with_aux") and hasattr(model, "auxiliary_loss")
+            complete_objective = hasattr(model, "compute_loss")
+            use_aux = hasattr(model, "forward_with_aux") and (hasattr(model, "auxiliary_loss") or complete_objective)
+            if complete_objective and not use_aux:
+                raise TypeError("compute_loss requires stateless forward_with_aux")
             if use_aux:
                 pred_norm, aux = model.forward_with_aux(x)
             else:
@@ -92,14 +106,16 @@ def run_epoch(
             if pred_norm.shape != y_km.shape or not bool(torch.isfinite(pred_norm).all()):
                 raise ValueError("Model must return finite normalized predictions shaped [batch,1].")
             pred_km = pred_norm * y_std + y_mean
-            if loss_space == "normalized":
+            if complete_objective:
+                loss = model.compute_loss(aux, y_norm, y_km)
+            elif loss_space == "normalized":
                 loss = criterion(pred_norm, y_norm)
             elif loss_space == "km":
                 loss = criterion(pred_km, y_km)
             else:
                 raise ValueError(f"Unsupported loss_space: {loss_space}")
 
-            if use_aux:
+            if use_aux and not complete_objective:
                 aux_loss = model.auxiliary_loss(aux, y_norm, y_km)
                 if not bool(torch.isfinite(aux_loss)):
                     raise ValueError("Model auxiliary_loss is nonfinite.")
@@ -113,7 +129,7 @@ def run_epoch(
                 torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=5.0)
                 optimizer.step()
 
-        batch_size = x.size(0)
+        batch_size = y_km.size(0)
         pred_km = pred_km.detach()
         err = pred_km - y_km
         total_loss += float(loss.detach()) * batch_size

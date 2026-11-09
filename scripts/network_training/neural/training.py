@@ -19,6 +19,7 @@ from .training_utils import (
     seed_everything,
     target_stats,
 )
+from .native_data import dataset_class_for_model, native_signature
 
 from .bindings import MethodBindings
 from .checkpoints import CHECKPOINT_VERSION, validate_checkpoint
@@ -121,6 +122,7 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
         )
     else:
         input_normalized = resume_checkpoint["input_normalized_per_sample"]
+    dataset_class = dataset_class_for_model(args.model, bindings.dataset_class)
     if val_paths is None:
         if val_split_mode == "random":
             split_mode = (
@@ -129,7 +131,7 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
                 else "explicit_train_data_random_split"
             )
             data_bundle = bindings.data.random_split_bundle(
-                bindings.dataset_class,
+                dataset_class,
                 train_paths,
                 normalize_input=input_normalized,
                 val_fraction=args.val_fraction,
@@ -143,7 +145,7 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
                 else "explicit_train_data_blocked_split"
             )
             data_bundle = bindings.data.blocked_split_bundle(
-                bindings.dataset_class,
+                dataset_class,
                 train_paths,
                 normalize_input=input_normalized,
                 val_fraction=args.val_fraction,
@@ -157,7 +159,7 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
                 else "explicit_train_data_periodic_blocked_split"
             )
             data_bundle = bindings.data.periodic_blocked_split_bundle(
-                bindings.dataset_class,
+                dataset_class,
                 train_paths,
                 normalize_input=input_normalized,
                 val_fraction=args.val_fraction,
@@ -169,7 +171,7 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
         if args.train_data is not None or args.val_data is not None:
             split_mode = "explicit_train_val_split"
         data_bundle = bindings.data.fixed_split_bundle(
-            bindings.dataset_class,
+            dataset_class,
             train_paths,
             val_paths,
             normalize_input=input_normalized,
@@ -242,6 +244,12 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
         bindings.check_config_shape(config, input_shape)
     device = torch.device(args.device)
     model = bindings.model.build_model(model_name, config).to(device)
+    if resume_checkpoint is None and hasattr(model, "configure_training"):
+        model.configure_training(data_bundle.train_labels, y_mean, y_std,
+                                 train_indices=data_bundle.train_idx)
+    actual_native_signature = native_signature(data_bundle.dataset)
+    if resume_checkpoint is not None and resume_checkpoint.get("native_input_signature") != actual_native_signature:
+        raise ValueError("Resume native input representation differs from checkpoint")
     huber_beta = args.huber_beta if resume_checkpoint is None else resume_checkpoint["huber_beta"]
     criterion = nn.SmoothL1Loss(beta=huber_beta)
     optimizer = torch.optim.AdamW(
@@ -302,7 +310,9 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
     print(f"Train/val samples: {train_count}/{val_count} (train_subsample_stride={train_subsample_stride})")
     print(f"Input: 2 x {feature_count} x {freq_bins} ({bindings.method})")
     print(f"Target normalization: mean={y_mean:.4f} km, std={y_std:.4f} km")
-    print(f"Loss space: {loss_space} (SmoothL1 beta={huber_beta:g})")
+    objective = (f"{type(model).__name__}.compute_loss" if hasattr(model, "compute_loss")
+                 else f"SmoothL1(beta={huber_beta:g})+optional_auxiliary_loss")
+    print(f"Loss space: {loss_space}; objective: {objective}")
     print(f"Device: {device}")
     print(f"Run suffix: {run_suffix}")
     if resume_checkpoint is not None:
@@ -321,6 +331,8 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
             loss_space,
             optimizer,
         )
+        if hasattr(model, "on_epoch_end"):
+            model.on_epoch_end()
         val_metrics = run_epoch(
             model, val_loader, criterion, device, y_mean, y_std, loss_space
         )
@@ -350,6 +362,7 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
             "checkpoint_version": CHECKPOINT_VERSION,
             "method": bindings.method,
             "input_signature": data_bundle.input_signature,
+            "native_input_signature": actual_native_signature,
             "input_shape": list(input_shape),
             "seed": args.seed,
             "best_checkpoint_path": str(actual_best_path.resolve()),
@@ -391,6 +404,14 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
         "method": bindings.method,
         "model_name": model_name,
         "dataset_name": args.data,
+        "model_config": bindings.model.serialize_model_config(config),
+        "objective": objective,
+        "paper_status": getattr(model, "PAPER_STATUS", "project_baseline_or_inspired_variant"),
+        "training_stage": getattr(model, "stage", "supervised_training"),
+        "parameter_count": sum(parameter.numel() for parameter in model.parameters()),
+        "native_input_signature": actual_native_signature,
+        "train_indices": data_bundle.train_idx,
+        "val_indices": data_bundle.val_idx,
         "split_mode": split_mode,
         "val_split_mode": val_split_mode,
         "val_gap_s": val_gap_s,

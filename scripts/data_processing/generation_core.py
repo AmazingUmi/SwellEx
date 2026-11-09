@@ -23,6 +23,7 @@ from scripts.data_processing.generation_config import (
     ROOT, SIGNAL_CENTERING_MODES, normalize_config, normalize_methods, output_path,
 )
 from scripts.data_processing.input_contract import FEATURE_AXIS, METHODS
+from scripts.data_processing.pressure_features import create_pressure_datasets, pressure_snapshots
 
 GENERATOR_VERSION = "python-features-v2"
 
@@ -320,11 +321,46 @@ def generate_method(method, config, inputs, base_windows, root=ROOT):
     else:
         pair_i, pair_j = pair_indices(len(inputs["depths"]), True); size = len(pair_i)
     paths = {split: directory/f"{stem}_{split}.h5" for split in splits}
+    supplemental = d.get("supplemental_features", [])
     for split, indices in splits.items():
         with create_h5(paths[split], method, indices, windows, inputs, frequencies, size, pair_i, pair_j, theta) as handle:
+            if "pressure" in supplemental:
+                ns = 1 if method == "RBD" else s["num_snapshots_per_segment"]
+                create_pressure_datasets(
+                    handle, count=len(indices), snapshots=ns, elements=len(inputs["depths"]),
+                    frequencies=len(frequencies), snapshot_duration_s=d["segment_duration_s"],
+                    snapshot_step_s=d["segment_step_s"], fft_window=d["fft_window"],
+                    centering=d["signal_centering"],
+                )
             for local, index in enumerate(indices):
                 start_idx, stop_idx = windows["sample_start"][index], windows["sample_stop"][index]
                 section = inputs["signal"][:, start_idx:stop_idx]
+                if "aca" in supplemental:
+                    from scripts.data_processing.aca_features import aca_features
+                    native, native_meta = aca_features(section, d["fs"])
+                    native_meta["record_centering"] = ("full_record" if d["signal_centering"] == "full_record" else "none")
+                    if local == 0:
+                        group = handle.create_group("aca")
+                        group.attrs["feature_metadata_json"] = json.dumps(native_meta, sort_keys=True)
+                        for key, value in native.items():
+                            target = group.create_dataset(key, shape=(len(indices), *value.shape), dtype="float32",
+                                                          chunks=(1, *value.shape), compression="gzip", shuffle=True)
+                            target.attrs["axis_order"] = "sample," + ",".join(native_meta[key + "_axis_order"])
+                    elif json.loads(handle["aca"].attrs["feature_metadata_json"]) != native_meta:
+                        raise ValueError("Native ACA feature axes changed within a dataset")
+                    for key, value in native.items():
+                        if not np.isfinite(value).all():
+                            raise ValueError(f"Nonfinite ACA {key} at source window {index+1}")
+                        handle["aca/" + key][local] = value
+                if "pressure" in supplemental:
+                    pressure = pressure_snapshots(
+                        section, windows["snapshot_num_samples"], windows["snapshot_step_samples"], bins,
+                        fft_window=d["fft_window"], center_snapshots=per_window_center,
+                    )
+                    handle["pressure/snapshots"][local] = pressure
+                    handle["pressure/snapshot_start_s"][local] = (
+                        windows["start"][index] + np.arange(len(pressure)) * d["segment_step_s"]
+                    )
                 if method == "RBD":
                     _, returned_frequencies, result = rbd_decompose(
                         section,
@@ -370,7 +406,7 @@ def generate_method(method, config, inputs, base_windows, root=ROOT):
                 "range_file": inputs["range_path"], "ctd_file": inputs["ctd_path"],
                 "freq_num": len(frequencies), "freq_min_hz": float(frequencies[0]), "freq_max_hz": float(frequencies[-1]),
                 "num_elements": len(inputs["depths"]), "split": split_metadata,
-                "input_files": inputs["input_files"],
+                "input_files": inputs["input_files"], "supplemental_features": supplemental,
                 "files": [{"name": split, "file": str(path)} for split, path in paths.items()], "effective_config": config}
     feature_config = {"frequency_selection": "combined_frequency_selection_modes", "frequency_selection_modes": modes,
                       "selected_fft_bin_idx": bins+1, "selected_freq_hz": frequencies, "frequency_selection_info": frequency_info,

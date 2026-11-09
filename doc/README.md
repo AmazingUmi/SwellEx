@@ -4,18 +4,22 @@
 
 - **已验证实验结果与科学解释边界**：[project-progress.md](project-progress.md)
 - **专题实验报告索引**：[report/README.md](report/README.md)（[`01-scm-multisnapshot-report.md`](report/01-scm-multisnapshot-report.md)、[`02-academic-baselines-comparison-report.md`](report/02-academic-baselines-comparison-report.md)、[`03-small-sample-architecture-report.md`](report/03-small-sample-architecture-report.md)）
-- **下一阶段研发任务书（Phase R2+）**：[next-stage-task-spec.md](next-stage-task-spec.md)（配套小样本抽稀协议预设位于 [`scripts/remote_workflow/presets/small_sample_generalization/protocols/`](../scripts/remote_workflow/presets/small_sample_generalization/protocols/)，含 `Q1–Q5 × 3 seeds` 在 `50% / 25% / 12.5%` 下的 15 份协议 TOML）
+- **下一阶段研发任务书（Phase R2+）**：[next-stage-task-spec.md](next-stage-task-spec.md)（配套小样本抽稀协议预设位于 [`scripts/remote_workflow/presets/small_sample_generalization/protocols/`](../scripts/remote_workflow/presets/small_sample_generalization/protocols/)，含 `Q1–Q4 × 3 seeds × 50% / 25% / 12.5%` 的 36 份协议 TOML；Q5 复用 Q1 的 RBD 配置）
 - **参考文献汇编与方法综述**：[papers_reference/README.md](papers_reference/README.md)（配套表格 [papers.xlsx](papers_reference/papers.xlsx)）
 
 ## 实验包
 
 当前仓库仅激活 `base_pack` 实验包，涵盖特征生成（`scripts/data_processing/`）、模型加载与训练评估（`scripts/network_training/`）以及 SSH 远端工作流调度与绘图（`scripts/remote_workflow/`），统一通过 `./scripts/run.sh base_pack ...` 调用。工作流运行清单与数据集缓存清单均记录 `pack` 身份标识（`status` 与 `fetch` 拒绝跨包运行或清理前的 13/15 模型旧运行），神经网络检查点、GRNN 参考库与 MFP 参考库均强制校验 `method`、模型标识、归一化标志与 `input_signature` 契约。
 
-| 实验包 | 特征通道 | 支持模型架构 | 单通道 / 总槽位数 | 数据处理指南 | 网络训练指南 | 远程工作流指南 |
+| 实验包 | 特征通道 | 默认模型架构 | 默认单通道 / 总槽位数 | 数据处理指南 | 网络训练指南 | 远程工作流指南 |
 |---|---|---|---|---|---|---|
 | `base_pack` | `RBD`, `SCM` | `complex_CNN`, `complex_FreqResNet`, `ResNet18`, `ResNet50`, `niu_Classifier`, `complex_FreqResNet_LD`, `complex_FreqResNet_LD_MTCL`, `complex_FreqConformer_LD`, `aca_ResConformer`, `mtcl_Net`, `GRNN`, `Bartlett_MFP`, `LFDMFP` | 13 / 26 | [HDF5 与数据切分](guides/data_processing/hdf5-datasets-and-splits.md) | [神经架构](guides/network_training/neural-models.md)、[GRNN 方法](guides/network_training/grnn-method.md) | [运行与验证](guides/remote_workflow/run-and-validate.md)、[默认配置](guides/remote_workflow/workflow-config.md) |
 
-`base_pack` 按特征通道独立训练 10 种神经网络回归器（`RBD` 为阵元波束响应向量，`SCM` 为 `i<=j` 上三角互谱对；`validate --suite quick` 覆盖 `RBD/SCM × 10` 共 20 个神经模型实例与全部 26 个模型槽位），独立构建 `GRNN` 高斯核回归参考库，并基于 `.env` 简正波剖面评估 `Bartlett_MFP` / `LFDMFP` 模糊度表面。跨模型对比须固定相同的数据集切分、频点选择与随机种子。ELM 特征、`real_CNN`、联合特征、数据规模与 MoE 系列实验（含代码、文档与结果）已全部归档，详见[归档索引](../archive/README.md)。
+默认 `base_pack` 按特征通道独立训练 10 种神经网络回归器（`RBD` 为阵元波束响应向量，`SCM` 为 `i<=j` 上三角互谱对；默认神经模型共 20 个实例，验证状态以远端报告为准），独立构建 `GRNN` 高斯核回归参考库，并基于 `.env` 简正波剖面评估 `Bartlett_MFP` / `LFDMFP` 模糊度表面。跨模型对比须固定相同的数据集切分、频点选择与随机种子。ELM 特征、`real_CNN`、联合特征、数据规模与 MoE 系列实验（含代码、文档与结果）已全部归档，详见[归档索引](../archive/README.md)。
+
+默认矩阵之外，`NiuFNN` 可用于 RBD/SCM，`ACA_Paper`、`LD_Paper`、`MTCL_Paper` 仅用于 SCM。全部注册共 17 种架构 / 31 个槽位（神经模型 RBD 11、SCM 14），通过 `--network` 或专题配置显式选择；不自动扩展旧默认预设。输入、完整损失及阶段边界见[神经模型指南](guides/network_training/neural-models.md)与[论文核心模块契约](../scripts/network_training/neural/paper_models/README.md)。
+
+专题02复核：[神经方法原文审计](report/02-paper-fidelity-audit-neural.md)、[经典方法原文审计](report/02-paper-fidelity-audit-classic.md)、[重跑方案](report/02-review-20261109-run-plan.md)、[LFDMFP积分精度审计](report/02-lfdmfp-quadrature-audit.md)；[复核前快照](../archive/source/topic02-pre-audit/README.md)仅作历史归因，不代表新实现结果。LFDMFP 原始声压输入、ACA 原生音频特征与 `/X` 分别记录，不能声称所有模型已消除输入差异。
 
 ## 数据处理
 

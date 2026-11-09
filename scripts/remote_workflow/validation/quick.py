@@ -146,13 +146,15 @@ def package_tests_check(relative):
 
 def workflow_registry_check():
     from scripts.remote_workflow.model_plan import ARCHITECTURES
+    from scripts.network_training.catalog import SCM_ONLY_MODELS
 
     neural = [name for name in ARCHITECTURES if architecture_family(name) == "neural"]
     non_neural = [name for name in ARCHITECTURES if architecture_family(name) != "neural"]
     selections = []
     for method in METHODS:
         registry = model_module().models_for(method)
-        mapped = [resolve_selection(method, name) for name in neural]
+        mapped = [resolve_selection(method, name) for name in neural
+                  if method == "SCM" or name not in SCM_ONLY_MODELS]
         require({row["model"] for row in mapped} == set(registry),
                 f"{method} public architecture mapping differs from its actual model registry")
         require(not any(name.endswith("_grnn_range") or "mfp" in name for name in registry),
@@ -179,6 +181,9 @@ def model_check(method, name, device):
     height = {"RBD": 21, "SCM": 231}[method]
     shape = (2, height, 23)
     torch.manual_seed(2026)
+    if name in {"niu_fnn_range", "scm_niu_fnn_range", "scm_aca_paper_range",
+                "scm_ld_paper_range", "scm_mtcl_paper_range"}:
+        return complete_objective_model_check(method, name, device, shape)
     config = module.build_model_config(name, shape, dropout=0.0)
     model = module.build_model(name, config).to(device)
     require(isinstance(model, module.MODEL_REGISTRY[name][1]), "registry did not construct its registered class")
@@ -227,6 +232,68 @@ def model_check(method, name, device):
                "output_shape": list(prediction.shape), "parameters": sum(p.numel() for p in model.parameters()),
                "loss": float(loss.detach()), "device": str(prediction.device)}
     del model, x, prediction, loss, evaluated, gradients
+    if torch.device(device).type == "cuda":
+        torch.cuda.empty_cache()
+    return details
+
+
+
+def complete_objective_model_check(method, name, device, shape):
+    """Backpropagate the declared complete objective, including hard argmax heads."""
+    import copy
+    import torch
+    module = model_module()
+    config = module.build_model_config(name, shape)
+    model = module.build_model(name, config).to(device)
+    require(isinstance(model, module.MODEL_REGISTRY[name][1]), "incorrect registered class")
+    model.train()
+    # These are fitting labels only. No validation/test ranges initialize grids.
+    y_km = torch.tensor([[0.9], [0.94], [1.5], [1.9]], device=device)
+    mean, std = float(y_km.mean()), float(y_km.std(unbiased=False))
+    sample_ids = torch.tensor([1, 3, 7, 11], device=device)
+    model.configure_training(y_km, mean, std, train_indices=sample_ids)
+    y_norm = (y_km - mean) / std
+    if name == "scm_aca_paper_range":
+        x = {"log_mel": torch.randn(4, 4, 64, 16, device=device, requires_grad=True),
+             "gcc_phat": torch.randn(4, 6, 129, 16, device=device, requires_grad=True)}
+        differentiable_inputs = list(x.values())
+    else:
+        features = torch.randn(4, *shape, device=device, requires_grad=True)
+        differentiable_inputs = [features]
+        x = {"features": features, "sample_id": sample_ids} if name == "scm_ld_paper_range" else features
+    prediction, aux = model.forward_with_aux(x)
+    require(tuple(prediction.shape) == (4, 1) and bool(torch.isfinite(prediction).all()),
+            "invalid complete-objective prediction")
+    require(isinstance(aux, dict), "complete objective requires stateless auxiliary output")
+    loss = model.compute_loss(aux, y_norm, y_km)
+    require(loss.ndim == 0 and bool(torch.isfinite(loss)), "complete objective is nonfinite/nonscalar")
+    loss.backward()
+    require(all(v.grad is not None and bool(torch.isfinite(v.grad).all()) for v in differentiable_inputs),
+            "complete-objective input gradients missing/nonfinite")
+    gradients = [(n, p.grad) for n, p in model.named_parameters() if p.requires_grad]
+    require(gradients and all(g is not None and bool(torch.isfinite(g).all()) for _, g in gradients),
+            "complete-objective parameter gradients missing/nonfinite: " +
+            ", ".join(n for n, g in gradients if g is None or not bool(torch.isfinite(g).all())))
+    require(any(bool((g != 0).any()) for _, g in gradients), "all complete-objective gradients zero")
+    if hasattr(model, "on_epoch_end"):
+        model.on_epoch_end()
+    require(not any(k.startswith("_last") for k in vars(model)), "model cached batch state")
+    model.eval()
+    detach = lambda value: {k: v.detach() for k, v in value.items()} if isinstance(value, dict) else value.detach()
+    with torch.no_grad():
+        expected = model(detach(x))
+    # A fresh model restores its physical grid and epoch state without seeing labels.
+    restored = module.build_model(name, config).to(device)
+    restored.load_state_dict(copy.deepcopy(model.state_dict()), strict=True)
+    restored.eval()
+    with torch.no_grad():
+        actual = restored(detach(x))
+    require(torch.allclose(actual, expected, atol=1e-6, rtol=1e-5), "checkpoint model-state roundtrip changed predictions")
+    details = {"class": f"{type(model).__module__}.{type(model).__name__}",
+               "input_shapes": {k: list(v.shape) for k, v in x.items()} if isinstance(x, dict) else list(x.shape),
+               "output_shape": list(prediction.shape), "parameters": sum(p.numel() for p in model.parameters()),
+               "loss": float(loss.detach()), "device": str(prediction.device), "objective": "compute_loss"}
+    del restored, model, x, prediction, loss, gradients, differentiable_inputs
     if torch.device(device).type == "cuda":
         torch.cuda.empty_cache()
     return details
@@ -355,8 +422,10 @@ def loader_check(method):
                 for key, value in attrs.items():
                     x.attrs[key] = value
                 for key, values in (("y_range_km", [1.0, 2.0]), ("valid_sample", [1, 1]),
-                                    ("split/source_segment_idx", [51, 52]), ("time/window_center_s", [70.5, 71.5])):
-                    del h5[key]
+                                    ("split/source_segment_idx", [51, 52]), ("time/window_center_s", [70.5, 71.5]),
+                                    ("time/window_start_s", [70.0, 71.0]), ("time/window_stop_s", [71.0, 72.0])):
+                    if key in h5:
+                        del h5[key]
                     h5[key] = values
             tiny = cls([small], normalize_input=False)
             try:
@@ -371,6 +440,10 @@ def loader_check(method):
                 tiny.close()
         constant = directory / "constant.h5"
         write_fixture(constant, method, True, constant=True)
+        with h5py.File(constant, "r+") as h5:
+            centers = np.asarray(h5["time/window_center_s"])
+            h5["time/window_start_s"] = centers - 0.5
+            h5["time/window_stop_s"] = centers + 0.5
         dataset = cls([constant])
         try:
             x, _ = dataset[0]
@@ -481,6 +554,7 @@ def quick(report, device):
     report.check("workflow.model_registry", workflow_registry_check)
     report.check("visualization.unit_tests", visualization_tests_check)
     report.check("network.contract_tests", lambda: package_tests_check("scripts/network_training/neural/tests"))
+    report.check("network.paper_model_tests", lambda: package_tests_check("scripts/network_training/neural/paper_models/tests"))
     report.check("grnn.unit_tests", lambda: package_tests_check("scripts/network_training/grnn/tests"))
     report.check("mfp.unit_tests", lambda: package_tests_check("scripts/network_training/mfp/tests"))
     report.check("generation.identity_tests", lambda: package_tests_check("scripts/data_processing/tests"))
@@ -488,7 +562,8 @@ def quick(report, device):
         report.check(f"loader.{method}", lambda m=method: loader_check(m))
         try:
             names = model_module().models_for(method)
-            require(len(names) == 10, f"{method} registry must contain ten current models")
+            expected_count = {"RBD": 11, "SCM": 14}[method]
+            require(len(names) == expected_count, f"{method} registry must contain {expected_count} supported models")
         except Exception as exc:
             report.check(f"models.{method}.registry", lambda: (_ for _ in ()).throw(exc))
             continue

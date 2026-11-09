@@ -21,10 +21,21 @@ NEURAL_MODELS = {
     "complex_FreqResNet_LD_MTCL": "complex_freq_resnet_ld_mtcl_range",
     "complex_FreqConformer_LD": "complex_freq_conformer_ld_range",
 }
+# Opt-in paper-core modules have explicit input requirements and do not silently
+# enlarge the historical default 26-slot experiment.
+PAPER_NEURAL_MODELS = {
+    "NiuFNN": "niu_fnn_range",
+    "ACA_Paper": "aca_paper_range",
+    "LD_Paper": "ld_paper_range",
+    "MTCL_Paper": "mtcl_paper_range",
+}
+ALL_NEURAL_MODELS = {**NEURAL_MODELS, **PAPER_NEURAL_MODELS}
+SCM_ONLY_MODELS = {"ACA_Paper", "LD_Paper", "MTCL_Paper"}
 ARCHITECTURES = (
     *NEURAL_MODELS.keys(),
     "GRNN",
     *MFP_MODELS,
+    *PAPER_NEURAL_MODELS.keys(),
 )
 # Neural registry names: RBD is unprefixed, SCM carries `scm_` (checkpoint/artifact contract).
 MODEL_PREFIX = {"RBD": "", "SCM": "scm_"}
@@ -38,7 +49,7 @@ ENTRY_BY_FAMILY = {
     "mfp": MFP_ENTRY,
 }
 FAMILY_BY_ARCHITECTURE = {
-    **{arch: "neural" for arch in NEURAL_MODELS},
+    **{arch: "neural" for arch in ALL_NEURAL_MODELS},
     "GRNN": "grnn",
     **{arch: "mfp" for arch in MFP_MODELS},
 }
@@ -51,9 +62,11 @@ def architecture_family(architecture: str) -> str:
 
 
 def neural_model_name(method: str, architecture: str) -> str:
-    if architecture not in NEURAL_MODELS:
-        raise ValueError(f"Neural architecture must be one of {', '.join(NEURAL_MODELS)}")
-    return MODEL_PREFIX[validate_method(method)] + NEURAL_MODELS[architecture]
+    if architecture not in ALL_NEURAL_MODELS:
+        raise ValueError(f"Neural architecture must be one of {', '.join(ALL_NEURAL_MODELS)}")
+    if method != "SCM" and architecture in SCM_ONLY_MODELS:
+        raise ValueError(f"{architecture} requires SCM carrier with its declared native representation")
+    return MODEL_PREFIX[validate_method(method)] + ALL_NEURAL_MODELS[architecture]
 
 
 def model_family(method: str, model: str) -> str:
@@ -62,7 +75,9 @@ def model_family(method: str, model: str) -> str:
         return "grnn"
     if is_mfp(method, model):
         return "mfp"
-    for arch in NEURAL_MODELS:
+    for arch in ALL_NEURAL_MODELS:
+        if method != "SCM" and arch in SCM_ONLY_MODELS:
+            continue
         if model == neural_model_name(method, arch):
             return "neural"
     raise ValueError(f"Unknown {method} model: {model}")

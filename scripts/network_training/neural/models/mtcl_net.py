@@ -1,11 +1,16 @@
-"""Multi-task position-aware contrastive learning regressor (`mtcl_Net`, Zhao et al., JASA 2026).
+"""Project distance-kernel KL regressor (`mtcl_Net`).
 
-Couples physical spatial-rearranged residual encoding with two parallel heads:
-1. Main continuous range regression MLP returning normalized `[batch, 1]` predictions;
-2. 2-layer L2-normalized hyperspherical projection head `u_i in S^{63}` trained with a
-   continuous distance-kernel soft contrastive KL objective (`tau_r = 0.08 km`,
-   `tau_f = 0.15`, `lambda_cl = 0.25` when `B >= 4`) so cross-trajectory acoustic
-   samples at matched range intervals align along a smooth 1-D range manifold.
+Related paper: Zhao et al., Remote Sensing 2026, 18, 1343. This historical variant
+uses a dual-stream complex residual encoder, one scalar regression head, and a
+2-layer L2-normalized projection in S^{63}. Its within-batch target affinities are
+proportional to exp(-abs(delta_range)/tau_r), an exponential absolute-distance
+(Laplacian-type) kernel, with tau_r=0.08 km, tau_f=0.15 and lambda_cl=0.25 for B>=4.
+
+The objective is not the paper's Siamese margin loss or standard/perturbed-domain
+range/depth pairing. Smooth range representations and reduced seed variance are
+design hypotheses, not established physical or cross-environment guarantees.
+The LD+CL variant uses lambda_cl=0.20, so their historical comparison is not a
+strict equal-weight 2x2 factorial ablation. `MTCL_Paper` is a separate registration.
 """
 from __future__ import annotations
 
@@ -22,7 +27,7 @@ from .heads import (
 
 
 class MtclNet(nn.Module):
-    """Multi-task position-aware contrastive learning range regressor (`[batch, 1]`)."""
+    """Project scalar regressor with within-batch distance-kernel KL (`[batch, 1]`)."""
 
     DATASET_INPUT_NORM: bool = False
     tau_r: float = 0.08

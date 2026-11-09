@@ -1,30 +1,27 @@
-"""Modal-striation dual-pathway complex residual Conformer (`complex_FreqConformer_LD`).
+"""Project dual-pathway complex residual Conformer (`complex_FreqConformer_LD`).
 
-Decouples vertical-aperture normal-mode selectivity from broadband waveguide-invariant
-frequency striations without introducing frequency-indexed parameters or absolute
-positional encodings:
-1. Shared physical frontend (`ScmDualStreamStem` / `RbdDualStreamStem`) and 4-stage
-   multi-scale complex residual streams (`make_compact_complex_stream`) preserve 100% of
-   vertical aperture `E` and frequency resolution `F` in Stage 0 (`stride=(1, 1)`),
-   while Stages 1-3 (`strides (2, 2), (2, 2), (1, 2)`) perform learned phase-coherent
-   multi-scale spatial-frequency filtering without destructive complex `avg_pool2d`.
-2. Pathway 1 (`h_modal`, `[B, 4C]`): pools Stage-3 complex filterbank magnitudes globally
-   via `AdaptiveAvgPool2d((1, 1))` and tracks the training-domain across-channel modal
-   contrast ratio `running_contrast = E[std(h_modal) / mean(h_modal)]`. During cross-CPA
-   inference, soft-thresholded mean-preserving contrast calibration restores the damped
-   channel selectivity (`std(h_modal)`) caused by 1-deg VLA tilt sign reversal and
-   bow/stern aspect shifts without altering the global amplitude mean `mean(h_modal)`.
-3. Pathway 2 (`h_striation`, `[B, 4C]`): taps Stage-0 full-resolution `[E, F]` complex
-   wavefields, extracts spectral-tilt-debiased log-magnitude oscillations plus
-   tilt-conjugation-invariant cross-frequency interference (`delta in {1, 2}`), and models
-   broadband striation periodicity through 2 position-encoding-free `StriationConformerBlock`
-   layers with auxiliary residual supervision that eliminates the `striation_gate = 0.0`
-   bilinear saddle-point trap.
-4. Coherence-adaptive hybrid readout blends the soft Gaussian label-distribution expectation
-   (`GaussianLabelDistributionHead`, `K = 64`) with a linear extrapolation branch and
-   hyperspherical range-manifold contrastive regularization (`mtcl_contrastive_loss`),
-   preventing narrowband discrete-tone phase overfitting while preserving full broadband
-   label-distribution curvature.
+This project architecture combines several mechanisms; it is not a faithful
+ACA-Net, MTCL-Net or LD-TL reproduction. Physical names describe design motivations,
+not certified separation of normal modes or waveguide-invariant information:
+1. Shared SCM/RBD indexing stems feed four complex residual stages. Stage 0 uses
+   stride=(1,1); later stages use (2,2), (2,2), (1,2). Stage-0 features retain the
+   input grid for a separate frequency-sequence branch.
+2. The globally pooled magnitude path tracks running_contrast, the training mean
+   of channel std/mean. Evaluation applies a bounded mean-preserving contrast
+   calibration. Changes in this feature statistic do not establish a 1-degree
+   array-tilt reversal, bow/stern effect or environmental cause.
+3. The frequency branch uses centered/scaled log magnitudes, a moving-average
+   detrended component, and cross-frequency conjugate products at offsets 1/2.
+   Two position-encoding-free Conformer blocks and attention/mean pooling feed a
+   zero-initialized residual gate. An auxiliary prediction supervises the branch
+   independently of the initial gate; improved optimization remains testable.
+4. A heuristic lag-coherence indicator mixes Gaussian expectation and linear
+   readouts and scales some losses. Fixed single-Gaussian targets, within-batch
+   exp(-abs(delta_range)/tau_r) KL regularization, and auxiliary regression are
+   project objectives, not evidence of physical invariance or eliminated overfit.
+
+Multiple structures, calibration and objectives vary together; historical scores
+support combination-level comparisons, not isolated causal component claims.
 """
 from __future__ import annotations
 
@@ -124,7 +121,7 @@ class StriationConformerBlock(nn.Module):
 
 
 class ComplexFreqConformerLD(nn.Module):
-    """Dual-pathway modal + striation Conformer regressor with LD and MTCL heads (`[batch, 1]`)."""
+    """Project dual-path regressor with hybrid LD readout and distance KL (`[batch, 1]`)."""
 
     DATASET_INPUT_NORM: bool = False
     kl_weight: float = 0.15
@@ -247,7 +244,7 @@ class ComplexFreqConformerLD(nn.Module):
 
     @staticmethod
     def _broadband_coherence_indicator(x_lag: torch.Tensor) -> torch.Tensor:
-        """Compute clamped `[0, 1]` broadband indicator (`0.0` on narrowband S1, `1.0` on mel-64)."""
+        """Heuristic clamped `[0,1]` lag-coherence score, not a guaranteed dataset label."""
         b, _, e, f = x_lag.shape
         if f <= 1 or e <= 1:
             return x_lag.new_zeros((b, 1))

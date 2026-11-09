@@ -1,4 +1,9 @@
-"""Shared physical indexing stems, complex residual layers, and label-distribution heads."""
+"""Shared project indexing stems, complex layers and historical distribution losses.
+
+The distance-kernel KL and fixed standardized Gaussian head are project variants;
+they do not implement Zhao's Siamese margin/dual-domain training or Ge's dynamic
+LD-TL transfer stages. Physical indexing does not certify environmental invariance.
+"""
 from __future__ import annotations
 
 import math
@@ -60,7 +65,7 @@ def complex_cat(tensors: list[torch.Tensor]) -> torch.Tensor:
 
 
 def complex_sqrt_compress(zr: torch.Tensor, zi: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """Map quadratic cross-spectral magnitudes smoothly to linear pressure-amplitude scale."""
+    """Apply phase-preserving square-root amplitude compression; do not recover raw pressure."""
     mag = torch.sqrt(zr.square() + zi.square() + 1.0e-8)
     inv_sqrt = torch.rsqrt(mag + 1.0e-6)
     return zr * inv_sqrt, zi * inv_sqrt
@@ -317,7 +322,13 @@ def mtcl_contrastive_loss(
     tau_f: float = 0.15,
     training: bool = True,
 ) -> torch.Tensor:
-    """Continuous range-kernel soft contrastive KL loss on L2-normalized hyperspherical embeddings."""
+    """Project within-batch distance-kernel KL on L2-normalized embeddings.
+
+    Target affinity is exp(-abs(delta_range)/tau_r), an exponential absolute-
+    distance (Laplacian-type) kernel, not a Gaussian kernel. The historical name
+    does not make this Zhao et al. (Remote Sensing 2026) Siamese margin loss;
+    neither cross-environment nor source-depth pairing is implemented here.
+    """
     b = proj.shape[0]
     if not training or b < 4:
         return proj.sum() * 0.0
@@ -339,7 +350,14 @@ def mtcl_contrastive_loss(
 
 
 class GaussianLabelDistributionHead(nn.Module):
-    """Discrete range-bin probability head with continuous soft expectation & Gaussian KL loss."""
+    """Fixed standardized anchors, single-Gaussian targets and expectation readout.
+
+    sigma and anchor bounds are normalized target units, so their physical range
+    depends on training label statistics. Predicted softmax probabilities may
+    have multiple peaks; the supervision is a single Gaussian, not a mixture.
+    KL is auxiliary to the historical models' main regression objective. This
+    head has no Ge et al. LD-TL dynamic label update or pretrain/finetune stages.
+    """
 
     def __init__(
         self,

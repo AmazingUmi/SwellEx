@@ -429,7 +429,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.method is None
                 and args.network is None
                 and set(methods) == set(METHODS)
-                and set(networks) == set(ARCHITECTURES)
+                and set(networks) == {item["architecture"] for item in model_plan("experiment")}
             ):
                 return dispatch(config, "experiment", args.no_cache)
             return selected_run(config, methods, networks, args.no_cache)

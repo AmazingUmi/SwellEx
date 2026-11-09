@@ -1,151 +1,66 @@
-# SwellEx-96 物理引导频空自注意力架构与小样本跨 CPA 泛化实验报告（Phase R2+）
+# 专题 03：项目架构与训练子集抽稀评估（历史结果复核版）
 
-> [!IMPORTANT]
-> **核心结论速览（2 种新增物理结构化神经架构 + 零重生成保端点训练抽稀协议，75 组新增全五象限远端运行 + 1 组门禁校验，`haiqin` GPU 100% `PASS`）**
-> - **`complex_FreqConformer_LD`（`174.6k` `SCM` / `174.4k` `RBD` 参数）在 `100%` 训练窗下实现全五象限（`Q1–Q5`，全部 3 随机种子 `{2026, 2027, 2028}`）突破**：`SCM` 四象限平均 `MAE` 降至 **`84.2 m`**（较上一阶段冠军 `complex_FreqResNet_LD` 的 `96.5 m` 大幅降低 **`-12.3 m`**，落入 `80–88 m` 理想区间），四象限平均 `RMSE` 降至 **`96.7 m`**（首次突破百米四象限平均 `RMSE` 大关），五象限（`Q1–Q5`）综合平均 `MAE` 达 **`84.0 m`**（全场第一，领先第二名 `12.0 m`）。
-> - **包揽反向跨斜坡与波束域三大最难象限全场第一（`Q2`、`Q4`、`Q5`），且正向 `Q1` / `Q3` 全局 `RMSE` 均居首**：
->   - **宽带反向 `Q4`（`mel-64 W9 after -> before`）**：`MAE` 压降至 **`62.4 ± 5.7 m ★ (#1)`**（`RMSE 76.9 ± 6.9 m ★`），较 `complex_FreqResNet_LD`（`97.3 ± 2.2 m`）降低 **`-34.9 m`（`-35.9%`）**，超越原 `Q4` 单项冠军 `aca_ResConformer`（`70.0 ± 4.2 m`）达 **`-7.6 m`**，远场斜坡段 `Far RMSE` 由 `153.9 m` 削减至 `93.0 m`。
->   - **窄带反向 `Q2`（`S1 after -> before`）**：`MAE` 降至 **`109.0 ± 4.4 m ★ (#1)`**（`RMSE 118.5 ± 6.5 m ★`、去偏 `RMSE 70.7 ± 5.7 m ★`），较 `complex_FreqResNet_LD`（`128.3 ± 2.6 m`）提升 **`-19.3 m MAE / -25.3 m RMSE`**。
->   - **波束域窄带正向 `Q5`（`RBD S1 before -> after`，升级 3 种子同权对比）**：`MAE` 达 **`83.2 ± 5.0 m ★ (#1)`**（`RMSE 109.8 ± 6.8 m ★`），较 `complex_FreqResNet_LD`（`98.7 ± 3.2 m`）降低 **`-15.5 m`**，同时反超标量锚点 `complex_FreqResNet`（`87.8 ± 7.2 m`）与 `complex_CNN`（`88.9 ± 12.2 m`），彻底消除了波束域下软标签头的负向交互。
->   - **正向 `Q1` 与 `Q3`**：`Q1` 取得 **`88.8 ± 3.5 m MAE`**（较 `complex_FreqResNet_LD` 提升 `-0.6 m`，去偏 `RMSE 46.4 ± 1.8 m` 居神经网络第一）；`Q3` 取得 **`76.7 ± 4.0 m MAE`** 与 **全场最低全局 `RMSE 92.2 ± 3.4 m ★ (#1)`**（`Far RMSE` 由 `139.2 m` 压降至 `74.9 m`）。
-> - **`2×2+1` 正交消融定性定量分离了“损失组合增益”与“跨侧对比恢复 + 保频条纹自注意力结构增益”**：纯损失组合架构 `complex_FreqResNet_LD_MTCL`（`120.4k` 参数）在 `Q4` 上将 `MAE` 从 `97.3 m` 改善至 `90.5 ± 5.3 m`（`-6.8 m`），四象限平均 `MAE` 微降至 `95.7 m`（`-0.8 m`）；而引入跨侧模态对比度恢复、频带条纹自注意力与滞后相干自适应混合读出后，`complex_FreqConformer_LD` 进一步带来 **`-11.5 m`** 的四象限平均 `MAE` 跃迁（`95.7 m -> 84.2 m`）。
-> - **`100% -> 50% -> 25% -> 12.5%` 四档密度跨 `Q1–Q5` 小样本退化曲线揭示了三大统计体制边界**：
->   - **中等稀疏区（`50%`，`stride=2`，`2.0 s` 采样，`241–321` 窗）**：`complex_FreqConformer_LD` 以五象限平均 **`95.8 m MAE`** 稳居全场第一（`Q1 88.0 m`、`Q2 111.2 m ★`、`Q5 87.0 m ★`），证实半数训练窗即可支撑高维频空条纹建模。
->   - **稀疏跟踪区（`25%`，`stride=4`，`4.0 s` 采样，`121–161` 窗）**：`complex_FreqConformer_LD` 在全部 22 频点窄带象限保持第一（`Q1 97.5 m`、`Q2 130.3 m ★`、`Q5 93.5 m ★`，窄带三象限均 `107.1 m`）；而在 64 频点宽带象限（`Q3/Q4` 仅 `133 / 121` 窗），连续标量残差网络 `complex_FreqResNet`（五象限均 **`106.7 m ★`**）与 `aca_ResConformer`（`Q4 72.9 m ★`）表现出更平坦的宽带退化斜率。
->   - **极稀疏体制转换区（`12.5%`，`stride=8`，`8.0 s` 采样，`61–81` 窗 $\approx 1$ 个 mini-batch）**：当有效训练样本数 $N_{\text{train}}$ 逼近离散软标签桶数 $K=64$（平均相邻样本间距达 `25–31 m`）时，所有 $K=64$ 软标签分布头与批内距离对比损失（$\tau_r = 80\text{ m}$）遭遇**锚点覆盖断层与正样本对枯竭**；此时连续标量回归 [`complex_FreqResNet`](../../scripts/network_training/neural/models/complex_freq_resnet.py)（五象限平均 **`112.5 m ★`**，`100% -> 12.5%` 仅退化 `+8.8 m`）、空间池化自注意力 [`aca_ResConformer`](../../scripts/network_training/neural/models/aca_res_conformer.py)（`Q4 81.9 ± 4.3 m ★`）与零训练核内插 [`GRNN`](../../scripts/network_training/grnn/model.py)（`Q3 89.8 m`、`Q5 122.8 m`，极稀疏零退化）展现出天然的低自由度渐近稳健性。
+复核日期：2026-11-09。本版保留历史指标与run索引，修正[神经方法审计](02-paper-fidelity-audit-neural.md)指出的方法身份、CL权重及因果解释。以下结果属于审计前冻结源码的项目模型，不能改称新注册论文路径的结果。原始叙述及完整旧报告另保存在[审计前快照](../../archive/source/topic02-pre-audit/doc/report/03-small-sample-architecture-report.md)。
 
----
+## 1. 方法身份与实际控制条件
 
-## 一、问题诊断、物理机理假设与 `2×2+1` 受控架构阶梯
+本专题比较 `complex_FreqResNet`、其LD/CL扩展和 `complex_FreqConformer_LD`，并引用旧 `niu_Classifier`、`aca_ResConformer` 和GRNN基线。它们是同一S5录音下的项目变体，不构成ACA-Net、MTCL-Net或LD-TL的完整论文复现。新增论文核心模块及后续重跑结果由[专题02](02-academic-baselines-comparison-report.md)另行记录。
 
-### 1.1 前置实验瓶颈复盘与三大核心科学假设
+| 旧模型 | 实际目标/结构 | 审计后的解释范围 |
+|---|---|---|
+| `complex_FreqResNet` | 双流复残差、全局池化、标量回归 | 项目主干锚点 |
+| `mtcl_Net` | 同类主干与标量回归，加连续距离核KL；CL权重 **0.25** | 距离邻近正则变体，非论文双环境Siamese margin训练 |
+| `complex_FreqResNet_LD` | 固定标准化高斯标签、期望读出、KL权重0.15，加主回归损失 | 项目LD混合目标，不含LD-TL仿真预训、动态更新和迁移 |
+| `complex_FreqResNet_LD_MTCL` | LD目标加连续距离核KL；CL权重 **0.20** | 与 `mtcl_Net` 的CL权重不同；历史组合比较不能识别严格二因素交互作用 |
+| `complex_FreqConformer_LD` | 保留频率序列的附加分支、训练统计对比度校准、自适应LD/标量混合读出及辅助目标 | 多个结构和目标同时变化，只支持组合级性能比较 |
+| `aca_ResConformer` / `niu_Classifier` | 归一化能量–相位频率注意力 / 三层软标签MLP | 保留历史名称及指标，分别不是原ACA输入和Niu硬分类FNN |
+| 旧GRNN | 高斯核回归、随机CV与旧参考库协议 | 参考预算/内部切分与神经网络不一致，隔离为历史基线 |
 
-在 [专题二：学界代表性方法同协议对比报告](02-academic-baselines-comparison-report.md)（`P0–P4`）中，我们对 11 种水声测距架构在 `Q1–Q5` 五大象限进行了系统评测，暴露出三项制约跨 CPA 泛化与小样本稳健性的结构性瓶颈：
+共享 `mtcl_contrastive_loss` 的目标亲和度为 `p_ij ∝ exp(-|r_i-r_j|/tau_r)`，`tau_r=0.08 km`；这是指数绝对距离/拉普拉斯型核，不是高斯距离核。预测相似度由归一化嵌入内积及 `tau_f=0.15` 形成，再作KL。函数名中的MTCL不使其成为Zhao论文的margin目标。
 
-1. **反向跨斜坡宽带 `Q4` 的“空间保持 vs 频域条纹关联”两难**：
-   - [`complex_FreqResNet_LD`](../../scripts/network_training/neural/models/complex_freq_resnet_ld.py) 完整保留了 `21×21` 阵元深度与空间滞后几何，但在四阶段残差编码末尾执行了 `AdaptiveAvgPool2d((1, 1))` 全频段坍缩，丢失了宽带波导不变（Waveguide Invariant $\beta$）条纹的跨频斜率结构，导致 `Q4 MAE` 停留在 `97.3 ± 2.2 m`（远场斜坡 `Far RMSE 153.9 m`）。
-   - [`aca_ResConformer`](../../scripts/network_training/neural/models/aca_res_conformer.py) 凭借 2 层频域 Conformer 捕获跨频干涉在 `Q4` 取得 `70.0 ± 4.2 m`，但其前端将 `231` 个阵元对强行压缩为 `64` 维空间无关向量，彻底丢弃了垂直阵元孔径与空间滞后结构，导致正向 `Q1`（`129.0 m`）与 `Q3`（`135.8 m`）严重失准。
-2. **跨 CPA 倾角反号与船体辐射方向图引发的“模态通道对比度衰减”**：
-   - 在 SwellEx-96 Event S5 中，垂直阵存在约 `1°` 向北倾角，且声源在 `before`（南向驶近）与 `after`（北向驶离）两段航迹上相对阵列的俯仰投影反号、拖船船体遮挡方向反转。实测特征审计表明：当固定模态滤波器组从训练侧迁移至跨 CPA 测试侧时，由于模态正交性轻度失配，测试侧各模态通道激活能量的**通道间相对对比度（变异系数 $r = \sigma_{\text{ch}} / \mu_{\text{ch}}$）系统性衰减了 `1.31x–1.55x`（下降 `24%–35%`）**。这种通道对比度坍缩直接将回归预测拉向训练集均值，表现为 `Q4` 远场斜率压缩（高估近场、低估远场）与 `Q2` 跨侧正偏置漂移。
-3. **波束域 `Q5`（`RBD`）上高斯软标签头的过平滑负交互**：
-   - 在 `21×22` 低维波束域特征（无空间滞后第二分支，空间滞后与主分支间相干度 $c_{\text{coh}} = 0$）上，纯高斯软标签期望读出与固定权重 `KLDivLoss`（$\lambda_{\text{LD}} = 0.15$）引入了过度分布平滑，使 `complex_FreqResNet_LD` 在 `Q5` 上（`98.7 ± 3.2 m`）反而逊于标量 `complex_FreqResNet`（`87.8 ± 7.2 m`）。
+因此撤回原“严格2×2正交消融”解释。历史数据可以描述加入某一组合后的差异，但识别LD和CL交互作用还需要统一CL权重、其余训练条件及多组件受控重跑。Conformer与校准、读出、监督同时变化，不能把总改善拆成各组件已确定的因果贡献。
 
-围绕上述三项瓶颈，本阶段（`Phase R2+`）提出并检验以下三项可证伪科学假设：
+## 2. 抽稀协议、切分及待核验项
 
-- **假设 H1（纯损失组合上界测试）**：在不改变 `ComplexFreqResNet` 编码器（含 `(1,1)` 频域全局池化）的前提下，仅将 $K=64$ 高斯软标签头（`P2b`）与 $\mathbb{S}^{63}$ 连续距离对比正则（`P4`）线性叠加（即 `complex_FreqResNet_LD_MTCL`），虽可借助流形平滑小幅改善 `Q4`（预计提升 `5–8 m`），但因缺失显式跨频条纹注意力与跨侧对比度恢复，**无法单靠损失叠加突破 `SCM` 四象限平均 `MAE < 90 m` 的瓶颈**。
-- **假设 H2（保空间模态投影 + 跨侧对比度恢复 + 斜率去偏频域 Conformer 协同增益）**：在保留二维复残差空间-频率编码器提取空间模态特征的基础上，沿空间维执行可学习模态加权投影（保留完整频率序列长度 $F$），配合**保均值跨侧模态对比度恢复**、**斜率去偏 2 层频域 Conformer（含直接辅助监督打破零门控鞍点）**与**空间滞后相干度自适应混合读出**（即 `complex_FreqConformer_LD`），能够在不牺牲 `Q1/Q3` 正向精度的前提下，将 `Q4`、`Q2` 与 `Q5` 误差同步大幅压降，使四象限与五象限平均 `MAE` 双双跨入 `84 m` 量级。
-- **假设 H3（训练样本密度与模型容量/归纳偏置的三体制转换定律）**：随着有效训练时间窗从 `100%`（`1.0 s` 采样）按保端点等步长抽稀至 `50%`（`2.0 s`）、`25%`（`4.0 s`）与 `12.5%`（`8.0 s`），高表达力的频空自注意力 + $K=64$ 软标签模型将在 `100%–50%` 密集/中等采样区以及 `25%` 窄带稀疏区占据绝对优势；而当训练样本量降至 $N_{\text{train}} \approx K = 64$（`12.5%` 极稀疏区，仅约 1 个 mini-batch）时，离散软标签锚点覆盖断层将触发体制转换，低自由度连续标量回归（`complex_FreqResNet`）与非参核内插（`GRNN`）将成为极小样本下的渐近稳健基线。
+神经网络在训练期验证切分之后，对实际拟合子集按序取每第s个索引，并补保最后端点；`s=1/2/4/8` 对应名义100%/50%/25%/12.5%。比例是近似值，因保端点而非精确减半。验证和测试不参与抽稀。
 
----
+当前[小样本协议目录](../../scripts/remote_workflow/presets/small_sample_generalization/protocols/)实际有 **36份TOML**：Q1–Q4四类协议×3个抽稀步长×3种子。Q5复用Q1配置并通过 `--method RBD` 选择输入；没有独立 `q5_rbd_...toml` 文件。附录已将该历史误写更正为实际Q1前缀。运行数、模型槽位数和配置文件数不可混算。
 
-### 1.2 受控 `2×2+1` 架构阶梯设计与算子契约
+保时间端点不保证所有情况下都保距离极值，更不保证抽稀后的训练均值/标准差逐比特不变。固定标准化LD锚点 `[-2.2,2.2]` 与宽度0.12对应的物理距离支持和宽度会随训练统计改变；需逐运行检查train/val/test越界比例、物理锚点及变化幅度。Conformer另有标量混合路径，其整体输出不能直接套用纯LD头的有界结论。
 
-为严格消融每一项组件改进的独立贡献，我们在完全冻结既有 8 种神经网络模型源码的前提下，新增注册 [`ComplexFreqResNetLDMTCL`](../../scripts/network_training/neural/models/complex_freq_resnet_ld_mtcl.py)（CLI 标识 `complex_FreqResNet_LD_MTCL`）与 [`ComplexFreqConformerLD`](../../scripts/network_training/neural/models/complex_freq_conformer_ld.py)（CLI 标识 `complex_FreqConformer_LD`），将 `base_pack` 升级为 **10 种可训练神经网络 + `GRNN` + `Bartlett_MFP` / `LFDMFP`（单通道 13 种、双通道共 26 个模型槽位）**，构成正交受控的 `2×2+1` 实验阶梯：
+Q3的[实产物计数审计](../../output/data/topic02-review-20261109/parity-q3-count-audit.json)已更正文档系统误写：神经网络实际full/50%/25%/12.5%为 **560/281/141/71**，验证均160；原文档528/265/133/67未反映已保存产物。核查覆盖full run的2模型以及三个抽稀run各6模型，共20份checkpoint，各档索引逐项等于full训练子集的stride1/2/4/8保端点抽稀，summary计数一致；所核配置均为 `val_gap_s=9.0`、`val_fraction=0.2`。它更正样本预算元数据，不重算或改变历史MAE/RMSE。原文档快照不改。Q4实际480/140经旧产物确认，维持原值。
 
-```mermaid
-flowchart TD
-    B0["1. 标量主干锚点\ncomplex_FreqResNet\n(108.0k SCM / 107.8k RBD)\nLinear 标量头 | 无对比正则 | (1,1) 全池化"] --> B1["2. +连续距离对比正则 (P4)\nmtcl_Net\n(116.4k SCM / 116.1k RBD)\nLinear 标量头 | S^63 MTCL (λ_cl=0.20) | (1,1) 全池化"]
-    B0 --> B2["3. +高斯软标签分布头 (P2b)\ncomplex_FreqResNet_LD\n(112.1k SCM / 111.9k RBD)\nGaussian LD (K=64, λ_LD=0.15) | 无对比 | (1,1) 全池化"]
-    B1 --> B3["4. 纯损失融合基线 (Phase R2+ 新增 Model A)\ncomplex_FreqResNet_LD_MTCL\n(120.4k SCM / 120.2k RBD)\nGaussian LD (λ_LD=0.15) + S^63 MTCL (λ_cl=0.20) | (1,1) 全池化"]
-    B2 --> B3
-    B3 --> B4["5. 物理频空混合主推架构 (Phase R2+ 新增 Model B)\ncomplex_FreqConformer_LD\n(174.6k SCM / 174.4k RBD)\n保均值模态对比恢复 + 斜率去偏 2-Layer Striation Conformer\n+ 相干自适应混合 LD 头 + S^63 MTCL (λ_cl=0.20/0.08)"]
-```
+旧GRNN并未与神经网络共享同一训练/验证/gap样本预算。表中训练窗数描述神经网络实际子集，不能直接当成旧GRNN参考库窗数；**Q3旧GRNN的50%/25%/12.5%实际参考库分别为401/201/101窗，从原800窗输入HDF5抽稀，而非神经网络的281/141/71训练子集，且仍由legacy随机CV选σ**；GRNN低样本表现须在相同索引的holdout路径重跑后重新比较。
 
-**表 1：`Phase R2+` 2×2+1 架构阶梯及对标基线的精确参数规模与算子契约表（经 `haiqin` Quick Gate `7ccdaa87` 实测核验）**
+本轮同时修复周期分块隔离的时间支持判定。六协议实际HDF5、helper、checkpoint/reference及当前neural/GRNN的索引与stride1/2/4/8规则parity已完整通过（见第5节），Q3旧神经full/抽稀实际产物也已核实。RBD反向缺历史神经checkpoint、RBD原生输入只有单run的证据边界仍需披露；索引一致不等于所有泄漏风险或泛化问题均已排除。若索引改变，受影响模型和全部抽稀档位需要新run，不覆盖下表。
 
-| 模型标识 | 角色定位 | 空间-频率编码器前端 | 频域序列建模与跨侧校准 | 输出读出头 | 辅助损失契约（`auxiliary_loss`） | `SCM` 参数量 (`F=22 / 64`) | `RBD` 参数量 (`F=22`) | `DATASET_INPUT_NORM` |
-|---|---|---|---|---|---|---:|---:|:---:|
-| [`complex_FreqResNet`](../../scripts/network_training/neural/models/complex_freq_resnet.py) | `1×1` 标量锚点 | Toeplitz 深度/空间滞后双流 + 4 阶段多尺度复残差 | `AdaptiveAvgPool2d((1,1))` 全坍缩 | `Linear(64 -> 1)` | 无（`0.0`） | `108,049` (`108.0k`) | `107,809` (`107.8k`) | `False` |
-| [`mtcl_Net`](../../scripts/network_training/neural/models/mtcl_net.py) | `1×2` `+MTCL` | 同上 | `AdaptiveAvgPool2d((1,1))` 全坍缩 | `Linear(64 -> 1)` | $\lambda_{\text{cl}} \mathcal{L}_{\text{MTCL}}$（$\lambda_{\text{cl}}=0.20,\tau_r=80\text{ m}$） | `116,369` (`116.4k`) | `116,129` (`116.1k`) | `False` |
-| [`complex_FreqResNet_LD`](../../scripts/network_training/neural/models/complex_freq_resnet_ld.py) | `2×1` `+LD` | 同上 | `AdaptiveAvgPool2d((1,1))` 全坍缩 | `GaussianLDHead(64, K=64)` | $\lambda_{\text{LD}} \mathcal{L}_{\text{KL}}$（$\lambda_{\text{LD}}=0.15,\sigma_{\text{LD}}=0.12$） | `112,144` (`112.1k`) | `111,904` (`111.9k`) | `False` |
-| [`complex_FreqResNet_LD_MTCL`](../../scripts/network_training/neural/models/complex_freq_resnet_ld_mtcl.py) | `2×2` `+LD+MTCL`（Model A） | 同上（复用 `ScmDualStreamStem` / `RbdDualStreamStem` + `make_compact_complex_stream`） | `AdaptiveAvgPool2d((1,1))` 全坍缩 | `GaussianLDHead(64, K=64)` | $\lambda_{\text{LD}} \mathcal{L}_{\text{KL}} + \lambda_{\text{cl}} \mathcal{L}_{\text{MTCL}}$（`0.15 + 0.20`） | **`120,448` (`120.4k`)** | **`120,208` (`120.2k`)** | `False` |
-| [`complex_FreqConformer_LD`](../../scripts/network_training/neural/models/complex_freq_conformer_ld.py) | `2×2+1` 频空融合（Model B） | 同上（Stage 0 全分辨率复特征图分流） | 保均值模态对比恢复 + 2 层斜率去偏 Striation Conformer | 相干度 $c_{\text{coh}}$ 自适应混合 `LD + Linear` | $\lambda_{\text{LD}} \mathcal{L}_{\text{KL}} + \lambda_{\text{cl}} \mathcal{L}_{\text{MTCL}} + \lambda_{\text{str}} \mathcal{L}_{\text{str}}$ | **`174,627` (`174.6k`)** | **`174,387` (`174.4k`)** | `False` |
-| [`aca_ResConformer`](../../scripts/network_training/neural/models/aca_res_conformer.py) | `P3` 频域自注意力对照 | 逐频 AGC 对角能量 + 软白化全阵元对相位线性投影 | 2 层实值 Conformer + 注意力池化 | `Linear(64 -> 1)` | 无（`0.0`） | `156,375` / `156,501` | `156,375` (`156.4k`) | `False` |
-| [`niu_Classifier`](../../scripts/network_training/neural/models/niu_classifier.py) | `P2a` 展平分类对照 | 幅值根号压缩 + 展平 3 层 `LayerNorm` MLP | 无（全连接展平） | `GaussianLDHead(K=64)` | $\lambda_{\text{LD}} \mathcal{L}_{\text{KL}}$（$\lambda_{\text{LD}}=0.50$） | `1.35M` / `3.87M` | `149,824` (`149.8k`) | `False` |
-| [`complex_CNN`](../../scripts/network_training/neural/models/complex_cnn.py) | 历史复卷积对照 | `231×F` 直接复卷积 4 层 + `ModReLU` | `AdaptiveAvgPool2d((1,1))` | `Linear(64 -> 1)` | 无（`0.0`） | `125,205` (`125.2k`) | `125,205` (`125.2k`) | `True`（协议设为 `false`） |
-| [`GRNN`](../../scripts/network_training/grnn/model.py) | `P0` 非参核回归对照 | 展平标准化特征 + 全参考库欧氏距离 | 5 折交叉验证寻优核宽 $\sigma$ | Parzen 核加权平均 | 无（零梯度迭代） | `0`（非参数记忆） | `0`（非参数记忆） | — |
+## 3. 历史观察与尚待检验的解释
 
----
+在这些冻结结果内，`complex_FreqConformer_LD` 的Q1–Q4平均MAE为84.2m、五任务平均84.0m；50%时五任务平均95.8m。更稀疏时，项目标量模型的平均退化较平缓；Q4中旧 `aca_ResConformer` 的MAE在100%与12.5%分别为70.0m和81.9m。这些描述仅针对本组任务和预算，不能外推为普遍样本阈值或部署选型规则。
 
-### 1.3 `ComplexFreqConformerLD` 的三大物理与统计创新机理
+训练总样本减少8倍不推出批内有效邻居密度减少8倍：batch大小、距离分布、抽样顺序和亲和度归一共同决定批内权重。没有实际批内距离、有效邻居数、嵌入和梯度诊断时，不能断言正样本枯竭、流形撕裂或锚点覆盖空洞造成误差变化。
 
-[`ComplexFreqConformerLD`](../../scripts/network_training/neural/models/complex_freq_conformer_ld.py) 的参数量严格控制在 `174.6k`（`SCM`）/ `174.4k`（`RBD`），且**与频率点数 $F$ 完全解耦**（`22` 频点窄带与 `64` 频点宽带参数量完全一致）。其之所以能在全部五个象限同时取得突破，源于以下三项针对水声物理失配与优化鞍点设计的机制（对应诊断图 4）：
+学习特征在池化前仍可编码频率和空间结构；全局池化本身不足以证明全部条纹或深度信息消失。通道对比度统计变化也不能直接归因于阵列倾角、海底斜坡或船体方向；SCM已逐频归一，特征均值不能直接解释为原始绝对声压能量。校准设计、条纹分支和混合读出可作为动机或可检验假设，需独立消融及环境证据支持因果归因。
 
-#### （1）保均值跨侧模态通道对比度恢复（Mean-Preserving Cross-CPA Modal Contrast Restoration）
+全部 `mean ± SD` 为种子 `{2026,2027,2028}` 的描述统计（样本SD），不表示跨海况置信区间。历史图表中的★及排序只标识该旧表候选集合内数值较小的行，不代表对原论文方法或独立环境的优势。旧LFDMFP行是逐元素差频旧算法，须从论文LFDMFP比较中隔离；旧Bartlett是固定环境基准。
 
-编码器 Stage 3 输出的复滤波器组特征經 `AdaptiveAvgPool2d((1, 1))` 提取双流模态滤波器组响应 $\mathbf{h}_{\text{modal}} \in \mathbb{R}^{B \times 4C}$（默认 $4C = 32$，双流拼接后 $64$ 维）。定义单样本在模态通道上的均值 $\mu(x) = \text{Mean}_c(\mathbf{h}_{\text{modal}})$、通道标准差 $\sigma(x) = \text{Std}_c(\mathbf{h}_{\text{modal}})$ 以及**无量纲模态选择性对比度比率** $r(x) = \sigma(x) / (\mu(x) + \epsilon)$。如表 2 与图 4(a) 所示，训练期间指数移动平均缓冲区 `running_contrast` 记录了训练侧天然对比度 $r_{\text{train}} \approx 0.43\text{–}0.52$；而在跨 CPA 测试侧，由于 `1°` 阵列倾角反号与船体辐射方向切换，原始测试侧对比度 $r_{\text{test,raw}}$ 跌落至 `0.30–0.37`（衰减 `24%–35%`）。为此，模型在评估态执行如下**软阈值保均值跨侧对比度恢复变换**：
+## 4. 历史数值表（保留原指标）
 
-$$
-\tilde{\mathbf{h}}_{\text{modal}}(x) = \mu(x) + \gamma_{\text{scale}}(x) \cdot \bigl(\mathbf{h}_{\text{modal}}(x) - \mu(x)\bigr), \quad \gamma_{\text{scale}}(x) = \operatorname{clip}\!\left(1 + \alpha_{\text{cal}} \operatorname{ReLU}\!\left(\frac{r_{\text{train}}}{r(x)} - \tau_{\text{cal}}\right), \, 1.0, \, 1.80\right)
-$$
+以下表2–13保留原指标及run短码，统一归属于审计前实现；表内“对比”均指本项目距离核KL，名称保留用于找到旧artifact。所有距离误差单位为m。原始图件可在[审计前报告](../../archive/source/topic02-pre-audit/doc/report/03-small-sample-architecture-report.md)查看；图中的机制性标题不能替代本版证据边界。
 
-其中软阈值 $\tau_{\text{cal}} = 1.22$、恢复增益系数 $\alpha_{\text{cal}} = 0.80$、最大增益上限 `1.80`。该变换具有严格的数学性质：
-- **训练期与同分布恒等性**：当 $r_{\text{train}} / r(x) \le 1.22$ 时，$\gamma_{\text{scale}} \equiv 1$，不改变训练集与同侧特征分布；
-- **绝对能量锚点不变性**：$\text{Mean}_c(\tilde{\mathbf{h}}_{\text{modal}}) \equiv \mu(x)$，完全保留了反映声传播几何扩展损失的总能量均值 $\mu(x)$，仅恢复被跨侧倾角失配抹平的模态通道间相对峰谷对比度，从而显著消除了 `Q4` 远场斜率压缩与 `Q2/Q5` 跨侧偏置漂移。
-
-#### （2）斜率去偏频域条纹 Conformer 与直接辅助监督（Slope-Debiased Striation Conformer & Saddle-Point Breaking）
-
-为提取跨频干涉条纹周期与波导不变斜率，模型从 Stage 0 全分辨率 `[E, F]` 复波场提取去频谱倾斜的对数幅值振荡与倾角共轭不变跨频差分互谱（$\Delta \in \{1, 2\}$），经 `seq_proj` 线性投影送入 **2 层无位置编码频域 `StriationConformerBlock`**（`d_model = 24`、4 头自注意力、深度可分离卷积核 `K = 5`、`ffn_dim = 16`）提取序列上下文，并通过注意力池化汇总为条纹特征 $\mathbf{h}_{\text{striation}} \in \mathbb{R}^{B \times 64}$。
-
-在融合模态主干路径与条纹残差路径时，若采用常规零初始化双线性门控（$\alpha_0 = 0$），梯度满足 $\partial \mathcal{L} / \partial \theta_{\text{str}} = 0$，导致 Conformer 分支在训练全程处于**零梯度鞍点（死分支）**。为此，我们设计了两项协同机制：
-1. **斜率去偏中心化（Mean-Centered Slope Debiasing）**：对频谱对数幅值沿频率轴去除均值与线性斜率趋势，使 Conformer 分支专职捕获距离相关的干涉条纹曲率与周期，而不向全局均值注入额外跨侧偏置；
-2. **直接条纹辅助残差监督**：在训练期对条纹残差校正头施加直接辅助回归监督 $\lambda_{\text{str}} \mathcal{L}_{\text{Huber}}$（`aux_striation_weight` $\lambda_{\text{str}} = 0.04$），确保第 1 个 epoch 起 Conformer 注意力与卷积核即获得高信噪比物理梯度。
-
-#### （3）空间滞后相干度自适应混合读出（Lag-Coherence Adaptive Hybrid Readout）
-
-编码器前端的 `_DualBranchInputAdapter` 将原始输入拆分为主分支 $X_{\text{main}}$（对角阵元深度或波束响应）与第二分支 $X_{\text{second}}$（`SCM` 下为 $K_{\text{lag}} = 20$ 条非零空间滞后平均互谱；`RBD` 下因无阵元对互谱，由零张量填充）。模型直接从输入张量计算**无状态空间滞后相干指示器**：
-
-$$
-c_{\text{coh}}(X) = \frac{\mathbb{E}[|X_{\text{second}}|]}{\mathbb{E}[|X_{\text{main}}|] + \mathbb{E}[|X_{\text{second}}|] + \epsilon} \in [0, 1]
-$$
-
-如图 4(c) 所示，在不同数据域下 $c_{\text{coh}}$ 自动识别物理信息密度：
-- **宽带 `SCM`（`Q3/Q4`，`mel-64 W9`）**：17 子快拍时间平滑使非对角阵元对相位高度稳定，$c_{\text{coh}} \approx 0.96\text{–}0.98$，混合读出自动赋予高斯软标签期望头权重 $w_{\text{LD}} = 0.35 + 0.65 c_{\text{coh}} \approx 0.98$、软标签 KL 权重 $\lambda_{\text{LD}} \approx 0.148$，充分发挥软标签分布抑制宽带反向边界收缩的能力；
-- **窄带 `SCM`（`Q1/Q2`，`S1` 单快拍）**：单快拍交叉谱含瞬时起伏，混合读出自动采用 `35% LD + 65% Linear`（$\lambda_{\text{LD}} \approx 0.080$），兼顾近场线性分辨率与远场抗坍缩；
-- **波束域 `RBD`（`Q5`）**：$X_{\text{second}} \equiv 0 \implies c_{\text{coh}} = 0$，模型自动将软标签 KL 权重下调至温和正则 $\lambda_{\text{LD}} = 0.025$，并启用通道能量归一化，一举解决了 `complex_FreqResNet_LD` 在 `RBD` 通道上的过平滑退化问题。
-
-![图 4：ComplexFreqConformerLD 物理与统计创新机理诊断图](figures/small-sample-conformer-diagnostics.png)
-*图 1（报告图件 4）：`ComplexFreqConformerLD` 的物理与统计诊断分析。(a) 跨 CPA 模态滤波器组通道对比度衰减（测试侧原始 $r = \sigma/\mu$ 下降 `24%–35%`）与保均值对比度恢复实测统计；(b) `2×2+1` 受控架构阶梯在 `Q1–Q5` 上的测试 MAE 演进轨迹；(c) 空间滞后相干度 $c_{\text{coh}}$ 自适应混合读出权重与有效 KL 正则强度；(d) 10 种神经网络在参数复杂度与 `SCM Q1–Q4` 平均测试 MAE 平面上的帕累托前沿。*
-
----
-
-## 二、Batch 1：全五象限（`Q1–Q5`，`100%` 训练窗）3 种子同权架构消融
-
-### 2.1 `2×2+1` 正交架构阶梯全景汇总与门禁达标核验
-
-在 Batch 1 中，我们将全部五个标准评测象限（`Q1–Q4` `SCM` 及 `Q5` `RBD` 波束域）统一对齐为 **3 随机种子 `{2026, 2027, 2028}`**（其中 `Q5 RBD` 新增补齐了 6 个对比神经基线的 `{2027, 2028}` 种子运行，消除单种子偶然性），所有训练严格使用 `periodic_blocked` 验证集早停与模型选择，**零 `test.h5` 调参**。
-
-![图 1：Batch 1 全五象限 100% 训练窗架构消融对比](figures/small-sample-ablation-q1-q5.png)
-*图 2（报告图件 1）：SwellEx-96 Event S5 `Phase R2+` 全五象限（`Q1–Q5`，`100%` 训练窗，3 随机种子 `{2026, 2027, 2028}`）架构消融评测。(a)–(e) 各象限测试 `MAE ± SD`（彩色柱）、全局 `RMSE`（空心菱形）与去偏 `RMSE`（圆点）；(f) `SCM Q1–Q4` 四象限平均 `MAE` 与 `Q1–Q5` 五象限综合平均 `MAE` 对照。*
-
-**表 2：Batch 1 `2×2+1` 正交架构消融及代表性基线在 `Q1–Q5` 全五象限的测试 MAE 汇总表（单位：`m`，3 种子 `mean ± std`）**
+**表 2：Batch 1 历史项目变体比较及代表性基线在 `Q1–Q5` 全五象限的测试 MAE 汇总表（单位：`m`，3 种子 `mean ± std`）**
 
 | 模型架构 | 读出头 | 对比正则 | 保频条纹流 + 跨侧对比恢复 | `Q1` 窄带正向 (`SCM`) | `Q2` 窄带反向 (`SCM`) | `Q3` 宽带正向 (`SCM`) | `Q4` 宽带反向 (`SCM`) | `SCM Q1–Q4` 四象限均 MAE | `SCM Q1–Q4` 四象限均 RMSE | `Q5` 窄带正向 (`RBD`) | `Q1–Q5` 五象限均 MAE |
 |---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `complex_FreqResNet` | Linear 标量 | 无 | 无 | 85.1 ± 5.1 | 136.5 ± 5.1 | 77.5 ± 4.1 | 131.5 ± 6.7 | **107.7** | 140.1 | 87.8 ± 7.2 | **103.7** |
-| `mtcl_Net` | Linear 标量 | MTCL ($\mathbb{S}^{63}$) | 无 | **84.0 ± 1.3 ★** | 139.0 ± 7.5 | 76.6 ± 4.1 | 129.6 ± 9.2 | **107.3** | 140.1 | 89.0 ± 6.9 | **103.6** |
+| `mtcl_Net` | Linear 标量 | 距离核KL ($\mathbb{S}^{63}$) | 无 | **84.0 ± 1.3 ★** | 139.0 ± 7.5 | 76.6 ± 4.1 | 129.6 ± 9.2 | **107.3** | 140.1 | 89.0 ± 6.9 | **103.6** |
 | `complex_FreqResNet_LD` | Gaussian LD ($K=64$) | 无 | 无 | 89.4 ± 3.7 | 128.3 ± 2.6 | **70.9 ± 4.8 ★** | 97.3 ± 2.2 | **96.5** | 115.6 | 98.7 ± 3.2 | **96.9** |
-| `complex_FreqResNet_LD_MTCL` | Gaussian LD ($K=64$) | MTCL ($\mathbb{S}^{63}$) | 无 | 92.8 ± 1.0 | 128.3 ± 2.1 | 71.1 ± 5.0 | 90.5 ± 5.3 | **95.7** | 116.2 | 97.5 ± 5.1 | **96.0** |
-| **`complex_FreqConformer_LD`** | **相干自适应混合 LD** | **MTCL ($\mathbb{S}^{63}$)** | **2-Layer Striation Conformer + Contrast Cal** | **88.8 ± 3.5** | **109.0 ± 4.4 ★** | **76.7 ± 4.0** *(RMSE 92.2 ★)* | **62.4 ± 5.7 ★** | **84.2 ★** | **96.7 ★** | **83.2 ± 5.0 ★** | **84.0 ★** |
-| `aca_ResConformer` | AttnPool + Linear | 无 | Per-Freq AGC + 2-Layer Conformer（无空间保留） | 129.0 ± 8.0 | 138.7 ± 9.8 | 135.8 ± 6.2 | 70.0 ± 4.2 | **118.4** | 160.6 | 128.9 ± 8.0 | **120.5** |
+| `complex_FreqResNet_LD_MTCL` | Gaussian LD ($K=64$) | 距离核KL ($\mathbb{S}^{63}$) | 无 | 92.8 ± 1.0 | 128.3 ± 2.1 | 71.1 ± 5.0 | 90.5 ± 5.3 | **95.7** | 116.2 | 97.5 ± 5.1 | **96.0** |
+| **`complex_FreqConformer_LD`** | **相干自适应混合 LD** | **距离核KL ($\mathbb{S}^{63}$)** | **2-Layer Striation Conformer + Contrast Cal** | **88.8 ± 3.5** | **109.0 ± 4.4 ★** | **76.7 ± 4.0** *(RMSE 92.2 ★)* | **62.4 ± 5.7 ★** | **84.2 ★** | **96.7 ★** | **83.2 ± 5.0 ★** | **84.0 ★** |
+| `aca_ResConformer` | AttnPool + Linear | 无 | Per-Freq AGC + 2-Layer Conformer | 129.0 ± 8.0 | 138.7 ± 9.8 | 135.8 ± 6.2 | 70.0 ± 4.2 | **118.4** | 160.6 | 128.9 ± 8.0 | **120.5** |
 | `niu_Classifier` | Gaussian LD ($K=64$) | 无 | 展平 3-Layer MLP | 155.5 ± 0.3 | 144.3 ± 1.6 | 78.1 ± 1.8 | 89.9 ± 3.9 | **116.9** | 136.5 | 116.5 ± 2.9 | **116.9** |
 | `complex_CNN` | Linear 标量 | 无 | 无（直接 `231×F` 复卷积） | 92.3 ± 7.3 | 156.1 ± 10.3 | 101.9 ± 4.2 | 91.3 ± 3.1 | **110.4** | 135.7 | 88.9 ± 12.2 | **106.1** |
 | `GRNN` | Parzen 核回归 | 无 | 无（全参考集欧氏距离内插） | 176.6 | 151.0 | 82.8 | 96.4 | **126.7** | 146.2 | 128.1 | **127.0** |
-
-对照任务书第 4.1 节的全部量化验收门禁，`complex_FreqConformer_LD` 逐项超额达成：
-1. **`SCM Q1–Q4` 四象限综合平均 `MAE`**：实测 **`84.2 m`**（远低于 `< 90.0 m` 门禁，较 `complex_FreqResNet_LD` 的 `96.5 m` 降低 **`-12.3 m`**，处于 `80–88 m` 理想区间）；四象限平均 `RMSE` 达 **`96.7 m`**（较 `complex_FreqResNet_LD` 的 `115.6 m` 降低 **`-18.9 m`**，首次实现跨 CPA 四象限平均 `RMSE < 100 m`）。
-2. **`Q4` 宽带反向跨斜坡突破**：实测 **`62.4 ± 5.7 m MAE`**（低于 `< 85.0 m` 门禁逾 `22 m`，较 `complex_FreqResNet_LD` 的 `97.3 ± 2.2 m` 降低 **`-34.9 m` / `-35.9%`**，并反超原 `Q4` 单项冠军 `aca_ResConformer` 的 `70.0 ± 4.2 m` 达 **`-7.6 m`**）。
-3. **正向与窄带反向稳健性（`Q1 / Q2 / Q3`）**：
-   - `Q1` 窄带正向：`88.8 ± 3.5 m MAE`（较 `complex_FreqResNet_LD` 的 `89.4 m` 提升 **`-0.6 m`**，全局 `RMSE 99.3 ± 2.8 m` 首次在可训练神经网络中跌破百米，去偏 `RMSE 46.4 ± 1.8 m` 较 `LD` 的 `55.2 m` 降低 `-8.8 m`）；
-   - `Q2` 窄带反向：**`109.0 ± 4.4 m MAE ★ (#1)`**（较 `complex_FreqResNet_LD` 的 `128.3 m` 降低 **`-19.3 m`**，全局 `RMSE 118.5 ± 6.5 m ★` 降低 **`-25.3 m`**，彻底打破了 `Q2` 长期停滞在 `128–156 m` 的平台期）；
-   - `Q3` 宽带正向：`76.7 ± 4.0 m MAE`，且取得 **全场最低全局 `RMSE 92.2 ± 3.4 m ★ (#1)`**（较 `complex_FreqResNet_LD` 的 `98.0 m` 降低 **`-5.8 m`**）、全场最低有符号偏差 `Bias -36.2 ± 4.8 m ★` 与全场最低 `P95` 尾部误差 `160.8 ± 5.8 m ★`。
-4. **`Q5` 波束域窄带正向（`RBD S1`）**：实测 **`83.2 ± 5.0 m MAE ★ (#1)`**（低于 `<= 88.0 m` 门禁，较 `complex_FreqResNet_LD` 的 `98.7 ± 3.2 m` 大幅降低 **`-15.5 m`**，同时优于 `complex_FreqResNet` 的 `87.8 ± 7.2 m` 与 `complex_CNN` 的 `88.9 ± 12.2 m`）。
-
----
-
-### 2.2 分象限全指标与径向运动学三区（Near / Mid / Far）机理剖析
-
-为深入检验模型在近场快速几何变化区（`Near < 1.15 km`）、中场过渡区（`Mid 1.15–1.65 km`）与远场斜坡/陆架区（`Far >= 1.65 km`）的误差分布，表 3–7 给出 `Q1–Q5` 五大象限的全指标排行，图 3 展示代表性航迹跟踪与分区 `RMSE` 拆解。
 
 **表 3：`Q1` 窄带导频正向（`SCM S1 before -> after`，`100% = 640` 训练窗）全指标与运动学分区评测表**
 
@@ -179,7 +94,7 @@ $$
 | `LFDMFP` | 1 | — | **323.0** | 349.7 | 137.1 | +321.7 | 23.19 | 452.4 | 288.8 | 332.4 | 428.8 | `9288163a` |
 | `Bartlett_MFP` | 1 | — | **338.7** | 354.0 | 103.1 | +338.7 | 24.63 | 458.3 | 288.9 | 339.8 | 433.7 | `68c716de` |
 
-**表 5：`Q3` 宽带连续谱正向（`SCM mel-64 W9 before -> after`，`100% = 528` 训练窗）全指标与运动学分区评测表**
+**表 5：`Q3` 宽带连续谱正向（`SCM mel-64 W9 before -> after`，`100% = 560` 训练窗）全指标与运动学分区评测表**
 
 | 模型 | 种子数 | 最优验证 RMSE | 测试 MAE | 测试 RMSE | 去偏 RMSE | Bias | MAPE (%) | P95 误差 | Near `<1.15km` | Mid `1.15–1.65km` | Far `>=1.65km` | Run IDs |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
@@ -227,52 +142,17 @@ $$
 | `aca_ResConformer` | 3 | 33.9 ± 5.9 | **128.9 ± 8.0** | 190.7 ± 8.3 | 144.5 ± 13.7 | -123.9 ± 10.1 | 8.38 ± 0.63 | 425.9 ± 54.6 | 71.7 ± 7.9 | 129.0 ± 13.8 | 298.8 ± 21.4 | `49456ac8`, `d3d48f58`, `18f91fd8` |
 | `LFDMFP` | 1 | — | **352.7** | 442.3 | 413.6 | +156.8 | 25.72 | 1062.2 | 379.5 | 248.2 | 632.0 | `b40f02dd` |
 
-![图 3：跨 CPA 轨迹跟踪与运动学三区误差修复](figures/small-sample-trajectories-q4-q5.png)
-*图 3（报告图件 3）：跨 CPA 距离跟踪轨迹与径向运动学分区（Near / Mid / Far）误差修复实证。(a) `Q4` 宽带反向（`after -> before`）：`complex_FreqConformer_LD` 显著修复了 `2725–2930 s` 远场斜坡段（粉红阴影区，`> 1.65 km`）的边界斜率压缩；(b) `Q5` 波束域窄带正向（`RBD S1`）：自适应混合读出消除软标签负偏置下沉；(c) `Q2` 在 4 倍标签抽稀（`25% = 141` 窗，`4.0 s` 步长）下的反向轨迹跟踪；(d) `Q2 / Q4 / Q5` 的 Near / Mid / Far 分段 `RMSE` 消融对比。*
-
-从表 3–7 与图 3 可提炼出三项关键的物理机制结论：
-1. **证实假设 H1（纯损失组合的增益边界）**：对比 `complex_FreqResNet_LD` 与 `complex_FreqResNet_LD_MTCL`，引入 $\mathbb{S}^{63}$ 连续距离对比正则后，`Q4` 宽带反向 `MAE` 从 `97.3 ± 2.2 m` 降至 `90.5 ± 5.3 m`（`-6.8 m`，其中 `Near RMSE` 从 `121.8 m` 降至 `112.5 m`、`Mid RMSE` 从 `60.4 m` 降至 `41.8 m ★`），`Q3` 全局 `RMSE` 从 `98.0 m` 降至 `96.1 m`；但 `Q4` 远场斜坡区 `Far RMSE` 仍高达 `161.4 m`（`LD` 为 `153.9 m`），`Q2` 维持在 `128.3 m`。这证明**只要编码器末端执行 `(1,1)` 全频池化且未修复跨侧模态对比度衰减，仅靠输出端与嵌入端损失叠加无法根除远场边界压缩**。
-2. **证实假设 H2（`Q4` 远场斜坡与 `Q2` 近场反向截距的协同修复）**：如图 3(a) 与图 3(d) 所示，`complex_FreqConformer_LD` 在 `Q4` 上将 `Near / Mid / Far RMSE` 同步压降至 **`82.8 / 49.4 / 93.0 m`**（较 `complex_FreqResNet_LD` 的 `121.8 / 60.4 / 153.9 m` 分别降低 **`-39.0 / -11.0 / -60.9 m`**）；在 `Q2` 上将 `Near RMSE` 从 `184.2 m` 大幅压降至 **`125.7 m`（`-58.5 m`）**，全局 `P95` 误差从 `249.5 m` 压降至 **`171.8 m`（`-77.7 m`）**。
-3. **`Q3` 远场尾部误差截断**：在宽带正向 `Q3` 上，尽管 `complex_FreqConformer_LD` 的 `MAE`（`76.7 m`）较 `complex_FreqResNet_LD`（`70.9 m`）高 `5.8 m`，但其远场 `Far RMSE` 从 `139.2 m` 骤降至 **`74.9 m`（削减 `46.2%`）**，`P95` 误差从 `214.8 m` 降至 **`160.8 m`**，因而夺得 `Q3` **全场最低全局 `RMSE 92.2 ± 3.4 m ★`**。
-
----
-
-## 三、Batch 2：零重生成保端点训练子集抽稀与 `Q1–Q5` 小样本退化曲线
-
-### 3.1 零重生成保端点均匀抽稀协议契约
-
-在真实海试作业中，高密度声学时间窗或高精度 GPS 配合真值往往受限于水下信标间隔、欠采样标注或边缘端存储预算。为在不重新生成任何 HDF5 数据集、不污染 `periodic_blocked` 验证隔离带（`val_gap_s = T_eff`）与跨 CPA 测试集的前提下，严格量化样本稀疏度对各方法范式的影响，我们在 [`scripts/network_training/common/h5_utils.py:subsample_train_bundle`](../../scripts/network_training/common/h5_utils.py) 中实现了**保端点均匀训练子集抽稀算子**：
-
-给定原始有序训练窗口索引序列 $\mathcal{I}_{\text{train}} = (i_0, i_1, \dots, i_{N-1})$ 与正整数抽稀步长 $s \in \{1, 2, 4, 8\}$（CLI 参数 `--train-subsample-stride` / `--reference-subsample-stride`，TOML 键 `[training].train_subsample_stride`）：
-
-$$
-\mathcal{I}_{\text{sub}}(s) = \{ i_{k \cdot s} \mid 0 \le k \cdot s < N \} \cup \{ i_{N-1} \}
-$$
-
-该算子满足四项严格不变量（由 [`test_network_contracts.py`](../../scripts/network_training/neural/tests/test_network_contracts.py)、[`test_grnn_contracts.py`](../../scripts/network_training/grnn/tests/test_grnn_contracts.py) 与 [`test_selected_worker.py`](../../scripts/remote_workflow/tests/test_selected_worker.py) 单元测试强制保障）：
-1. **距离标尺与动态范围零漂移**：首尾端点 $i_0$ 与 $i_{N-1}$ 恒被保留，确保距离归一化常数 $(r_{\min}, r_{\max})$ 与高斯软标签锚点区间 $[a_1, a_K]$ 在 `100% / 50% / 25% / 12.5%` 四档密度下**逐比特完全一致**，彻底剥离了“样本减少”与“距离标尺收缩”的混杂效应；
-2. **验证集与测试集恒定不变**：`val_dataset`（`160` 或 `140` 窗）与 `test.h5`（`700` 或 `800` 窗）完全不受抽稀影响，所有模型在同一密度档位共享同一份验证早停基准；
-3. **跨模型族同索引对齐**：神经网络 `train_dataset` 与 `GRNN` 参考库 `X_ref / y_ref` 100% 走同一套 `subsample_train_bundle` 切分，确保参数化深度网络与非参核回归在同一批训练样本上公平竞技；
-4. **审计可溯源**：`train_summary_*.json`、`test_metrics_*.json` 与 `grnn_reference_*.h5` 完整持久化 `train_subsample_stride`、`train_size_before_subsample` 与 `train_size`（在 [`scripts/remote_workflow/presets/small_sample_generalization/protocols/`](../../scripts/remote_workflow/presets/small_sample_generalization/protocols/) 下沉淀了 `Q1–Q5 × 3 strides × 3 seeds` 共 15 份纯协议 TOML）。
-
----
-
-### 3.2 四档样本规模（`100% -> 50% -> 25% -> 12.5%`）跨五象限实测结果
-
-![图 2：全五象限小样本泛化退化曲线](figures/small-sample-degradation-q1-q5.png)
-*图 4（报告图件 2）：SwellEx-96 Event S5 在 `Q1–Q5` 五大象限下的四档样本密度（`100% -> 50% -> 25% -> 12.5%`，对应 `stride = 1, 2, 4, 8` 及有效标签间隔 `1.0 s -> 2.0 s -> 4.0 s -> 8.0 s`）泛化退化曲线（3 随机种子均值 ± 1 SD 阴影带；`GRNN` 为确定性核回归）。(a)–(e) `Q1–Q5` 单象限退化曲线；(f) 五象限（`Q1–Q5`）综合平均测试 `MAE` 随样本规模的变化轨迹。*
-
 **表 8：五象限（`Q1–Q5`）综合平均测试 MAE 与窄带三象限（`Q1/Q2/Q5`）平均测试 MAE 随样本规模的演进汇总表（单位：`m`）**
 
-| 模型架构 | `100%` (`stride=1`, `1.0 s`) 五象限均 MAE | `50%` (`stride=2`, `2.0 s`) 五象限均 MAE | `25%` (`stride=4`, `4.0 s`) 五象限均 MAE | `12.5%` (`stride=8`, `8.0 s`) 五象限均 MAE | `100%` 窄带 (`Q1/Q2/Q5`) 均 MAE | `50%` 窄带 (`Q1/Q2/Q5`) 均 MAE | `25%` 窄带 (`Q1/Q2/Q5`) 均 MAE | 适用样本密度体制 |
-|---|---:|---:|---:|---:|---:|---:|---:|---|
-| **`complex_FreqConformer_LD`** | **84.0 ★ (#1)** | **95.8 ★ (#1)** | 116.8 | 176.9 | **93.7 ★ (#1)** | **95.4 ★ (#1)** | **107.1 ★ (#1)** | **`100%–50%` 全场景冠军；`25%` 窄带冠军** |
-| **`complex_FreqResNet_LD_MTCL`** | 96.0 (#2) | 103.8 | 127.0 | 192.5 | 106.2 | 103.4 | 122.7 | `100%` 全量数据基准（受小样本批对比限制） |
-| `complex_FreqResNet_LD` | 96.9 (#3) | 101.9 (#2) | 115.2 (#2) | 151.3 | 105.5 | 103.7 | 108.8 | `100%–25%` 均衡稳健基线 |
-| `complex_FreqResNet` | 103.7 | 104.2 | **106.7 ★ (#1)** | **112.5 ★ (#1)** | 103.1 | 104.6 | **107.0 ★ (#1)** | **`25%–12.5%` 稀疏/极稀疏全局首选** |
-| `aca_ResConformer` | 120.5 | 117.8 | 120.6 | 124.7 (#2) | 132.2 | 124.2 | 128.8 | **`Q4` 宽带反向跨斜坡全密度冠军 (`62–82 m`)** |
-| `niu_Classifier` | 116.9 | 119.2 | 132.0 | 153.3 | 138.8 | 135.1 | 137.2 | 宽带正向高密度对照 |
-| `GRNN` | 127.0 | 135.3 | 134.0 | 131.1 (#3) | 151.9 | 150.3 | 148.3 | **零训练极速基线；`12.5%` 宽带极稀疏稳健锚点** |
+| 模型架构 | `100%` (`stride=1`, `1.0 s`) 五象限均 MAE | `50%` (`stride=2`, `2.0 s`) 五象限均 MAE | `25%` (`stride=4`, `4.0 s`) 五象限均 MAE | `12.5%` (`stride=8`, `8.0 s`) 五象限均 MAE | `100%` 窄带 (`Q1/Q2/Q5`) 均 MAE | `50%` 窄带 (`Q1/Q2/Q5`) 均 MAE | `25%` 窄带 (`Q1/Q2/Q5`) 均 MAE |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **`complex_FreqConformer_LD`** | **84.0 ★ (#1)** | **95.8 ★ (#1)** | 116.8 | 176.9 | **93.7 ★ (#1)** | **95.4 ★ (#1)** | **107.1 ★ (#1)** |
+| **`complex_FreqResNet_LD_MTCL`** | 96.0 (#2) | 103.8 | 127.0 | 192.5 | 106.2 | 103.4 | 122.7 |
+| `complex_FreqResNet_LD` | 96.9 (#3) | 101.9 (#2) | 115.2 (#2) | 151.3 | 105.5 | 103.7 | 108.8 |
+| `complex_FreqResNet` | 103.7 | 104.2 | **106.7 ★ (#1)** | **112.5 ★ (#1)** | 103.1 | 104.6 | **107.0 ★ (#1)** |
+| `aca_ResConformer` | 120.5 | 117.8 | 120.6 | 124.7 (#2) | 132.2 | 124.2 | 128.8 |
+| `niu_Classifier` | 116.9 | 119.2 | 132.0 | 153.3 | 138.8 | 135.1 | 137.2 |
+| `GRNN` | 127.0 | 135.3 | 134.0 | 131.1 (#3) | 151.9 | 150.3 | 148.3 |
 
 **表 9：`Q1` 窄带导频正向（`SCM S1 before -> after`）四档样本密度（`640 -> 321 -> 161 -> 81` 窗）退化明细表**
 
@@ -298,9 +178,11 @@ $$
 | `niu_Classifier` | 144.3 ± 1.6 | 143.2 ± 3.3 | 149.6 ± 5.3 | 159.5 ± 4.3 | +5.3 | +15.2 | `d170ae45/cdceb6ef/2c5fe676; fff12e29/17fbe67b/e6ef30f4; 44cc0f59/c8524cfe/4b00b67a` |
 | `GRNN` | 151.0 | 148.3 | 147.8 | 147.9 | -3.2 | **-3.1** | `d170ae45; fff12e29; 44cc0f59` |
 
-**表 11：`Q3` 宽带连续谱正向（`SCM mel-64 W9 before -> after`）四档样本密度（`528 -> 265 -> 133 -> 67` 窗）退化明细表**
+**表 11：`Q3` 宽带连续谱正向（`SCM mel-64 W9 before -> after`）四档样本密度（`560 -> 281 -> 141 -> 71` 窗）退化明细表**
 
-| 模型 | `100%` (`528` 窗) MAE | `50%` (`265` 窗) MAE | `25%` (`133` 窗) MAE | `12.5%` (`67` 窗) MAE | `25% vs 100%` $\Delta$MAE | `12.5% vs 100%` $\Delta$MAE | `50% / 25% / 12.5%` Run IDs |
+**预算说明：本表窗数仅为神经网络实际拟合预算。旧GRNN的50%/25%/12.5%参考数为401/201/101，不能按表头281/141/71理解为同预算比较。**
+
+| 模型 | `100%` (`560` 神经训练窗) MAE | `50%` (`281` 神经训练窗) MAE | `25%` (`141` 神经训练窗) MAE | `12.5%` (`71` 神经训练窗) MAE | `25% vs 100%` $\Delta$MAE | `12.5% vs 100%` $\Delta$MAE | `50% / 25% / 12.5%` Run IDs |
 |---|---:|---:|---:|---:|---:|---:|---|
 | **`complex_FreqConformer_LD`** | 76.7 ± 4.0 | 90.1 ± 4.1 | 103.7 ± 4.7 | 186.2 ± 40.5 | +27.0 | +109.5 | `7a60af7b/a4eb0ba4/a24283f0; b0117d08/22e44f13/01330726; 50c0803f/8adbd5b8/d2ce5a26` |
 | **`complex_FreqResNet_LD_MTCL`** | 71.1 ± 5.0 | 90.7 ± 2.2 | 103.3 ± 3.4 | 172.7 ± 36.4 | +32.2 | +101.6 | `7a60af7b/a4eb0ba4/a24283f0; b0117d08/22e44f13/01330726; 50c0803f/8adbd5b8/d2ce5a26` |
@@ -335,64 +217,27 @@ $$
 | `niu_Classifier` | 116.5 ± 2.9 | 113.3 ± 1.9 | 120.3 ± 4.7 | 145.1 ± 1.5 | +3.8 | +28.6 | `acde49b3/5b28a309/7ad964b3; 77afde53/1f128245/dbce834d; 3e1a71e2/6b79e9c7/ba197318` |
 | `GRNN` | 128.1 | 130.8 | 130.2 | 122.8 | +2.2 | **-5.3** | `acde49b3; 77afde53; 3e1a71e2` |
 
----
+## 5. 本轮验证与保留的未完成研究
 
-### 3.3 小样本退化曲线的三体制统计与物理机理分析
+新论文核心路径没有回填上述旧表。[专题02最终59槽远端验收](02-academic-baselines-comparison-report.md#53-正式59槽结果远端验收完成)已PASS，17个有效run、49个神经槽全部记录100 epochs，三条压力LFv1显式superseded；[远端最终验证](../../output/data/topic02-review-20261109/final-59/final-verification.json)及[源码/配置审计](../../output/data/topic02-review-20261109/source-contract-audit-final.json)分别覆盖数值/替代链和元数据合同。它们不使本专题历史run改用新目标或变成原论文复现。
 
-结合表 8–13 与图 4 的跨尺度演化轨迹，我们首次在全五象限上清晰刻画出水声被动测距随标注密度下降的**三大工作体制（Three Sample-Density Regimes）**：
+[六协议parity](../../output/data/topic02-review-20261109/parity-v3-six-protocols-final.json)为PASS/COMPLETE：SCM Q1–Q4及RBD Q5/Q2，train/val分别640/160、560/140、560/160、480/140、640/160、560/140；23个已保存神经/GRNN产物索引与当前bundle、旧/新helper一致，stride1/2/4/8均通过，训练/验证原始时间支持互斥。SCM每份train/test的16个旧数组、RBD每份21个旧数组逐位/SHA一致。RBD Q2历史神经checkpoint为NOT_AVAILABLE，实际依据为旧神经helper对真实旧HDF5的切分；没有将旧legacy GRNN库伪称神经checkpoint。
 
-1. **第一体制：密集与中等采样区（`100% -> 50%`，`stride = 1 -> 2`，`1.0 s -> 2.0 s` 采样，`241–640` 窗）——物理频空融合架构全面占优**
-   - 当抽稀至 `50%` 时，由于相邻时间窗（`2.0 s` 步长，对应声源径向位移仅约 `3.5–5.0 m`）仍远小于软标签高斯核宽 $\sigma_{\text{LD}} = 35\text{ m}$ 与对比正对尺度 $\tau_r = 80\text{ m}$，`complex_FreqConformer_LD` 在 `Q1`（`88.8 -> 88.0 m`）、`Q2`（`109.0 -> 111.2 m ★`）与 `Q5`（`83.2 -> 87.0 m ★`）上几乎**零退化**，并以五象限平均 **`95.8 m MAE`** 稳居全场第一（领先第二名 `complex_FreqResNet_LD` `6.1 m`）。
-   - 这表明在常规 `1.0–2.0 s` 帧移下，相邻窗口存在显著的声场时间相关性，抽稀一半训练样本不仅不会破坏窄带频空干涉学习，甚至在 `Q1` 上因适度去除了相邻窗过拟合而微幅降低 `0.8 m` 误差。
-2. **第二体制：稀疏跟踪区（`25%`，`stride = 4`，`4.0 s` 采样，`121–161` 窗）——窄带导频与宽带连续谱分岔**
-   - 在 `22` 频点窄带工况（`Q1 / Q2 / Q5`，有效训练窗 `141–161` 个）下，`complex_FreqConformer_LD` 凭借 $c_{\text{coh}}$ 自适应混合读出（保留 `65%` 线性锚点分支）继续包揽 `Q2`（**`130.3 ± 7.0 m ★`**）与 `Q5`（**`93.5 ± 3.0 m ★`**）双冠，并在 `Q1`（`97.5 ± 5.2 m`）维持百米内精度，窄带三象限平均 `MAE` 达 **`107.1 m`**（与标量 `complex_FreqResNet` 的 `107.0 m` 并列全场最高，优于 `complex_FreqResNet_LD` 的 `108.8 m` 与 `complex_FreqResNet_LD_MTCL` 的 `122.7 m`）。
-   - 在 `64` 频点宽带工况（`Q3 / Q4`，有效训练窗仅 `133 / 121` 个，且 $T_{\text{eff}} = 9.0\text{ s}$ 多快拍在 `4.0 s` 抽稀步长下几乎丧失时间重叠平滑）下，`64` 维频域序列上的自注意力与 $K=64$ 软标签分布开始受到有效独立样本数的制约：此时连续标量回归 [`complex_FreqResNet`](../../scripts/network_training/neural/models/complex_freq_resnet.py) 在 `Q3` 取得 **`75.7 ± 3.6 m ★`**（较 `100%` 甚至提升 `-1.8 m`），而前端将空间对池化压缩、仅在逐频能量-相位流上运行的 [`aca_ResConformer`](../../scripts/network_training/neural/models/aca_res_conformer.py) 在 `Q4` 取得 **`72.9 ± 5.8 m ★`**（较 `100%` 仅退化 `+2.9 m`）。
-3. **第三体制：极稀疏体制转换区（`12.5%`，`stride = 8`，`8.0 s` 采样，`61–81` 窗）——$N_{\text{train}} \approx K = 64$ 锚点覆盖断层与连续标量/核回归的渐近稳健性**
-   - 当训练样本量压缩 8 倍至 **`61–81` 个时间窗**（在 `batch_size = 64` 下每个 epoch 仅含 **`1` 个完整 mini-batch**，整个 `1.9 km` 测距跨度上平均相邻训练样本距离间隔达 **`25–31 m`**）时，实验数据揭示了一个极具物理与统计启发性的现象：**所有依赖 $K=64$ 离散距离桶软标签（`LD`）或批内连续距离对比学习（`MTCL`）的模型在宽带 `Q3/Q4` 与反向 `Q2` 上均出现陡峭退化**（例如 `Q4` 上 `niu_Classifier` 退化至 `193.1 m`、`complex_FreqResNet_LD` 退化至 `230.6 m`、`complex_FreqResNet_LD_MTCL` 退化至 `275.2 m`、`complex_FreqConformer_LD` 退化至 `285.1 m`）。
-   - **定量成因剖析**：
-     1. **软标签锚点饥饿（Anchor Starvation）**：$K=64$ 个均匀距离桶间距约 `30 m`，当 $N_{\text{train}} = 61$（`Q4`）时，平均每个分类桶仅分到 `0.95` 个训练样本；特别在远场与近场减速段之外的高速航行段，大量距离桶出现“零样本覆盖空洞”，导致 Softmax 概率分布在跨侧外推时塌陷至高密度近场锚点。
-     2. **批内对比正样本对枯竭（Positive-Pair Depletion）**：`MTCL` 的高斯距离亲和核 $w_{ij} = \exp(-|r_i - r_j| / \tau_r)$（$\tau_r = 80\text{ m}$）依赖同一 batch 内存在充足的近邻距离样本对；当 `61` 个样本稀疏散布于 `1.9 km` 航迹上时，随机子批内的有效近邻正样本对密度下降 8 倍，对比排斥力反而将特征流形撕裂为孤立团块（因此 `complex_FreqResNet_LD_MTCL` 在 `12.5%` 下的五象限均 `MAE 192.5 m` 显著劣于无 `MTCL` 的 `complex_FreqResNet_LD` `151.3 m`）。
-     3. **相干混合读出对 `Q5` 的保护效应**：值得注意的是，在 `Q5`（`RBD`）上，由于 `complex_FreqConformer_LD` 的混合读出自动将线性锚点分支权重设为 `65%`、KL 权重降至 `0.025`，其在 `12.5%` 极稀疏（`81` 窗）下仍保持 **`103.1 ± 3.0 m MAE`**（较 `complex_FreqResNet_LD` 的 `127.8 m` 和 `complex_FreqResNet_LD_MTCL` 的 `155.0 m` 分别领先 **`-24.7 m`** 与 **`-51.9 m`**），反证了线性连续回归锚点在极稀疏区对抗锚点断层的关键作用。
-   - **极稀疏区的稳健胜出者**：直接优化单输出连续 Huber 回归的 [`complex_FreqResNet`](../../scripts/network_training/neural/models/complex_freq_resnet.py) 在 `12.5%` 下夺得 `Q1`（**`94.4 m ★`**）、`Q2`（**`146.5 m ★`**）、`Q3`（**`80.1 m ★`**）、`Q5`（**`96.7 m ★`**）四项第一及五象限综合冠军（**`112.5 m ★`**，`100% -> 12.5%` 累计退化仅 `+8.8 m`）；[`aca_ResConformer`](../../scripts/network_training/neural/models/aca_res_conformer.py) 在 `Q4` `61` 窗下仍保持 **`81.9 ± 4.3 m ★`**；而零训练 [`GRNN`](../../scripts/network_training/grnn/model.py) 在 `Q3`（`89.8 m`）、`Q4`（`127.5 m`）与 `Q5`（`122.8 m`）上展现出几乎与样本量无关的平直核内插底线。
+[新增原生输入parity](../../output/data/topic02-review-20261109/new-input-parity-final.json)读取17个run、34份HDF5，SCM四Q的8个train/test组全部20个dataset（含4个native）跨缓存/种子及LF替代run字节一致。RBD四个split组各只有单run，状态明确为 `SINGLE_RUN_NO_CROSS_RUN_COMPARISON`，总体跨run范围仍为 `PARTIAL_SINGLE_RUN_GROUPS`；不能说RBD原生特征跨run验证已完成。上述工作检查规则及输入身份，没有重跑本专题全部种子/抽稀结果。
 
----
+Q3旧神经full与三个抽稀档共20份checkpoint已核实560/281/141/71、验证160，旧GRNN三个参考库401/201/101，见[计数审计](../../output/data/topic02-review-20261109/parity-q3-count-audit.json)。[首次Q3 parity的FAIL](../../output/data/topic02-review-20261109/parity-v2-Q3-initial.json)唯一为错误预期528，原数组和实际560/160索引未变；修正计划后最终parity通过。按表2–13逐表限定指标列提取，107个模型结果行的887个指标单元格与审计前快照字符串完全一致；此口径排除训练计数表头、机制说明、run码与附注，不声称整行字节相同。该文档计数纠错不改变误差指标。复核仅读取两份Markdown文本，[提取脚本](../../output/data/topic02-review-20261109/topic03-historical-metrics-text-check.py)与[逐表计数及PASS结果](../../output/data/topic02-review-20261109/topic03-historical-metrics-text-check.json)记录明确列范围及文本哈希；不读取预测、HDF5或checkpoint，不重算统计。[Q1初轮PARTIAL](../../output/data/topic02-review-20261109/parity-Q1-initial.json)、缺产物负对照及[6项边界检查](../../output/data/topic02-review-20261109/parity-v2-boundary-checks.json)全部保留。
 
-## 四、面向海洋工程部署的方法选型矩阵与演进路线图
+LFDMFP v1短程PASS未验证宽频水柱积分充分性，后续开放GL8 v2按独立同精度门禁完成四Q全网格、build/predict和整run，Q1–Q3三条替代链验收通过；完整范围见[求积审计](02-lfdmfp-quadrature-audit.md)。相邻离散规则成本差界不是连续积分真误差或物理场真实性证明，海试误差不用于反向选择参数。神经网络与GRNN未因求积修复重跑。
 
-### 4.1 按海试工况与标注预算划分的工程选型矩阵
+旧模型出处/机制归因更正有[7文件AST证明](../../output/data/topic02-review-20261109/legacy-model-docstring-proof.json)，当前49项运行时源码为42项raw相同＋7项仅docstring不同且可执行AST一致；最终审计逐run区分这两种快照，不笼统宣称当前49项raw均相同。所有49神经槽100 epochs是元数据验收，不是checkpoint张量逐元素比较。
 
-综合 `Phase R1`（`P0–P4` 11 种基线）与 `Phase R2+`（`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD` 及 `Q1–Q5 × 4` 档样本密度矩阵）的 **199 组远端实测运行记录**，表 14 给出面向不同海洋声学工况与训练样本预算的规范化选型指南：
+专题02的GRNN与MTCL同域消融宏平均差约0.250m，不支持稳定优劣；其LD从头训练、MTCL同域距离配对和ACA输入适配也不能替代论文完整仿真迁移。本专题的物理LD支持诊断、统一CL权重消融和同索引GRNN小样本重跑仍未完成。独立海况/事件、距离外推及完整仿真到实测迁移仍是后续研究，不因当前59槽PASS而视为已验证。
 
-**表 14：SwellEx-96 被动测距模型工程选型矩阵（按波导工况 × 训练样本规模分层）**
+原Q1–Q3混合多面板含superseded LFv1，不作为全部当前方法图；Q4首次v2六面板[视觉QA](../../output/data/topic02-review-20261109/visual-qa-Q4.json)已通过。其余5组重导的range-time PDF已[逐一视觉QA通过](../../output/data/topic02-review-20261109/visual-qa-title-wrap.json)，[41项回归](../../output/data/topic02-review-20261109/title-wrap-tests.log)亦通过；只对这5份range-time验收，不把所有新PDF或旧标题裁切图都记为目视通过。[5组新旧metrics.csv字节一致](../../output/data/topic02-review-20261109/title-wrap-metrics-byte-parity.json)PASS，本地仅比较字节；本专题历史图件身份不变。
 
-| 海洋声学与阵列工况 | 标注预算：`100%–50%` 常规采样（`1.0–2.0 s` 步长，$N_{\text{train}} \ge 240$） | 标注预算：`25%` 稀疏标注（`4.0 s` 步长，$N_{\text{train}} \in [120, 165]$） | 标注预算：`12.5%` 极稀疏标注（`8.0 s` 步长，$N_{\text{train}} \in [60, 85]$） | 零训练历史样本 / 冷启动应急部署 |
-|---|---|---|---|---|
-| **全工况综合默认首选（`Q1–Q5` 全象限均衡）** | **`complex_FreqConformer_LD`**（五象限均 `84.0 / 95.8 m`，四象限均 `84.2 m`，`174.6k` 参数） | **`complex_FreqResNet`**（五象限均 `106.7 m`）或 **`complex_FreqResNet_LD`**（`115.2 m`） | **`complex_FreqResNet`**（五象限均 `112.5 m`，极稀疏最稳） | `Bartlett_MFP`（已知导频） / `GRNN`（极少量标定锚点） |
-| **窄带已知导频正向（`Q1`，平底陆架）** | **`mtcl_Net`**（`84.0 m MAE`）或 **`complex_FreqConformer_LD`**（`88.8 m MAE`，最低神经 `RMSE 99.3 m`） | **`complex_FreqResNet`**（`89.3 m`）或 **`complex_FreqResNet_LD`**（`94.3 m`） | **`complex_FreqResNet`**（`94.4 m`） | **`LFDMFP`**（`89.6 m MAE / 95.7 m RMSE`） |
-| **窄带已知导频反向跨斜坡（`Q2`，水深失配）** | **`complex_FreqConformer_LD`**（`109.0 / 111.2 m MAE`，全场唯一破 `110 m`） | **`complex_FreqConformer_LD`**（`130.3 m ★`）或 `complex_FreqResNet_LD`（`133.3 m`） | **`complex_FreqResNet`**（`146.5 m ★`）或 `GRNN`（`147.9 m`） | 禁用纯平面拷贝场（水深失配 `>320 m`），优先小样本 `GRNN` |
-| **宽带未知源正向（`Q3`，连续辐射谱 `mel-64`）** | **`complex_FreqResNet_LD`**（`70.9 m MAE`）或 **`complex_FreqConformer_LD`**（最低 `RMSE 92.2 m`） | **`complex_FreqResNet`**（`75.7 m ★`）或 `niu_Classifier` / `LD` | **`complex_FreqResNet`**（`80.1 m ★`）或 **`GRNN`**（`89.8 m`） | **`GRNN`**（仅需 60 个标定窗即达 `89.8 m`，推理 `3.6 s`） |
-| **宽带未知源反向跨斜坡（`Q4`，大动态范围外推）** | **`complex_FreqConformer_LD`**（`62.4 m MAE / 76.9 m RMSE ★`）或 `aca_ResConformer`（`70.0 m`） | **`aca_ResConformer`**（`72.9 m ★`）或 `GRNN`（`128.5 m`） | **`aca_ResConformer`**（`81.9 m ★`）或 `GRNN`（`127.5 m`） | **`GRNN`**（`127.5 m`，零梯度优化） |
-| **低维波束域前端（`Q5`，`RBD` 21 波束）** | **`complex_FreqConformer_LD`**（`83.2 / 87.0 m MAE ★`） | **`complex_FreqConformer_LD`**（`93.5 m ★`）或 `complex_FreqResNet`（`93.9 m`） | **`complex_FreqResNet`**（`96.7 m ★`）或 `complex_FreqConformer_LD`（`103.1 m`） | **`Bartlett_MFP`**（`96.7 m MAE`） |
+## 附录：历史远端运行索引
 
----
-
-### 4.2 下一阶段（`Phase R2.5 / R3`）技术演进路线
-
-基于本报告实证揭示的**“高密度下软标签 + 频空 Conformer 拔高上限、极稀疏下连续标量锚点保障下限”**规律，后续研发无需再盲目堆叠网络层数，而应聚焦以下三项高确定性方向：
-
-1. **样本规模感知的自适应软标签桶数与混合读出调度（Scale-Aware Adaptive $K(N_{\text{train}})$ & Readout Gating）**：
-   - 本次实验定量证明：`complex_FreqConformer_LD` 在 `12.5%` 宽带下的退化并非源于编码器过拟合，而是因为 $c_{\text{coh}} \approx 0.97$ 将读出权重 $w_{\text{LD}}$ 推高至 `98%`，而 $N_{\text{train}} = 61$ 无法填满固定的 $K=64$ 个距离桶。
-   - 仅需将软标签有效权重拓展为样本规模与相干度的联合函数 $w_{\text{LD}}(c_{\text{coh}}, N_{\text{train}}) = w_{\text{LD}}(c_{\text{coh}}) \cdot \min(1, N_{\text{train}} / N_0)$（例如 $N_0 = 240$），即可在 `100%–50%` 保持 `84.0 m` 峰值精度的同时，在 `25%–12.5%` 平滑退化为连续线性读出（如 `Q5` 上 `w_LD = 0.35` 已实证在 `12.5%` 下取得 `103.1 m`）。
-2. **简正波物理拷贝场引导的半监督伪标签自举（Physics-Guided Pseudo-Labeling for Sparse Regimes）**：
-   - 在仅有 `12.5%`（`8.0 s` 间隔）真实标签的航迹上，未标注的 `87.5%` 中间时间窗仍具有连续变化的声场干涉条纹；利用波导不变条纹群延时关系 $\Delta r / r \approx \beta (\Delta f / f)$ 在已标注锚点之间执行物理约束内插，可零成本恢复等效 `100%` 训练密度。
-3. **倾斜海底绝热简正波与阵列倾角联合反演（Range-Dependent Adiabatic Mode Calibration）**：
-   - 将图 1(a) 中通过统计对比度比率 $r = \sigma/\mu$ 隐式补偿的 `1°` 阵列倾角与跨侧水深斜率，显式参数化为 [`scripts/network_training/mfp/`](../../scripts/network_training/mfp/) 中的 `2D` 距離相关绝热简正波相位修正算子，从物理源头消除跨 CPA 正反向有符号截距偏置（`±88 m`）。
-
----
-
-## 附录：Phase R2+ 远端 `haiqin` 实验运行全量溯源索引
-
-本阶段全部实验均在远端 GPU 主机 `haiqin`（NVIDIA RTX A6000，冻结 `uv` 环境）上通过 `./scripts/run.sh base_pack` 标准入口执行，共计 **1 组 Quick 门禁校验 + 30 组 Batch 1 运行 + 45 组 Batch 2 小样本抽稀运行（合计 76 组新增远端运行，包含 456 条规范化模型-种子评测记录）**，本地交付目录位于 `output/data/<run_id>/`。
+以下PASS是历史源码快照的状态，包含历史Quick Gate `7ccdaa87`；不能用作本轮修改的验证结果。缩写run需与实际交付目录和模型artifact共同解析，同一多模型运行可对应多个表行。
 
 ### A.1 远端验证门禁与 Batch 1（`100%` 训练窗，`Q1–Q5 × 3 Seeds`）运行索引
 
@@ -417,7 +262,7 @@ $$
 
 ### A.2 Batch 2（`50% / 25% / 12.5%` 保端点训练子集抽稀，`Q1–Q5 × 3 Strides × 3 Seeds`）运行索引
 
-| 象限与通道 | 抽稀比例与步长 | 有效训练窗数 | 协议文件前缀（`presets/small_sample_generalization/protocols/`） | 3 种子 `{2026, 2027, 2028}` 远端 `<run_id>` 短码 | 状态 |
+| 象限与通道 | 抽稀比例与步长 | 有效神经训练窗数 | 协议文件前缀（`presets/small_sample_generalization/protocols/`） | 3 种子 `{2026, 2027, 2028}` 远端 `<run_id>` 短码 | 状态 |
 |---|---|---:|---|---|---|
 | **`Q1` (`SCM`)** | `50%` (`stride=2`) | `321 / 640` | `q1_s1_before_sub50_s{2026,2027,2028}.toml` | `d633deb3`, `e3e8789e`, `c9f0f61d` | `PASS` |
 | **`Q1` (`SCM`)** | `25%` (`stride=4`) | `161 / 640` | `q1_s1_before_sub25_s{2026,2027,2028}.toml` | `98ac235b`, `2248cc1d`, `610e009a` | `PASS` |
@@ -425,12 +270,12 @@ $$
 | **`Q2` (`SCM`)** | `50%` (`stride=2`) | `281 / 560` | `q2_s1_after_sub50_s{2026,2027,2028}.toml` | `d170ae45`, `cdceb6ef`, `2c5fe676` | `PASS` |
 | **`Q2` (`SCM`)** | `25%` (`stride=4`) | `141 / 560` | `q2_s1_after_sub25_s{2026,2027,2028}.toml` | `fff12e29`, `17fbe67b`, `e6ef30f4` | `PASS` |
 | **`Q2` (`SCM`)** | `12.5%` (`stride=8`) | `71 / 560` | `q2_s1_after_sub12p5_s{2026,2027,2028}.toml` | `44cc0f59`, `c8524cfe`, `4b00b67a` | `PASS` |
-| **`Q3` (`SCM`)** | `50%` (`stride=2`) | `265 / 528` | `q3_mel64_w9_before_sub50_s{2026,2027,2028}.toml` | `7a60af7b`, `a4eb0ba4`, `a24283f0` | `PASS` |
-| **`Q3` (`SCM`)** | `25%` (`stride=4`) | `133 / 528` | `q3_mel64_w9_before_sub25_s{2026,2027,2028}.toml` | `b0117d08`, `22e44f13`, `01330726` | `PASS` |
-| **`Q3` (`SCM`)** | `12.5%` (`stride=8`) | `67 / 528` | `q3_mel64_w9_before_sub12p5_s{2026,2027,2028}.toml` | `50c0803f`, `8adbd5b8`, `d2ce5a26` | `PASS` |
+| **`Q3` (`SCM`)** | `50%` (`stride=2`) | `281 / 560` | `q3_mel64_w9_before_sub50_s{2026,2027,2028}.toml` | `7a60af7b`, `a4eb0ba4`, `a24283f0` | `PASS` |
+| **`Q3` (`SCM`)** | `25%` (`stride=4`) | `141 / 560` | `q3_mel64_w9_before_sub25_s{2026,2027,2028}.toml` | `b0117d08`, `22e44f13`, `01330726` | `PASS` |
+| **`Q3` (`SCM`)** | `12.5%` (`stride=8`) | `71 / 560` | `q3_mel64_w9_before_sub12p5_s{2026,2027,2028}.toml` | `50c0803f`, `8adbd5b8`, `d2ce5a26` | `PASS` |
 | **`Q4` (`SCM`)** | `50%` (`stride=2`) | `241 / 480` | `q4_mel64_w9_after_sub50_s{2026,2027,2028}.toml` | `1aa9169a`, `8833b416`, `7cc941b0` | `PASS` |
 | **`Q4` (`SCM`)** | `25%` (`stride=4`) | `121 / 480` | `q4_mel64_w9_after_sub25_s{2026,2027,2028}.toml` | `12c6354b`, `b6a6838b`, `4ddf4cd7` | `PASS` |
 | **`Q4` (`SCM`)** | `12.5%` (`stride=8`) | `61 / 480` | `q4_mel64_w9_after_sub12p5_s{2026,2027,2028}.toml` | `75b9d116`, `ce6cfc8e`, `8513f76b` | `PASS` |
-| **`Q5` (`RBD`)** | `50%` (`stride=2`) | `321 / 640` | `q5_rbd_s1_before_sub50_s{2026,2027,2028}.toml` | `acde49b3`, `5b28a309`, `7ad964b3` | `PASS` |
-| **`Q5` (`RBD`)** | `25%` (`stride=4`) | `161 / 640` | `q5_rbd_s1_before_sub25_s{2026,2027,2028}.toml` | `77afde53`, `1f128245`, `dbce834d` | `PASS` |
-| **`Q5` (`RBD`)** | `12.5%` (`stride=8`) | `81 / 640` | `q5_rbd_s1_before_sub12p5_s{2026,2027,2028}.toml` | `3e1a71e2`, `6b79e9c7`, `ba197318` | `PASS` |
+| **`Q5` (`RBD`)** | `50%` (`stride=2`) | `321 / 640` | `q1_s1_before_sub50_s{2026,2027,2028}.toml` | `acde49b3`, `5b28a309`, `7ad964b3` | `PASS` |
+| **`Q5` (`RBD`)** | `25%` (`stride=4`) | `161 / 640` | `q1_s1_before_sub25_s{2026,2027,2028}.toml` | `77afde53`, `1f128245`, `dbce834d` | `PASS` |
+| **`Q5` (`RBD`)** | `12.5%` (`stride=8`) | `81 / 640` | `q1_s1_before_sub12p5_s{2026,2027,2028}.toml` | `3e1a71e2`, `6b79e9c7`, `ba197318` | `PASS` |

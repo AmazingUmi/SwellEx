@@ -1,6 +1,6 @@
 # 归档代码与实验索引（archive）
 
-2026-11-05 项目整理说明：当时活动范围收缩为 `base_pack`（**RBD、SCM** 两种特征，后续在 `base_pack` 下扩展至 11 种架构 / 22 个模型槽位，见 [`doc/project-progress.md`](../doc/project-progress.md)）。早期退役实验的代码、文档、Notebook 与已运行结果统一归档于本目录，原样保留不删除。
+2026-11-05 项目整理说明：当时活动范围收缩为 `base_pack`（**RBD、SCM** 两种特征；此处记录整理时历史范围，现行默认13架构/26槽、含显式启用项17架构/31槽，见 [`doc/project-progress.md`](../doc/project-progress.md)）。早期退役实验的代码、文档、Notebook 与已运行结果统一归档于本目录，原样保留不删除。
 
 整理前基线：Git `HEAD` = `a9fd89f`（工作区另有未提交的 Notebook 改动，已原样备份在 `source/notebooks/`）。如需完整还原旧状态，可执行 `git show a9fd89f:<path>` 提取共享文件的整理前版本。
 
@@ -16,6 +16,7 @@
 | `source/doc/` | 退役实验包文档：`joint-feature-pack.md`、`data-scale-pack.md`、`moe-data-scale.md`、`moe-learn.md`、`joint-features.md`、`matrix-studies.md` | 跟踪 |
 | `source/notebooks/` | 整理前的两个 Colab Notebook 快照 | 跟踪 |
 | `source/AGENTS.pre-cleanup.md` | 整理前的 `AGENTS.md`（含 data-scale / MoE / MoE_learn 架构契约） | 跟踪 |
+| `source/topic02-pre-audit/` | [专题02复核前源码与报告快照](source/topic02-pre-audit/README.md)，保留旧Niu/GRNN/LFDMFP实现与02/03报告，供方法归因及审计；不可从活动代码导入 | 跟踪 |
 | `output/` | 已退役实验的运行结果，见 [`output/README.md`](output/README.md) | 仅跟踪该索引，大文件不入 Git |
 
 ## 活动代码重构演进记录

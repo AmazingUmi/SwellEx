@@ -48,6 +48,7 @@ DATASET_DEFAULTS = {
     "gap_s": 15.0,
     "test_step_s": None,
     "manual_dataset_variant_tag": "",
+    "supplemental_features": [],
 }
 RBD_DEFAULTS = {
     "beam_selection": "best",
@@ -122,6 +123,12 @@ def validate_generation_tables(
     d = copy.deepcopy(DATASET_DEFAULTS) | copy.deepcopy(dataset)
     r = copy.deepcopy(RBD_DEFAULTS) | copy.deepcopy(rbd)
     s = copy.deepcopy(SCM_DEFAULTS) | copy.deepcopy(scm)
+
+    supplemental = d["supplemental_features"]
+    if (not isinstance(supplemental, list)
+            or any(not isinstance(value, str) or value not in {"pressure", "aca"} for value in supplemental)
+            or len(set(supplemental)) != len(supplemental)):
+        raise ValueError("supplemental_features must be a unique list drawn from pressure, aca")
 
     if not isinstance(d["event_name"], str) or not re.fullmatch(r"S\d+", d["event_name"]):
         raise ValueError("event_name must match S followed by digits")

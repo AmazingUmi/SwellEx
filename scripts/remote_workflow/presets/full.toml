@@ -58,6 +58,7 @@ gap_s = 15.0
 # Use 0.0 to inherit the effective feature window step on the test split.
 test_step_s = 1.0
 manual_dataset_variant_tag = ""
+supplemental_features = ["pressure"] # LFDMFP requires synchronous raw complex pressure.
 
 [dataset.frequency_selection_config]
 mel_num_bins = 64

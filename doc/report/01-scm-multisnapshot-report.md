@@ -197,13 +197,13 @@ Stage 4 揭示了三个关键声学与模型规律：
 
 检查 [`ComplexRangeCNN`](../../scripts/network_training/neural/models/complex_cnn.py#L75-L100) 可见，模型对 `SCM` 输入 `[batch, 2, 231, 64]` 经 4 个 `ComplexConvBlock` 下采样至 `[58, 4]` 后，在 [`forward`](../../scripts/network_training/neural/models/complex_cnn.py#L96-L100) 中取模值 `mag = sqrt(zr^2 + zi^2 + 1e-8)` 并通过 [`__init__`](../../scripts/network_training/neural/models/complex_cnn.py#L87) 定义的 **`nn.AdaptiveAvgPool2d((1, 1))`** 将全部阵元对孔径与频带坍缩为单一 `1 × 1` 标量格点，抹掉了频带间的宽带干涉条纹斜率 $df/dr$ 与末端复相位；同时，`231` 个列优先上三角阵元对直接做二维 `3×3` 卷积存在跨列孔径跳变，且混算了实对角线自功率与非对角线复相干。
 
-### 5.2 后续算法演进与闭环验证
+### 5.2 专题02复核后的衔接边界
 
-围绕上述结构瓶颈展开的五梯队（`P0–P4`，共 11 种模型架构）同协议受控对比与后续融合路线详见 [02-academic-baselines-comparison-report.md](02-academic-baselines-comparison-report.md)，核心闭环验证结论如下：
+后续11种历史实现的同任务比较及本轮修复见[专题02报告](02-academic-baselines-comparison-report.md)。2026-11-09原文复核已区分论文核心、必要适配与项目借鉴变体；本节原有表述保留在[审计前快照](../../archive/source/topic02-pre-audit/doc/report/01-scm-multisnapshot-report.md)。本报告前述专题01历史指标不因本次复核重算，物理机制解释仍需独立控制实验支持。
 
-1. **同协议多模态基准拉齐**：锁定 `BestPrep`（`hann + per_window + normalize_input=false`）与 `periodic_blocked` 隔离带验证切分，构建 `Q1–Q4`（窄带 `S1` 与宽带 `mel-64 W9` 正反双向 3 种子）及 `Q5`（`RBD` 波束域跨通道对照）统一评测协议，100% 复用缓存 HDF5 消除特征与切分混杂。
-2. **`SCM` 能量-相位双流解耦与频轴分辨率保留**：在 [`ComplexFreqResNet`](../../scripts/network_training/neural/models/complex_freq_resnet.py) 与 [`AcaResConformer`](../../scripts/network_training/neural/models/aca_res_conformer.py) 中无损重构 `21 × 21` 空间滞后 Toeplitz 相干流与对角对数自功率流，移除破坏宽带干涉斜率的全局空频坍缩池化。
-3. **软标签分布回归、连续距离对比正则与下一阶段演进**：通过 [`ComplexFreqResNetLD`](../../scripts/network_training/neural/models/complex_freq_resnet_ld.py)（四象限平均 `MAE 96.5 m`）与 [`MtclNet`](../../scripts/network_training/neural/models/mtcl_net.py)（`Q1 MAE 84.0 ± 1.3 m`）消解标量回归跨航段边界收缩与种子方差，并进一步规划三合一架构合成、稠密频谱波导不变量伸缩增广与 KRAKEN 多水深物理预训练迁移。
+1. `Q1–Q4`与`Q5`来自同一S5录音的跨CPA任务。相同HDF5不保证参考样本预算相同：旧GRNN随机CV/全训练参考库与神经网络周期验证及gap不同。专题02新GRNN路径才显式对齐训练/验证索引。
+2. `ComplexFreqResNet`、`AcaResConformer`和`MtclNet`是本项目模型。Hermitian SCM重建不意味着一般海洋声场满足Toeplitz假设，孔径压缩和频轴处理的作用须受控验证。旧`aca_ResConformer`不等于原始Log-Mel/GCC-PHAT ACA-Net，旧`mtcl_Net`连续距离核KL不等于原MTCL-Net的双域Siamese目标。
+3. 旧`ComplexFreqResNetLD`四任务平均MAE 96.5m及旧`MtclNet`的Q1 MAE 84.0±1.3m描述特定配置下的经验表现，不单独证明组件因果贡献或未知环境泛化。后续融合的实际结果与权重不等的消融限制见[专题03报告](03-small-sample-architecture-report.md)。新增原生特征与论文核心模块的实际验证、重跑及未完成迁移阶段，以专题02修订报告为准。
 
 ---
 

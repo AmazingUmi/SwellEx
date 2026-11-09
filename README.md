@@ -1,6 +1,6 @@
 # SwellEx-96 水下声源被动测距回归
 
-基于 SwellEx-96 垂直线列阵（VLA）海试录音，提取波束响应（`RBD`）与样本协方差矩阵（`SCM`）复数特征，通过 10 种深度神经网络回归器（`complex_CNN`、`complex_FreqResNet`、`complex_FreqResNet_LD`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`、`niu_Classifier`、`aca_ResConformer`、`mtcl_Net`、`ResNet18`、`ResNet50`）、独立核回归器（`GRNN`）以及简正波匹配场处理器（`Bartlett_MFP`、`LFDMFP`）预测声源水平距离（km）。
+基于 SwellEx-96 垂直线列阵（VLA）海试录音，提取波束响应（`RBD`）与样本协方差矩阵（`SCM`）复数特征，通过默认的 10 种深度神经网络回归器（`complex_CNN`、`complex_FreqResNet`、`complex_FreqResNet_LD`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`、`niu_Classifier`、`aca_ResConformer`、`mtcl_Net`、`ResNet18`、`ResNet50`）、独立核回归器（`GRNN`）以及简正波匹配场处理器（`Bartlett_MFP`、`LFDMFP`）预测声源水平距离（km）。另提供显式启用的 `NiuFNN`（RBD/SCM）与 `ACA_Paper`、`LD_Paper`、`MTCL_Paper`（仅 SCM）论文核心模块；默认预设仍为 13 种架构 / 26 个槽位，全部注册为 17 种架构 / 31 个槽位（其中神经模型 25 个：RBD 11、SCM 14）。新模块的必要适配与未完成迁移边界见[神经模型指南](doc/guides/network_training/neural-models.md)。
 
 ## 快速开始
 
@@ -14,7 +14,7 @@
 | 查看命令行参数说明（不触发远端任务） | `./scripts/run.sh base_pack --help` |
 | 使用自定义或专题研究 TOML 配置文件运行 | `./scripts/run.sh base_pack --config scripts/remote_workflow/presets/train_before.toml` |
 
-- **默认配置与参数覆盖**：单独执行 `./scripts/run.sh base_pack` 默认加载 `full` 预设（运行 `RBD` 与 `SCM` 全部 13 种架构、共 26 个模型槽位，含 100 轮神经网络训练、5 折 GRNN 平滑因子交叉验证及 KRAKEN `.env` 简正波网格评估；`validate --suite quick` 校验全部 20 个神经模型实例 `RBD/SCM × 10` 与 26 个槽位契约）。可通过互斥参数 `--preset {full,train_before,train_after}` 或 `--config PATH` 指定数据集切分、多快拍 `[scm]`、匹配场 `[mfp]`、小样本抽稀步长 `train_subsample_stride` 或训练超参数；详见[远端运行与验证](doc/guides/remote_workflow/run-and-validate.md)及[工作流配置默认值](doc/guides/remote_workflow/workflow-config.md)。
+- **默认配置与参数覆盖**：单独执行 `./scripts/run.sh base_pack` 默认加载 `full` 预设（运行 `RBD` 与 `SCM` 默认 13 种架构、共 26 个模型槽位，含 100 轮神经网络训练、5 折 GRNN 平滑因子交叉验证及 KRAKEN `.env` 简正波网格评估；`validate --suite quick` 检查默认及显式启用模型的注册、输入与训练契约，实际通过状态以远端报告为准）。可通过互斥参数 `--preset {full,train_before,train_after}` 或 `--config PATH` 指定数据集切分、多快拍 `[scm]`、匹配场 `[mfp]`、小样本抽稀步长 `train_subsample_stride` 或训练超参数；详见[远端运行与验证](doc/guides/remote_workflow/run-and-validate.md)及[工作流配置默认值](doc/guides/remote_workflow/workflow-config.md)。
 - **生命周期与运行环境**：将 `RUN_ID` 替换为启动时 `Run:` 后输出的完整运行 ID（`status` 与 `fetch` 不接受 `--preset`/`--method`/`--network` 筛选参数）。断开本地终端仅停止进度跟随，远端 worker 会在 `haiqin` 锁定的 Python 3.14 + CUDA `uv` 环境中继续运行（本地派发需具备 `uv`、Python 3.11+、Git、SSH 与 `rsync`）。
 
 ## 仓库目录结构
@@ -23,7 +23,7 @@
 |---|---|
 | `scripts/data_processing/` | 纯 CPU 特征生成（`Origindata/` → HDF5）、数据集契约校验，以及静态只读的 `matlab_reference/` |
 | `scripts/network_training/` | 纯 HDF5 驱动的 PyTorch/GRNN/MFP 训练与评估：`neural/`（RBD/SCM 共享神经网络运行时）、`grnn/`、`mfp/`、`common/` 与模型目录 `catalog.py` |
-| `scripts/remote_workflow/` | 统一 CLI 与实验包调度器（`run.py`、`packs.py`、`pack_cli.py`）、`haiqin` SSH 远端工作流（`remote.py`、`worker.py`）、`presets/`（`{full,train_before,train_after}.toml` 及 `scm_multisnapshot/`、`complex_freq_resnet/`、`academic_baselines/protocols/`、`small_sample_generalization/protocols/` 15 份 `50% / 25% / 12.5%` 跨 `Q1–Q5 × 3 seeds` 协议 TOML）、验证套件与评估图渲染器 |
+| `scripts/remote_workflow/` | 统一 CLI 与实验包调度器（`run.py`、`packs.py`、`pack_cli.py`）、`haiqin` SSH 远端工作流（`remote.py`、`worker.py`）、`presets/`（`{full,train_before,train_after}.toml` 及 `scm_multisnapshot/`、`complex_freq_resnet/`、`academic_baselines/protocols/`、`small_sample_generalization/protocols/` 36 份小样本协议 TOML（`Q1–Q4 × 50% / 25% / 12.5% × 3 seeds`，Q5 复用 Q1 的 RBD 配置）及 `academic_baselines/review_20261109/` 复核配置）、验证套件与评估图渲染器 |
 | `doc/` | [文档总索引](doc/README.md)：按三层架构组织的模块指南 `doc/guides/{data_processing,network_training,remote_workflow}/`（[HDF5 数据契约](doc/guides/data_processing/hdf5-datasets-and-splits.md)、[神经模型架构](doc/guides/network_training/neural-models.md)、[远端工作流](doc/guides/remote_workflow/run-and-validate.md)）、[专题实验报告](doc/report/README.md)（含 [03-small-sample-architecture-report.md](doc/report/03-small-sample-architecture-report.md)）与[参考文献汇编](doc/papers_reference/README.md) |
 | `doc/papers_reference/selected_papers/` | 本地收集的论文原文 PDF（不纳入 Git）；文件清单与对应文献见[参考文献汇编](doc/papers_reference/README.md)，克隆仓库后需自行补齐原文 |
 | `notebooks/` | 解耦的 Colab/本地交互式 Notebook：[CPU 数据处理](notebooks/01_data_processing_cpu.ipynb)与 [GPU 训练与分析](notebooks/02_network_training_gpu.ipynb) |
@@ -32,3 +32,5 @@
 | `Origindata/`, `simulation/` | SwellEx-96 原始海试数据（未跟踪）与 KRAKEN 声传播模型环境配置 |
 
 保留的活动实验结论与科学解释边界详见[项目进展](doc/project-progress.md)。
+
+专题02原文一致性审计与修正重跑分开记录：见[神经方法审计](doc/report/02-paper-fidelity-audit-neural.md)、[经典方法审计](doc/report/02-paper-fidelity-audit-classic.md)与[预先固定的重跑方案](doc/report/02-review-20261109-run-plan.md)。旧 `niu_Classifier`、`aca_ResConformer`、`mtcl_Net` 与复残差 LD 系列保留为本项目变体。新 LFDMFP 消费同步原始复声压旁路，不从平均 SCM 或 RBD 反推；默认三份预设已请求该旁路，缺旁路的 HDF5、旧Hadamard及压力梯形v1参考库需重新生成。现行v2采用独立开放GL8全水柱积分及不读取观测/标签的算子收敛门禁，见[积分精度审计](doc/report/02-lfdmfp-quadrature-audit.md)。

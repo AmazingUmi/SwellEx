@@ -12,7 +12,9 @@ import torch
 import numpy as np
 
 from scripts.network_training.grnn.bindings import METHODS, artifact_type, model_name, validate_method
-from scripts.network_training.grnn.data import GrnnFeatureBundle, load_grnn_features
+from scripts.network_training.grnn.data import (
+    GrnnFeatureBundle, load_grnn_features, subset_grnn_bundle, temporal_split_grnn_bundle,
+)
 from scripts.network_training.grnn.model import GrnnRegressor, kernel_scale
 from scripts.network_training.common.cli_args import default_device, pdf_path, seed_int
 from scripts.network_training.common.h5_utils import resolve_h5_paths
@@ -48,16 +50,7 @@ def subsample_grnn_bundle(bundle: GrnnFeatureBundle, stride: int) -> GrnnFeature
     sub_idx = ordered[::stride]
     if ordered[-1] != sub_idx[-1]:
         sub_idx.append(ordered[-1])
-    idx_tensor = torch.tensor(sub_idx, dtype=torch.long)
-    return GrnnFeatureBundle(
-        x=bundle.x[idx_tensor],
-        y_range_km=bundle.y_range_km[idx_tensor],
-        source_segment_idx=[bundle.source_segment_idx[i] for i in sub_idx],
-        window_center_s=[bundle.window_center_s[i] for i in sub_idx],
-        input_shape=bundle.input_shape,
-        source_paths=bundle.source_paths,
-        input_signature=bundle.input_signature,
-    )
+    return subset_grnn_bundle(bundle, sub_idx)
 
 
 def resolve_reference_path(args: argparse.Namespace) -> Path:
@@ -251,6 +244,20 @@ def build_command(args: argparse.Namespace) -> dict[str, object]:
     reference_subsample_stride = getattr(args, "reference_subsample_stride", 1)
     if type(reference_subsample_stride) is not int or reference_subsample_stride < 1:
         raise ValueError("--reference-subsample-stride must be positive.")
+    val_split_mode = getattr(args, "val_split_mode", "legacy")
+    val_fraction = getattr(args, "val_fraction", 0.2)
+    val_gap_s = getattr(args, "val_gap_s", 0.0)
+    if val_split_mode not in {"legacy", "periodic_blocked"}:
+        raise ValueError("--val-split-mode must be legacy or periodic_blocked.")
+    if not math.isfinite(val_fraction) or not 0 < val_fraction < 1:
+        raise ValueError("--val-fraction must be finite and strictly between 0 and 1.")
+    if not math.isfinite(val_gap_s) or val_gap_s < 0:
+        raise ValueError("--val-gap-s must be finite and nonnegative.")
+    if val_split_mode == "periodic_blocked":
+        if args.val_data is not None:
+            raise ValueError("--val-data cannot be combined with --val-split-mode periodic_blocked.")
+        if args.max_reference_samples is not None or args.max_validation_samples is not None:
+            raise ValueError("Periodic split requires complete training HDF5 data; sample caps are not supported.")
     device = torch.device(args.device)
     train_paths = resolve_h5_paths(
         args.train_data if args.train_data is not None else [dataset_train_glob(args.data)]
@@ -268,6 +275,12 @@ def build_command(args: argparse.Namespace) -> dict[str, object]:
         per_sample_channel_norm=args.per_sample_channel_norm,
         max_samples=args.max_reference_samples,
     )
+    val_bundle = None
+    if val_split_mode == "periodic_blocked":
+        train_bundle, val_bundle = temporal_split_grnn_bundle(
+            train_bundle, val_fraction=val_fraction, val_gap_s=val_gap_s,
+        )
+    split_train_indices = train_bundle.sample_indices or list(range(len(train_bundle.window_center_s)))
     train_bundle = subsample_grnn_bundle(train_bundle, reference_subsample_stride)
 
     sigma = float(args.spread)
@@ -279,7 +292,13 @@ def build_command(args: argparse.Namespace) -> dict[str, object]:
         else default_sigma_candidates()
     )
 
-    if val_paths:
+    if val_bundle is not None:
+        sigma, search_results = select_sigma_by_validation(
+            train_bundle, val_bundle, candidates=candidates,
+            standardize_input=args.standardize_input, batch_size=args.batch_size, device=device,
+        )
+        sigma_source = "periodic_blocked_validation"
+    elif val_paths:
         print(f"Loading validation HDF5 files for sigma selection: {len(val_paths)}")
         val_bundle = load_grnn_features(
             val_paths,
@@ -321,6 +340,20 @@ def build_command(args: argparse.Namespace) -> dict[str, object]:
     )
     model.fit_reference(train_bundle.x, train_bundle.y_range_km)
 
+    split_metadata = {
+        "val_split_mode": val_split_mode,
+        "val_fraction": val_fraction,
+        "val_gap_s": val_gap_s,
+        "split_train_indices": split_train_indices,
+        "train_indices": train_bundle.sample_indices or list(range(len(train_bundle.window_center_s))),
+        "val_indices": [] if val_bundle is None else val_bundle.sample_indices,
+        "train_source_segment_idx": train_bundle.source_segment_idx,
+        "val_source_segment_idx": [] if val_bundle is None else val_bundle.source_segment_idx,
+        "train_sample_count": len(train_bundle.window_center_s),
+        "val_sample_count": 0 if val_bundle is None else len(val_bundle.window_center_s),
+        "validation_source_h5_paths": [] if val_bundle is None else [str(p) for p in val_bundle.source_paths],
+    }
+
     _, feature_count, freq_bins = train_bundle.input_shape
     feature_axis = "elements" if args.method == "RBD" else "pair-vector entries"
     artifact = {
@@ -336,6 +369,7 @@ def build_command(args: argparse.Namespace) -> dict[str, object]:
         "per_sample_channel_norm": bool(args.per_sample_channel_norm),
         "sigma_source": sigma_source,
         "sigma_search_results": search_results,
+        **split_metadata,
         **model.to_artifact(),
     }
 
@@ -360,6 +394,8 @@ def build_command(args: argparse.Namespace) -> dict[str, object]:
         "standardize_input": bool(args.standardize_input),
         "per_sample_channel_norm": bool(args.per_sample_channel_norm),
         "reference_path": str(reference_path.resolve()),
+        "source_h5_paths": artifact["source_h5_paths"],
+        **split_metadata,
     }
     summary_path = with_time_suffix(ref_dir / f"{dataset_name}_summary.json", run_suffix)
     with summary_path.open("w", encoding="utf-8") as f:
@@ -487,6 +523,10 @@ def build_parser() -> argparse.ArgumentParser:
     build_parser_.add_argument("--spread", type=float, default=0.01)
     build_parser_.add_argument("--sigma-candidates", nargs="+", type=float, default=None)
     build_parser_.add_argument("--cv-folds", type=int, default=0)
+    build_parser_.add_argument("--val-split-mode", choices=("legacy", "periodic_blocked"), default="legacy",
+                               help="Use a temporal holdout from training HDF5, or preserve explicit validation/CV behavior.")
+    build_parser_.add_argument("--val-fraction", type=float, default=0.2)
+    build_parser_.add_argument("--val-gap-s", type=float, default=0.0)
     build_parser_.add_argument("--seed", type=seed_int, default=2026)
     build_parser_.add_argument("--batch-size", type=int, default=128)
     build_parser_.add_argument("--device", default=default_device())
@@ -546,6 +586,15 @@ def validate_arguments(args: argparse.Namespace, parser: argparse.ArgumentParser
     if getattr(args, "print_first", 0) < 0:
         _fail("--print-first must be nonnegative")
     if args.command == "build":
+        if not math.isfinite(args.val_fraction) or not 0 < args.val_fraction < 1:
+            _fail("--val-fraction must be finite and strictly between 0 and 1.")
+        if not math.isfinite(args.val_gap_s) or args.val_gap_s < 0:
+            _fail("--val-gap-s must be finite and nonnegative.")
+        if args.val_split_mode == "periodic_blocked":
+            if args.val_data is not None:
+                _fail("--val-data cannot be combined with --val-split-mode periodic_blocked.")
+            if args.max_reference_samples is not None or args.max_validation_samples is not None:
+                _fail("Periodic split requires complete training HDF5 data; sample caps are not supported.")
         stride = getattr(args, "reference_subsample_stride", 1)
         if type(stride) is not int or stride < 1:
             _fail("--reference-subsample-stride must be positive.")

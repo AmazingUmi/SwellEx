@@ -17,7 +17,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from scripts.remote_workflow.visualization.results import ModelResult, load_run
 from scripts.network_training.common.prediction_utils import save_prediction_plot
-from scripts.remote_workflow.model_plan import ARCHITECTURES, METHODS, model_plan
+from scripts.network_training.catalog import (
+    ARCHITECTURES, METHODS, SCM_ONLY_MODELS, resolve_selection,
+)
 
 COLORS = ("#0072B2", "#9A5300", "#007A5E", "#805080", "#444444", "#A03623")
 MARKERS = ("o", "s", "^", "D", "v", "P")
@@ -31,8 +33,13 @@ def prediction_grid_layout(models: list[ModelResult]) -> list[list[int | None]]:
     """
     if not models:
         raise ValueError("Prediction grid requires at least one model")
+    # Plotting accepts every registered slot, while the experiment suite retains
+    # its historical default subset. SCM-only registrations make this sparse.
+    registered = (resolve_selection(method, architecture)
+                  for method in METHODS for architecture in ARCHITECTURES
+                  if method == "SCM" or architecture not in SCM_ONLY_MODELS)
     canonical = {(item["method"], item["model"]): item["architecture"]
-                 for item in model_plan("experiment")}
+                 for item in registered}
     identities = [(model.method, model.model) for model in models]
     if len(identities) != len(set(identities)) or any(key not in canonical for key in identities):
         raise ValueError("Prediction grid requires unique canonical method/model pairs")
@@ -70,7 +77,8 @@ def render_run(run_dir: Path, output_dir: Path, dpi=300,
     output_dir.mkdir(parents=True, exist_ok=False)
     (output_dir/"source-report.json").write_bytes(data.report_bytes)
     figures = []
-    context = f"{data.report['run_id']} | {data.report['suite']} | {data.report['purpose']}"
+    purpose = data.report['purpose'].replace('_', ' ')
+    context = f"{data.report['run_id']} | {data.report['suite']} | {purpose}"
     counts_by_method = {}
     for model in data.models:
         counts_by_method.setdefault(model.method, len(model.predictions))
@@ -82,7 +90,7 @@ def render_run(run_dir: Path, output_dir: Path, dpi=300,
 
     def save(fig, stem: str, title: str, note: str = test_note):
         width = max(40, int(fig.get_figwidth()*10))
-        lines = [textwrap.fill(line, width=width, break_long_words=False) for line in (title+"\n"+context+"\n"+note).splitlines()]
+        lines = [textwrap.fill(line, width=width, break_long_words=True) for line in (title+"\n"+context+"\n"+note).splitlines()]
         fig.suptitle("\n".join(lines), fontsize=11)
         path = output_dir/f"{stem}.pdf"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -185,9 +193,8 @@ def render_run(run_dir: Path, output_dir: Path, dpi=300,
                 if model.history:
                     fig, axes = plt.subplots(1, 3, figsize=(12, 4.2), layout="constrained")
                     epochs = [r["epoch"] for r in model.history]
-                    mode = model.history[0]["loss_space"]
                     for ax, key, label in zip(axes, ("loss", "mae_km", "rmse_km"),
-                                               (f"SmoothL1 loss ({mode} space)", "MAE (km)", "RMSE (km)")):
+                                               ("Training objective loss", "MAE (km)", "RMSE (km)")):
                         for split, color, marker, linestyle in (("train", COLORS[0], "o", "-"), ("val", COLORS[1], "s", "--")):
                             ax.plot(epochs, [r[f"{split}_{key}"] for r in model.history], label=split,
                                     color=color, marker=marker, ls=linestyle)
@@ -239,7 +246,7 @@ def render_run(run_dir: Path, output_dir: Path, dpi=300,
                                     "metrics": "recomputed from every CSV row, without pooling runs",
                                     "ecdf": "sorted absolute errors; rank/n; no bins or smoothing",
                                     "missing_windows": "CSV contains valid windows only; no interpolation or imputation",
-                                    "training": "original epoch metrics; loss space stated separately for each model",
+                                    "training": "original epoch metrics; recorded objective loss without assuming a shared loss formula",
                                     "grnn": "sigma search is separate from epoch training; minimum MAPE selection"}}
     manifest["renderer_sources"] = [
         {"path": path.relative_to(ROOT).as_posix(),

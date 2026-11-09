@@ -1,16 +1,15 @@
-"""Feedforward discrete range-bin classifier (`niu_Classifier`, Niu et al., JASA 2017).
+"""Project three-layer distribution regressor (`niu_Classifier`).
 
-Adapts the classical CSDM feedforward multi-class range localization paradigm to the
-unified normalized range-regression contract via `GaussianLabelDistributionHead`:
-1. Consumes raw physical HDF5 complex tensors (`DATASET_INPUT_NORM = False`) and applies
-   per-sample amplitude compression plus per-sample `LayerNorm` so sample-level CSDM
-   structure is preserved without cross-sample dataset z-score distortion.
-2. Processes the flattened real/imaginary CSDM or RBD wavefield vector through a 3-layer
-   feedforward neural network (`Linear -> LayerNorm -> GELU -> Dropout`) without 2D
-   spatial/frequency convolutional priors.
-3. Outputs continuous normalized range expectations over `K = 64` discrete range anchors
-   (`sigma = 0.08`) while coupling main regression loss with Gaussian KL distribution loss
-   statelessly via `forward_with_aux` and `auxiliary_loss`.
+Inspired by SCM supervised localization (Niu et al., JASA 2017), but not the
+paper's single-hidden sigmoid FNN with hard-bin CE and argmax readout. The separate
+`NiuFNN` registration preserves that core; this historical variant keeps:
+1. Complex-amplitude square-root compression, flattened real/imaginary SCM or RBD
+   inputs, input LayerNorm, and three Linear/LayerNorm/GELU/Dropout layers.
+2. K=64 fixed standardized anchors in [-2.2, 2.2], a single Gaussian target with
+   sigma=0.08, and a probability-weighted continuous range expectation.
+3. Main regression loss plus 0.15 times the stateless Gaussian KL auxiliary loss.
+Training statistics set the physical meaning of the standardized anchors and sigma;
+these choices do not reproduce Niu's original architecture or training objective.
 """
 from __future__ import annotations
 

@@ -67,6 +67,24 @@ class ScmNiuClassifierConfig:
 
 
 @dataclass
+class RbdNiuFnnConfig:
+    input_elements: int
+    input_freq_bins: int
+    hidden_size: int | None = None
+    num_classes: int = 64
+    dropout: float = 0.5
+
+
+@dataclass
+class ScmNiuFnnConfig:
+    input_pairs: int
+    input_freq_bins: int
+    hidden_size: int | None = None
+    num_classes: int = 64
+    dropout: float = 0.5
+
+
+@dataclass
 class RbdFreqResNetLdConfig:
     input_elements: int
     input_freq_bins: int

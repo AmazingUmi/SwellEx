@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from scripts.network_training.catalog import NEURAL_MODELS, neural_model_name
+from .paper_models.configs import AcaPaperConfig, LabelDistributionConfig, MtclPaperConfig
+from .models.configs import RbdNiuFnnConfig, ScmNiuFnnConfig
 from .models.configs import (
     RbdAcaResConformerConfig,
     RbdCnnConfig,
@@ -47,6 +49,10 @@ class _ModelSpec:
 
 
 _MODEL_SPECS: dict[str, _ModelSpec] = {
+    "NiuFNN": _ModelSpec(".models.niu_fnn", "NiuFNNRange", False),
+    "ACA_Paper": _ModelSpec(".paper_models.aca", "AcaPaperNet", False),
+    "LD_Paper": _ModelSpec(".paper_models.ld", "LabelDistributionCNN", False),
+    "MTCL_Paper": _ModelSpec(".paper_models.mtcl", "MtclPaperNet", False),
     "complex_CNN": _ModelSpec(".models.complex_cnn", "ComplexRangeCNN", True),
     "complex_FreqResNet": _ModelSpec(".models.complex_freq_resnet", "ComplexFreqResNet", False),
     "ResNet18": _ModelSpec(".models.resnet", "ResNet18Range", True),
@@ -68,6 +74,7 @@ _MODEL_SPECS: dict[str, _ModelSpec] = {
 }
 _CONFIG_CLASSES: dict[str, dict[str, type]] = {
     "RBD": {
+        "NiuFNN": RbdNiuFnnConfig,
         "complex_CNN": RbdCnnConfig,
         "complex_FreqResNet": RbdFreqResNetConfig,
         "ResNet18": RbdResNetConfig,
@@ -80,6 +87,10 @@ _CONFIG_CLASSES: dict[str, dict[str, type]] = {
         "complex_FreqConformer_LD": RbdFreqConformerLdConfig,
     },
     "SCM": {
+        "NiuFNN": ScmNiuFnnConfig,
+        "ACA_Paper": AcaPaperConfig,
+        "LD_Paper": LabelDistributionConfig,
+        "MTCL_Paper": MtclPaperConfig,
         "complex_CNN": ScmCnnConfig,
         "complex_FreqResNet": ScmFreqResNetConfig,
         "ResNet18": ScmResNetConfig,
@@ -177,14 +188,14 @@ MODEL_REGISTRY = _LazyModelRegistry(
     {
         neural_model_name(method, architecture): (configs[architecture], architecture)
         for method, configs in _CONFIG_CLASSES.items()
-        for architecture in NEURAL_MODELS
+        for architecture in configs
     },
     _MODEL_SPECS,
 )
 MODEL_METHOD = {
     neural_model_name(method, architecture): method
-    for method in _CONFIG_CLASSES
-    for architecture in NEURAL_MODELS
+    for method, configs in _CONFIG_CLASSES.items()
+    for architecture in configs
 }
 MODEL_DATASET_INPUT_NORM = {
     name: MODEL_REGISTRY.uses_dataset_input_norm(name)
@@ -218,6 +229,11 @@ def build_model_config(
     config_cls = _lookup_config(model_name)
     _, rows, freq_bins = input_shape
     config_fields = {field.name for field in fields(config_cls)}
+    if config_cls in {AcaPaperConfig, LabelDistributionConfig, MtclPaperConfig}:
+        # Compact legacy CNN knobs do not overwrite the registered paper-core
+        # configuration. The complete effective dataclass is saved in checkpoints.
+        model_kwargs = {key: value for key, value in model_kwargs.items()
+                        if key not in {"base_channels", "dropout"}}
     count_field = "input_elements" if "input_elements" in config_fields else "input_pairs"
     config_values = {count_field: rows, "input_freq_bins": freq_bins}
     config_values.update(

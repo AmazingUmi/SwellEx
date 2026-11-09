@@ -127,7 +127,13 @@ def periodic_blocked_split_bundle(
         raise RuntimeError("Dataset input shape was not initialized.")
 
     try:
-        train_idx, val_idx = periodic_blocked_split_indices(dataset.window_center_s, val_fraction, val_gap_s)
+        if any(value is None for value in [*dataset.window_start_s, *dataset.window_stop_s]):
+            raise ValueError("Periodic split requires /time/window_start_s, window_center_s and window_stop_s in every file.")
+        train_idx, val_idx = periodic_blocked_split_indices(
+            dataset.window_center_s, val_fraction, val_gap_s,
+            window_start_s=dataset.window_start_s,
+            window_stop_s=dataset.window_stop_s,
+        )
     except Exception:
         dataset.close()
         raise
@@ -166,6 +172,8 @@ def fixed_split_bundle(
 
     require_matching_input_signature(train_dataset.input_signature, val_dataset.input_signature,
                                      "Train/validation files")
+    if getattr(train_dataset, "native_input_signature", None) != getattr(val_dataset, "native_input_signature", None):
+        raise ValueError("Train/validation native input representation signatures differ")
     train_idx = list(range(len(train_dataset)))
     val_idx = list(range(len(val_dataset)))
     return DatasetBundle(
@@ -194,6 +202,8 @@ class RangeH5Dataset(Dataset):
         self.labels: list[float] = []
         self.source_segment_idx: list[int] = []
         self.window_center_s: list[float] = []
+        self.window_start_s: list[float | None] = []
+        self.window_stop_s: list[float | None] = []
         self.layouts: list[H5Layout] = []
         self.input_shape: tuple[int, int, int] | None = None
         self.input_signature: dict | None = None
@@ -245,6 +255,13 @@ class RangeH5Dataset(Dataset):
                     window_center_s = np.asarray(h5["/time/window_center_s"]).reshape(-1)
                 else:
                     window_center_s = source_idx.astype(np.float64)
+                boundaries = {}
+                for key in ("window_start_s", "window_stop_s"):
+                    values = (np.asarray(h5["/time/" + key]).reshape(-1)
+                              if "/time/" + key in h5 and "/time/window_center_s" in h5 else None)
+                    if values is not None and len(values) != len(y):
+                        raise ValueError(f"{path} {key} must match labels.")
+                    boundaries[key] = values
 
                 if len(source_idx) != len(y) or not np.isfinite(source_idx).all() or (source_idx < 1).any() or not np.equal(source_idx, np.floor(source_idx)).all():
                     raise ValueError(f"{path} source segment IDs must be positive integers matching labels.")
@@ -256,6 +273,9 @@ class RangeH5Dataset(Dataset):
                     self.labels.append(float(y[sample_idx]))
                     self.source_segment_idx.append(int(source_idx[sample_idx]))
                     self.window_center_s.append(float(window_center_s[sample_idx]))
+                    for key in ("window_start_s", "window_stop_s"):
+                        values = boundaries[key]
+                        getattr(self, key).append(None if values is None else float(values[sample_idx]))
 
         if not self.samples:
             raise ValueError("No valid samples found in the provided HDF5 files.")

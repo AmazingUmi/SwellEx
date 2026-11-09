@@ -1,12 +1,16 @@
-"""Real-valued energy-phase decoupled AGC + Conformer regressor (`aca_ResConformer`).
+"""Project energy/phase frequency-Conformer variant (`aca_ResConformer`).
 
-Synthesizes the two modern real-valued ocean acoustic range-estimation paradigms:
-- Vo et al., IEEE J-OE 2025 (`ACA-Net`): explicit decoupling of array diagonal energy
-  from off-diagonal interferometric phase combined with learnable automatic gain control
-  (AGC) to suppress narrowband source-level variations and strong tonal masking;
-- Yan et al., JASA 2026: hybrid ResNet-Conformer local-global frequency sequence modeling
-  using pure real-valued operators (zero `ComplexConv2d`) within a compact ~154k parameter
-  budget matched to `complex_FreqResNet`.
+Vo et al. (EUSIPCO 2025, pp. 236-240) supplies architectural inspiration, not a
+faithful implementation claim. This model uses normalized SCM diagonal log values
+or RBD element log-power, soft-whitened offset/lag phase maps, a learned per-frequency
+affine/envelope gate, compact real residual branches, spatial means, and two
+frequency-sequence Conformer blocks with attention/mean pooling.
+
+These derived maps are not raw-audio Log-Mel and GCC-PHAT, and the learned gate is
+not Vo's energy-AGC formula. Widths and fusion are project choices; source-level
+robustness and physical invariance require separate evidence. The `ACA_Paper`
+registration supplies a distinct native-feature core adaptation. Neither path
+alone establishes the paper's complete domain-adaptation result.
 """
 from __future__ import annotations
 
@@ -20,7 +24,7 @@ from .heads import build_lag_tables, build_pair_map, elements_from_pairs, soft_w
 
 
 class LearnablePerFreqAGC(nn.Module):
-    """Per-frequency affine calibration + sample-adaptive spectral-envelope AGC gate."""
+    """Project affine/envelope gate; not the ACA paper's energy-AGC formula."""
 
     def __init__(self, freq_bins: int) -> None:
         super().__init__()
@@ -240,7 +244,7 @@ class ConformerBlock(nn.Module):
 
 
 class AcaResConformer(nn.Module):
-    """Real-valued energy-phase decoupled AGC + ResNet-Conformer range regressor (`[batch, 1]`)."""
+    """Project derived energy/phase + frequency-Conformer regressor (`[batch, 1]`)."""
 
     DATASET_INPUT_NORM: bool = False
 

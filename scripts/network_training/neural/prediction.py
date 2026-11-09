@@ -16,6 +16,8 @@ from scripts.network_training.common.prediction_utils import (
 
 from .bindings import MethodBindings
 from .checkpoints import validate_checkpoint
+from .native_data import dataset_class_for_model, native_signature
+from .training_utils import move_model_input
 from scripts.network_training.common.h5_utils import resolve_h5_paths
 from scripts.data_processing.input_contract import require_matching_input_signature
 from scripts.network_training.common.paths import (
@@ -59,13 +61,15 @@ def predict(args: argparse.Namespace, bindings: MethodBindings) -> None:
     model.eval()
 
     h5_paths = resolve_h5_paths([dataset_test_glob(args.data)])
-    dataset = bindings.dataset_class(
+    dataset = dataset_class_for_model(args.model, bindings.dataset_class)(
         h5_paths,
         normalize_input=checkpoint["input_normalized_per_sample"],
     )
     bindings.check_config_shape(config, dataset.input_shape)
     require_matching_input_signature(checkpoint["input_signature"], dataset.input_signature,
                                      "Prediction checkpoint/data")
+    if checkpoint.get("native_input_signature") != native_signature(dataset):
+        raise ValueError("Prediction native input representation differs from checkpoint")
     loader = DataLoader(
         dataset,
         batch_size=args.batch_size,
@@ -82,7 +86,7 @@ def predict(args: argparse.Namespace, bindings: MethodBindings) -> None:
     run_suffix = time_suffix()
 
     for x, y_km in loader:
-        x = x.to(device, non_blocking=True)
+        x = move_model_input(x, device)
         pred_norm = model(x)
         if pred_norm.shape != y_km.shape or not bool(torch.isfinite(pred_norm).all()):
             raise ValueError("Model must return finite normalized predictions shaped [batch,1].")

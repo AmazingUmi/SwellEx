@@ -318,6 +318,39 @@ def inspect_h5(path, method, expected):
         if method == "RBD" and "/rbd/theta_vec_rad" in h5 and "num_angles" in configured_rbd:
             vector(h5, "/rbd/theta_vec_rad", count=configured_rbd["num_angles"])
         require(n >= expected.get("min_samples", 1), "split below expected min_samples")
+        supplemental_details = {}
+        requested_supplemental = expected.get("dataset", {}).get("supplemental_features", [])
+        for representation in requested_supplemental:
+            require(representation in h5, f"missing requested supplemental representation: {representation}")
+        if "pressure" in h5:
+            from scripts.data_processing.pressure_features import validate_pressure_group
+            supplemental_details["pressure"] = validate_pressure_group(
+                h5, count=n, elements=len(depth), frequencies=len(frequencies)
+            )
+        if "aca" in h5:
+            group = h5["aca"]
+            native = json.loads(group.attrs["feature_metadata_json"])
+            require(native["source"] == "raw_audio", "ACA features must originate from raw audio")
+            require(native["original_num_elements"] == len(depth), "ACA source array count differs")
+            subset = np.asarray(native["element_indices_zero_based"])
+            require(len(subset) >= 2 and bool((np.diff(subset) > 0).all())
+                    and subset[0] >= 0 and subset[-1] < len(depth), "invalid ACA sensor subset")
+            frames = len(native["frame_start_samples"])
+            require(frames > 0, "ACA has no complete STFT frame")
+            frames_start = np.asarray(native["frame_start_samples"])
+            require(frames_start[0] == 0 and bool((np.diff(frames_start) == native["hop_length"]).all()),
+                    "ACA frame offsets disagree with hop length")
+            require(bool((frames_start[-1] + native["win_length"] <= sample_stops - sample_starts + 1).all()),
+                    "ACA STFT frame exceeds raw sample support")
+            shapes = {"log_mel": (n, len(subset), native["n_mels"], frames),
+                      "gcc_phat": (n, len(subset)*(len(subset)-1)//2, 2*native["gcc_max_lag"]+1, frames)}
+            for key, shape in shapes.items():
+                require(group[key].shape == shape, f"ACA {key} axes disagree with metadata")
+                require(attribute_text(group[key].attrs["axis_order"]) == "sample," + ",".join(native[key + "_axis_order"]),
+                        f"ACA {key} axis_order differs")
+                for start in range(n):
+                    require(bool(np.isfinite(group[key][start]).all()), f"nonfinite ACA {key}")
+            supplemental_details["aca"] = {"version": native["feature_version"], "shapes": shapes}
     split = next((s for s in ("train", "val", "test") if path.stem.endswith("_" + s)), None)
     require(split is not None, f"generated HDF5 filename must end in _train/_val/_test: {path.name}")
     record = {"path": str(path), "method": method, "directory": str(path.parent), "split": split,
@@ -332,6 +365,8 @@ def inspect_h5(path, method, expected):
         details["green_column_norm"] = norm_summary
     if configured_details:
         details["expected_config"] = configured_details
+    if supplemental_details:
+        details["supplemental_features"] = supplemental_details
     return record, details
 
 

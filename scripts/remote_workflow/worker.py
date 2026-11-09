@@ -645,6 +645,12 @@ class Worker:
         ]
         if g["sigma_candidates"]:
             build_args.extend(["--sigma-candidates", *map(str, g["sigma_candidates"])])
+        if g.get("val_split_mode", "legacy") == "periodic_blocked":
+            build_args.extend([
+                "--val-split-mode", "periodic_blocked",
+                "--val-fraction", str(g.get("val_fraction", 0.2)),
+                "--val-gap-s", str(g.get("val_gap_s", 0.0)),
+            ])
         build_args.extend([
             "--seed",
             str(v["seed"]),
@@ -744,6 +750,12 @@ class Worker:
             "--device",
             v["device"],
         ]
+        if processor == "lfdmfp":
+            build_args.extend([
+                "--lfd-integration-max-cell-m", str(m_cfg["lfd_integration_max_cell_m"]),
+                "--lfd-integration-rtol", str(m_cfg["lfd_integration_rtol"]),
+                "--lfd-integration-max-refinements", str(m_cfg["lfd_integration_max_refinements"]),
+            ])
         self.phase(build_name, lambda: self.command(build_name, build_args, v["training_timeout_s"]))
         references = list((output / model / "reference_outputs").glob("*_reference_*.pt"))
         if len(references) != 1:

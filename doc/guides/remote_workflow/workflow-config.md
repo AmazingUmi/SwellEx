@@ -1,6 +1,6 @@
 # 工作流配置默认值与参数约束
 
-下表列出 [`presets/full.toml`](../../../scripts/remote_workflow/presets/full.toml) 的默认参数，所有字段均由 [`remote_workflow/config.py`](../../../scripts/remote_workflow/config.py) 与 [`data_processing/generation_config.py`](../../../scripts/data_processing/generation_config.py) 严格校验。自定义实验时，可从 `scripts/remote_workflow/presets/` 复制内置预设（`full`、`train_before`、`train_after`，或 `presets/{scm_multisnapshot,complex_freq_resnet,academic_baselines,small_sample_generalization}/` 下的专题协议配置），修改后通过 `--config PATH` 传入（`--config` 与 `--preset` 互斥；9 个核心顶层表及其文档规定的子表为必填项，`[mfp]` 表及 `[training].train_subsample_stride`、`[grnn].reference_subsample_stride` 为带默认值的可选项，任何未知或缺失字段均会直接报错）。每一份不同的配置都会生成独立的数据集缓存键与运行输出目录。
+下表列出 [`presets/full.toml`](../../../scripts/remote_workflow/presets/full.toml) 的默认参数，所有字段均由 [`remote_workflow/config.py`](../../../scripts/remote_workflow/config.py) 与 [`data_processing/generation_config.py`](../../../scripts/data_processing/generation_config.py) 严格校验。自定义实验时，可从 `scripts/remote_workflow/presets/` 复制内置预设（`full`、`train_before`、`train_after`，或 `presets/{scm_multisnapshot,complex_freq_resnet,academic_baselines,small_sample_generalization}/` 下的专题协议配置），修改后通过 `--config PATH` 传入（`--config` 与 `--preset` 互斥；9 个核心顶层表及其文档规定的子表为必填项，`[mfp]` 表及 `dataset.supplemental_features`、`[training].train_subsample_stride`、`[grnn].reference_subsample_stride/val_split_mode/val_fraction/val_gap_s` 为带默认值的可选项，任何未知或缺失字段均会直接报错）。每一份不同的配置都会生成独立的数据集缓存键与运行输出目录。
 
 ## 实验范围与远程执行
 
@@ -8,7 +8,7 @@
 |---|---|---|
 | `schema_version` | `1` | 必填的配置模式版本号 |
 | `experiment.methods` | `["RBD", "SCM"]` | 取自 `RBD`、`SCM` 的非空去重列表（`len >= 1`）；可被命令行 `--method` 覆盖 |
-| `experiment.networks` | `["complex_CNN", "complex_FreqResNet", "ResNet18", "ResNet50", "niu_Classifier", "complex_FreqResNet_LD", "aca_ResConformer", "mtcl_Net", "complex_FreqResNet_LD_MTCL", "complex_FreqConformer_LD", "GRNN", "Bartlett_MFP", "LFDMFP"]` | 13 种注册架构（10 个神经网络 + `GRNN` + 2 个简正波匹配场评估器，双路共 26 个槽位）的非空去重列表（`len >= 1`）；可被命令行 `--network` 覆盖 |
+| `experiment.networks` | `["complex_CNN", "complex_FreqResNet", "ResNet18", "ResNet50", "niu_Classifier", "complex_FreqResNet_LD", "aca_ResConformer", "mtcl_Net", "complex_FreqResNet_LD_MTCL", "complex_FreqConformer_LD", "GRNN", "Bartlett_MFP", "LFDMFP"]` | 默认13种架构（10个神经网络 + `GRNN` + 2个MFP，双路26槽）的非空去重列表（`len >= 1`）；可被命令行 `--network` 覆盖 |
 | `remote.host` | `haiqin` | 远程 SSH 主机名；路径字段（`repository`、`workspace`、`base_python`、`uv`）详见[远程环境配置](remote-environment.md#配置路径与运行时) |
 | `validation.device` | `cuda` | 取值 `cpu`、`cuda` 或 `cuda:N`；当指定 CUDA 但环境不可用时直接报错，拒绝静默回退至 CPU |
 | `validation.seed` / `threads` | `2026` / `4` | 随机种子（`0..2**32-1`）；正整数 CPU 线程数 |
@@ -27,6 +27,7 @@
 | `dataset.frequency_selection_config.*` | `mel: 64` (`1..750` Hz), `adapt: 16` (`max=0`) | 包含 `mel_{num_bins,min_freq_hz,max_freq_hz}`、`{deep,shallow}_target_freq_hz` 与 `adapt_{num_bins,min_freq_hz,max_freq_hz,max_num_segments}`（`0` 表示使用全部有效训练时间窗） |
 | `dataset.split_strategy` / `train_test_ratio` | `"full_interleaved"` / `[4, 1]` | 划分策略：`"full_interleaved"` 或 `"range_overlap"` |
 | `dataset.{train_side,half_duration_s,gap_s,test_step_s}` | `"before"` / `800.0` / `15.0` / `1.0` | `range_overlap` 专属参数；将 `test_step_s` 设为 `0.0` 可自动继承各特征方法的有效时间窗步长 |
+| `dataset.supplemental_features` | `["pressure"]`（配置缺省时 `[]`） | 可选去重列表：`pressure` / `aca`；额外生成同步未归一化复声压或原生Log-Mel/GCC-PHAT，不改 `/X`，详见[HDF5旁路契约](../data_processing/hdf5-datasets-and-splits.md#可选原生特征旁路) |
 | `dataset.manual_dataset_variant_tag` | `""` | 由字母、数字、`_` 或 `-` 组成的安全数据集变体标签 |
 | `rbd.{beam_selection,frequency_estimation}` | `"best"` / `"selected"` | 波束选择：`"best"` 或 `"multipath"`；频点估计：`"selected"` 或 `"full"`（启用 `RBD` 时校验；`frequency_selection_modes = ["full"]` 要求设为 `"full"`，且 `"full"` 会输出全频谱 `RBD` 频点） |
 | `rbd.{use_plane_wave,normalize_spectrum}` | `false` / `false` | 是否使用平面波导向时延；是否在波束形成前对频谱做归一化 |
@@ -42,7 +43,7 @@
 | `training.{epochs,batch_size,predict_batch_size}` | `100` / `64` / `64` | 正整数训练轮数、训练批大小与预测批大小 |
 | `training.{lr,weight_decay}` | `3e-4` / `1e-4` | 正学习率；非负 AdamW 权重衰减系数 |
 | `training.{base_channels,dropout}` | `16` / `0.15` | 正整数卷积基础通道宽度（`ResNet` 使用固定的 torchvision 通道宽度）；`[0, 1)` 内的 Dropout 比例 |
-| `training.{loss_space,huber_beta,normalize_input}` | `"km"` / `0.5` / `true` | `"km"` 或 `"normalized"` 空间的 SmoothL1 损失；非负阈值 `huber_beta`；逐样本实部/虚部 z-score 归一化（声明 `DATASET_INPUT_NORM = False` 的 7 种模型——`complex_FreqResNet`、`niu_Classifier`、`complex_FreqResNet_LD`、`aca_ResConformer`、`mtcl_Net`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`——始终禁用数据集级 z-score） |
+| `training.{loss_space,huber_beta,normalize_input}` | `"km"` / `0.5` / `true` | `"km"` 或 `"normalized"` 空间的 SmoothL1 损失；非负阈值 `huber_beta`；逐样本实部/虚部 z-score 归一化（声明 `DATASET_INPUT_NORM = False` 的旧默认7种模型——`complex_FreqResNet`、`niu_Classifier`、`complex_FreqResNet_LD`、`aca_ResConformer`、`mtcl_Net`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`——及四种显式启用模块始终禁用数据集级 z-score） |
 | `training.{val_split_mode,val_fraction,val_gap_s}` | `"random"` / `0.25` / `0.0` | 验证集划分模式：固定种子的 `"random"` 随机留出、尾部连续的 `"blocked"` 留出，或分 5 段内部连续留出的 `"periodic_blocked"`（配合双侧时间隔离缓冲带 `val_gap_s >= 0`，单位为秒） |
 | `training.train_subsample_stride` | `1` | 可选正整数训练下采样步幅：划分验证集后对 `train_idx` 执行保端点均匀下采样（保留首尾距离凸包 `[r_min, r_max]`，不改变 `val_idx` 与测试集），转发为神经网络训练参数 `--train-subsample-stride`（若未在 `[grnn]` 中显式覆盖 `reference_subsample_stride`，小样本协议配置同步设置 `[grnn].reference_subsample_stride` 转发为 GRNN 构建参数 `--reference-subsample-stride`） |
 | `training.num_workers` | `0` | 非负整数 DataLoader 工作进程数 |
@@ -50,8 +51,16 @@
 | `grnn.{standardize_input,per_sample_channel_norm}` | `false` / `false` | 是否基于参考集做逐特征坐标 z-score 标准化；是否做逐样本实部/虚部通道归一化 |
 | `grnn.{batch_size,predict_batch_size}` | `1024` / `1024` | 正整数评估分块批大小 |
 | `grnn.max_{reference,validation,predict}_samples` | `0` / `0` / `0` | 非负整数样本数上限（`0` 表示保留全部有效时间窗） |
+| `grnn.{val_split_mode,val_fraction,val_gap_s}` | `"legacy"` / `0.2` / `0.0`（缺省） | 可选 `legacy` 或 `periodic_blocked`；后者与神经网络共用真实窗口支持切分，为对齐实验应显式设置相同验证比例/隔离参数，仅train建库，不回灌val；要求候选σ非空且参考/验证样本数不限量 |
 | `grnn.reference_subsample_stride` | `1` | 可选正整数 GRNN 参考库保端点均匀下采样步幅（转发为 `grnn/main.py build --reference-subsample-stride`） |
 | `mfp.env_file` | `"simulation/kraken/input_kraken.env"` | 可选 `[mfp]` 表：KRAKEN 环境文件 `.env` 的相对路径（拒绝包含 `..` 的路径穿越） |
 | `mfp.range_{min,max,step}_km` | `0.50` / `2.50` / `0.005` | 正数距离搜索上下界与步长（km，要求 `range_min_km <= range_max_km`） |
-| `mfp.depth_{min,max,step}_m` | `4.0` / `100.0` / `2.0` | 正数声源深度搜索网格上下界与步长（m，要求 `depth_min_m <= depth_max_m`） |
+| `mfp.depth_{min,max,step}_m` | `4.0` / `100.0` / `2.0` | 正数辅助声源深度读出网格上下界与步长（m，要求 `depth_min_m <= depth_max_m`）；与LFDMFP全水柱积分独立，不控制积分节点或收敛精度 |
+| `mfp.lfd_integration_max_cell_m` | `2.0` | 独立积分初始最大单元宽度（m，有限正数）；完整 `[0,H]` 水柱每单元8点开放Gauss–Legendre，逐次将单元宽度减半 |
+| `mfp.lfd_integration_rtol` | `1e-5` | `(0,1)` 内阈值：全部距离、参与频率及保留频对的算子差成本界除以水深H，须连续两次不超过该值；不是连续真误差的相对容限 |
+| `mfp.lfd_integration_max_refinements` | `6` | `2..8` 整数，允许的最大减半细化次数；耗尽仍未连续两次达标则拒绝构建参考库 |
 | `mfp.{lfd_max_delta_freq_hz,points_per_wavelength,batch_size}` | `25.0` / `20.0` / `64` | 正数 LFDMFP 最大差频间隔（Hz）、有限差分网格密度（`>= 8.0`）与正整数评估批大小 |
+
+`experiment.networks` 还允许显式启用 `NiuFNN`（RBD/SCM）以及仅SCM的 `ACA_Paper`、`LD_Paper`、`MTCL_Paper`；全部目录17架构/31槽，默认列表保持不变。不支持的模型/方法组合直接拒绝。论文核心模块采用各自完整 `compute_loss`，不受普通SmoothL1配置叠加；其类别数、物理sigma、AGC及阶段等适配值见[核心配置](../../../scripts/network_training/neural/paper_models/configs.py)与[运行时契约](../../../scripts/network_training/neural/paper_models/README.md)。
+
+`review_20261109` 配置同时请求pressure/aca，并将GRNN周期holdout与神经网络对齐；此前专题03及未声明该选项的配置仍采用GRNN `legacy` 行为。新LFDMFP按预先声明的 `0<Δf≤lfd_max_delta_freq_hz` 频对及有效模态筛选，逐快拍/频对标量成本等权平均后argmin，参考库采用 `song2024_eq3_5_11_pressure_gl8_operators_v2`，记录算法/聚合版本、开放GL8节点与权重、复数预积分算子及逐次收敛证据；旧Hadamard与压力梯形v1参考库均拒绝加载。固定模态解的积分门禁不读取测试压力或标签，详见[积分精度审计](../../report/02-lfdmfp-quadrature-audit.md)。

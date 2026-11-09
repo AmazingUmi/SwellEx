@@ -26,6 +26,11 @@ from scripts.network_training.mfp.normal_mode import (
     solve_normal_modes,
     steering_delays_from_ssp,
 )
+from scripts.network_training.mfp.lfdmfp import (
+    AGGREGATION, ALGORITHM_VERSION, INPUT_REPRESENTATION,
+    predict_lfdmfp,
+)
+from scripts.network_training.mfp.quadrature import build_converged_operators
 from scripts.network_training.neural.data import DATASET_CLASSES
 
 
@@ -39,6 +44,8 @@ class MfpDataBundle:
     source_paths: list[Path]
     input_signature: dict[str, object]
     theta_vec_rad: np.ndarray | None
+    pressure_snapshots: torch.Tensor | None = None
+    pressure_snapshot_start_s: torch.Tensor | None = None
 
 
 def build_search_grid(min_val: float, max_val: float, step: float, *, label: str) -> np.ndarray:
@@ -68,6 +75,8 @@ def select_lfd_frequency_pairs(
     freqs = np.asarray(frequencies_hz, dtype=np.float64)
     if freqs.ndim != 1 or freqs.size < 2:
         raise ValueError("LFDMFP requires at least 2 frequency bins.")
+    if not np.isfinite(freqs).all() or np.any(freqs <= 0) or np.any(np.diff(freqs) <= 0):
+        raise ValueError("LFDMFP frequencies must be positive, finite, and strictly increasing.")
     if not math.isfinite(max_delta_freq_hz) or max_delta_freq_hz <= 0.0:
         raise ValueError(f"lfd_max_delta_freq_hz must be positive, got {max_delta_freq_hz}.")
     pairs: list[tuple[int, int]] = []
@@ -77,9 +86,7 @@ def select_lfd_frequency_pairs(
             if 0.0 < df <= float(max_delta_freq_hz) + 1.0e-9:
                 pairs.append((i, j))
     if not pairs:
-        # Fallback for synthetic ultra-wide spacing test fixtures where min(df) > max_delta_freq_hz:
-        # retain nearest-neighbor adjacent pairs so LFDMFP remains well-defined.
-        pairs = [(i, i + 1) for i in range(len(freqs) - 1)]
+        raise ValueError("LFDMFP has no frequency pairs within the declared maximum difference.")
     return np.asarray(pairs, dtype=np.int64)
 
 
@@ -88,6 +95,7 @@ def load_mfp_dataset(
     *,
     method: str,
     max_samples: int | None = None,
+    require_pressure: bool = False,
 ) -> MfpDataBundle:
     method = validate_method(method)
     if max_samples is not None and (type(max_samples) is not int or max_samples <= 0):
@@ -120,6 +128,59 @@ def load_mfp_dataset(
             raise ValueError(f"No valid {method} samples found in the provided HDF5 files.")
         count = len(dataset) if max_samples is None else min(len(dataset), max_samples)
         tensors = [dataset[idx][0] for idx in range(count)]
+        pressure_rows, time_rows = [], []
+        if require_pressure:
+            for file_idx, sample_idx in dataset.samples[:count]:
+                with h5py.File(paths[file_idx], "r") as handle:
+                    if "pressure/snapshots" not in handle or "pressure/snapshot_start_s" not in handle:
+                        raise ValueError(f"{paths[file_idx]} LFDMFP requires the synchronous pressure sidecar; regenerate with supplemental_features=['pressure'].")
+                    pressure_ds = handle["pressure/snapshots"]
+                    pressure_group = handle["pressure"]
+                    axis_order = pressure_ds.attrs.get("axis_order", "")
+                    normalization = pressure_group.attrs.get("normalization", "")
+                    schema = pressure_group.attrs.get("schema", "")
+                    if isinstance(axis_order, bytes):
+                        axis_order = axis_order.decode()
+                    if isinstance(normalization, bytes):
+                        normalization = normalization.decode()
+                    if isinstance(schema, bytes):
+                        schema = schema.decode()
+                    expected_axes = "sample,snapshot,element,frequency,real_imag"
+                    if axis_order != expected_axes or normalization != "none" or schema != "synchronous-pressure-v1":
+                        raise ValueError("LFDMFP pressure sidecar axis_order/normalization contract mismatch.")
+                    shape = pressure_ds.shape
+                    n_elem = len(dataset.input_signature["element_idx"])
+                    n_freq = len(dataset.input_signature["frequency_hz"])
+                    n_samples = handle["y_range_km"].size
+                    times_ds = handle["pressure/snapshot_start_s"]
+                    if (len(shape) != 5 or shape[0] != n_samples or shape[1] < 1
+                            or shape[2:] != (n_elem, n_freq, 2) or pressure_ds.dtype != np.dtype("float32")
+                            or times_ds.shape != shape[:2]):
+                        raise ValueError("LFDMFP pressure sidecar shape/dtype does not match HDF5 physical axes.")
+                    row = np.asarray(pressure_ds[sample_idx])
+                    times = np.asarray(times_ds[sample_idx], dtype=np.float64)
+                    if not np.isfinite(row).all() or not np.isfinite(times).all() or np.any(np.diff(times) <= 0):
+                        raise ValueError("LFDMFP pressure snapshots/timestamps must be finite and temporally ordered.")
+                    duration = float(pressure_group.attrs.get("snapshot_duration_s", math.nan))
+                    step = float(pressure_group.attrs.get("snapshot_step_s", math.nan))
+                    if not math.isfinite(duration) or duration <= 0 or not math.isfinite(step) or step <= 0:
+                        raise ValueError("LFDMFP pressure snapshot duration/step must be declared and positive.")
+                    if "time/window_start_s" not in handle or "time/window_stop_s" not in handle:
+                        raise ValueError("LFDMFP requires window support metadata for synchronous pressure snapshots.")
+                    window_start = float(np.asarray(handle["time/window_start_s"][sample_idx]).reshape(-1)[0])
+                    window_stop = float(np.asarray(handle["time/window_stop_s"][sample_idx]).reshape(-1)[0])
+                    if (not np.allclose(times, window_start + np.arange(len(times)) * step, rtol=0, atol=1e-8)
+                            or not math.isclose(float(times[-1]) + duration, window_stop, rel_tol=0, abs_tol=1e-8)):
+                        raise ValueError("LFDMFP pressure timestamps disagree with the sample's time support.")
+                    if pressure_rows and row.shape != pressure_rows[0].shape:
+                        raise ValueError("LFDMFP files must use the same snapshot geometry.")
+                    pressure_rows.append(row)
+                    time_rows.append(times)
+            stacked = torch.from_numpy(np.stack(pressure_rows))
+            pressure = torch.complex(stacked[..., 0], stacked[..., 1])
+            snapshot_times = torch.from_numpy(np.stack(time_rows))
+        else:
+            pressure = snapshot_times = None
         return MfpDataBundle(
             x_chw=torch.stack(tensors, dim=0).to(dtype=torch.float32),
             y_range_km=torch.tensor(dataset.labels[:count], dtype=torch.float32).view(-1, 1),
@@ -129,6 +190,8 @@ def load_mfp_dataset(
             source_paths=paths,
             input_signature=dataset.input_signature,
             theta_vec_rad=theta_ref,
+            pressure_snapshots=pressure,
+            pressure_snapshot_start_s=snapshot_times,
         )
     finally:
         dataset.close()
@@ -160,12 +223,17 @@ def build_mfp_reference(
     depth_max_m: float = 100.0,
     depth_step_m: float = 2.0,
     lfd_max_delta_freq_hz: float = 25.0,
+    lfd_integration_max_cell_m: float = 2.0,
+    lfd_integration_rtol: float = 1e-5,
+    lfd_integration_max_refinements: int = 6,
     points_per_wavelength: float = 20.0,
     device: torch.device | str = "cpu",
 ) -> dict[str, object]:
     method = validate_method(method)
     processor = validate_processor(processor)
     architecture = architecture_from_processor(processor)
+    if processor == "lfdmfp" and bundle.pressure_snapshots is None:
+        raise ValueError("LFDMFP build requires synchronous pressure snapshots; legacy SCM/RBD alone is unsupported.")
     env: WaveguideEnv = parse_env_file(env_path)
 
     range_grid_km = build_search_grid(range_min_km, range_max_km, range_step_km, label="range")
@@ -211,6 +279,11 @@ def build_mfp_reference(
         if processor == "lfdmfp"
         else np.zeros((0, 2), dtype=np.int64)
     )
+    if processor == "lfdmfp":
+        # Deterministic physical support filter, independent of test labels.
+        freq_pairs = np.asarray([pair for pair in freq_pairs if all(mode_counts[int(i)] > 0 for i in pair)], dtype=np.int64).reshape(-1, 2)
+        if not len(freq_pairs):
+            raise ValueError("LFDMFP has no declared frequency pairs with propagating modes at both frequencies.")
 
     artifact: dict[str, object] = {
         "artifact_type": artifact_type(method, architecture),
@@ -234,7 +307,33 @@ def build_mfp_reference(
         "freq_pair_indices": torch.from_numpy(freq_pairs),
     }
 
-    if method == "SCM":
+    if processor == "lfdmfp":
+        # Auxiliary source-depth search is independent of integration accuracy.
+        # Reuse the identical modal solution at every quadrature refinement.
+        used = np.unique(freq_pairs)
+        compact_pairs = torch.from_numpy(np.searchsorted(used, freq_pairs))
+        selected_modes = [modal_sets[int(i)] for i in used]
+        def field_factory(nodes, range_slice):
+            return compute_replica_field(selected_modes, source_depths_m=nodes,
+                ranges_km=range_grid_km[range_slice], receiver_depths_m=receiver_depths_m)
+        artifact.update(build_converged_operators(
+            field_factory, bottom_m=env.water_bottom_m, n_ranges=len(range_grid_km),
+            n_elements=len(receiver_depths_m), n_frequencies=len(used), pairs=compact_pairs,
+            max_cell_m=lfd_integration_max_cell_m, rtol=lfd_integration_rtol,
+            max_refinements=lfd_integration_max_refinements, device=device,
+        ))
+        artifact.update({
+            "algorithm_version": ALGORITHM_VERSION,
+            "input_representation": INPUT_REPRESENTATION,
+            "lfd_aggregation": AGGREGATION,
+            "lfd_score_definition": "negative_minimum_scalar_cost",
+            "lfd_depth_estimator": "mean_snapshot_frequency_bartlett_at_selected_range",
+            "lfd_endpoint_policy": "open_nodes_exclude_pressure_release_surface",
+            "lfd_used_frequency_indices": torch.from_numpy(used),
+            "unit_replica": unit_replica.cpu(),
+            "excluded_frequency_indices_no_modes": [i for i, count in enumerate(mode_counts) if count == 0],
+        })
+    elif method == "SCM":
         pair_arr = np.asarray(bundle.input_signature["pair_indices"], dtype=np.int64) - 1  # 0-based [P, 2]
         artifact["scm_pair_indices_zero_based"] = torch.from_numpy(pair_arr)
         artifact["unit_replica"] = unit_replica.cpu()
@@ -269,6 +368,11 @@ def predict_mfp(
         artifact["input_signature"], bundle.input_signature, f"{method}-{architecture} prediction data"
     )
 
+    if processor == "lfdmfp":
+        if bundle.pressure_snapshots is None:
+            raise ValueError("LFDMFP prediction requires synchronous pressure snapshots; legacy SCM/RBD alone is unsupported.")
+        return predict_lfdmfp(artifact, bundle.pressure_snapshots, batch_size=batch_size, device=torch.device(device))
+
     exec_device = torch.device(device)
     range_grid = torch.as_tensor(artifact["range_grid_km"], dtype=torch.float32, device=exec_device)
     depth_grid = torch.as_tensor(artifact["depth_grid_m"], dtype=torch.float32, device=exec_device)
@@ -296,112 +400,44 @@ def predict_mfp(
             n_grid, -1, x_complex_all.size(2)
         )  # [G, E, F]
 
-        if processor == "bartlett":
-            # Precompute Hermitian outer-product weights on stored pairs once: [P_elem * F, G]
-            rep_outer = unit_rep[:, idx_i, :] * unit_rep[:, idx_j, :].conj()  # [G, P_elem, F]
-            weighted_real = (rep_outer.real * pair_weight[None, :, None]).reshape(n_grid, -1).T.contiguous()
-            weighted_imag = (rep_outer.imag * pair_weight[None, :, None]).reshape(n_grid, -1).T.contiguous()
-            inv_f = 1.0 / float(unit_rep.size(2))
-
-            for start in range(0, n_samples, batch_size):
-                batch_c = x_complex_all[start : start + batch_size].to(device=exec_device)
-                flat_r = batch_c.real.reshape(batch_c.size(0), -1)
-                flat_i = batch_c.imag.reshape(batch_c.size(0), -1)
-                scores = (flat_r @ weighted_real + flat_i @ weighted_imag) * inv_f  # [B, G]
-                best_score, best_idx = torch.max(scores, dim=1)
-                z_idx = torch.div(best_idx, n_range, rounding_mode="floor")
-                r_idx = best_idx % n_range
-                pred_ranges.append(range_grid[r_idx].cpu())
-                pred_depths.append(depth_grid[z_idx].cpu())
-                peak_scores.append(best_score.cpu())
-        else:
-            freq_pairs = torch.as_tensor(artifact["freq_pair_indices"], dtype=torch.long, device=exec_device)
-            n_fpairs = int(freq_pairs.size(0))
-            fpair_chunk = 24
-            inv_p = 1.0 / float(n_fpairs)
-
-            for start in range(0, n_samples, batch_size):
-                batch_c = x_complex_all[start : start + batch_size].to(device=exec_device)  # [B, P_elem, F]
-                scores_acc = torch.zeros((batch_c.size(0), n_grid), dtype=torch.float32, device=exec_device)
-                for fp_start in range(0, n_fpairs, fpair_chunk):
-                    fp_slice = freq_pairs[fp_start : fp_start + fpair_chunk]
-                    fa = fp_slice[:, 0]
-                    fb = fp_slice[:, 1]
-
-                    # Replica difference vectors d(g, e, m) = w(g, e, fb) * conj(w(g, e, fa))
-                    d_rep = unit_rep[:, :, fb] * unit_rep[:, :, fa].conj()  # [G, E, M]
-                    d_rep = d_rep / torch.linalg.vector_norm(d_rep, dim=1, keepdim=True).clamp_min(1.0e-12)
-                    d_outer = d_rep[:, idx_i, :] * d_rep[:, idx_j, :].conj()  # [G, P_elem, M]
-                    w_real = (d_outer.real * pair_weight[None, :, None]).reshape(n_grid, -1).T.contiguous()
-                    w_imag = (d_outer.imag * pair_weight[None, :, None]).reshape(n_grid, -1).T.contiguous()
-
-                    # Measured difference covariance D(b, k, m) = R(b, k, fb) * conj(R(b, k, fa))
-                    d_meas = batch_c[:, :, fb] * batch_c[:, :, fa].conj()  # [B, P_elem, M]
-                    frob_sq = torch.sum(
-                        (d_meas.real.square() + d_meas.imag.square()) * pair_weight[None, :, None],
-                        dim=1,
-                        keepdim=True,
-                    )
-                    d_meas = d_meas / torch.sqrt(frob_sq).clamp_min(1.0e-12)
-                    m_real = d_meas.real.reshape(batch_c.size(0), -1)
-                    m_imag = d_meas.imag.reshape(batch_c.size(0), -1)
-                    scores_acc = scores_acc + (m_real @ w_real + m_imag @ w_imag)
-
-                scores_acc = scores_acc * inv_p
-                best_score, best_idx = torch.max(scores_acc, dim=1)
-                z_idx = torch.div(best_idx, n_range, rounding_mode="floor")
-                r_idx = best_idx % n_range
-                pred_ranges.append(range_grid[r_idx].cpu())
-                pred_depths.append(depth_grid[z_idx].cpu())
-                peak_scores.append(best_score.cpu())
+        # Precompute Hermitian outer-product weights on stored pairs once: [P_elem * F, G]
+        rep_outer = unit_rep[:, idx_i, :] * unit_rep[:, idx_j, :].conj()
+        weighted_real = (rep_outer.real * pair_weight[None, :, None]).reshape(n_grid, -1).T.contiguous()
+        weighted_imag = (rep_outer.imag * pair_weight[None, :, None]).reshape(n_grid, -1).T.contiguous()
+        inv_f = 1.0 / float(unit_rep.size(2))
+        for start in range(0, n_samples, batch_size):
+            batch_c = x_complex_all[start : start + batch_size].to(device=exec_device)
+            flat_r = batch_c.real.reshape(batch_c.size(0), -1)
+            flat_i = batch_c.imag.reshape(batch_c.size(0), -1)
+            scores = (flat_r @ weighted_real + flat_i @ weighted_imag) * inv_f
+            best_score, best_idx = torch.max(scores, dim=1)
+            z_idx = torch.div(best_idx, n_range, rounding_mode="floor")
+            r_idx = best_idx % n_range
+            pred_ranges.append(range_grid[r_idx].cpu())
+            pred_depths.append(depth_grid[z_idx].cpu())
+            peak_scores.append(best_score.cpu())
     else:
-        steering = torch.as_tensor(artifact["steering_matrix"], dtype=torch.complex64, device=exec_device)  # [A, E, F]
+        steering = torch.as_tensor(artifact["steering_matrix"], dtype=torch.complex64, device=exec_device)
         beam_rep = torch.as_tensor(artifact["unit_beam_replica"], dtype=torch.complex64, device=exec_device).reshape(
             n_grid, steering.size(0), steering.size(2)
-        )  # [G, A, F]
-
-        if processor == "bartlett":
-            n_freq = int(beam_rep.size(2))
-            inv_f = 1.0 / float(n_freq)
-            rep_conj_perm = beam_rep.permute(2, 1, 0).conj().contiguous()  # [F, A, G]
-            for start in range(0, n_samples, batch_size):
-                batch_c = x_complex_all[start : start + batch_size].to(device=exec_device)  # [B, E, F]
-                beam_meas = _beamform_and_normalize(batch_c, steering)  # [B, A, F]
-                scores_acc = torch.zeros((batch_c.size(0), n_grid), dtype=torch.float32, device=exec_device)
-                for f_idx in range(n_freq):
-                    inner = beam_meas[:, :, f_idx] @ rep_conj_perm[f_idx]  # [B, G]
-                    scores_acc = scores_acc + (inner.real.square() + inner.imag.square())
-                scores_acc = scores_acc * inv_f
-                best_score, best_idx = torch.max(scores_acc, dim=1)
-                z_idx = torch.div(best_idx, n_range, rounding_mode="floor")
-                r_idx = best_idx % n_range
-                pred_ranges.append(range_grid[r_idx].cpu())
-                pred_depths.append(depth_grid[z_idx].cpu())
-                peak_scores.append(best_score.cpu())
-        else:
-            freq_pairs = torch.as_tensor(artifact["freq_pair_indices"], dtype=torch.long, device=exec_device)
-            n_fpairs = int(freq_pairs.size(0))
-            inv_p = 1.0 / float(n_fpairs)
-            for start in range(0, n_samples, batch_size):
-                batch_c = x_complex_all[start : start + batch_size].to(device=exec_device)  # [B, E, F]
-                beam_meas = _beamform_and_normalize(batch_c, steering)  # [B, A, F]
-                scores_acc = torch.zeros((batch_c.size(0), n_grid), dtype=torch.float32, device=exec_device)
-                for fp_idx in range(n_fpairs):
-                    fa = int(freq_pairs[fp_idx, 0].item())
-                    fb = int(freq_pairs[fp_idx, 1].item())
-                    u_rep = beam_rep[:, :, fb] * beam_rep[:, :, fa].conj()  # [G, A]
-                    u_rep = u_rep / torch.linalg.vector_norm(u_rep, dim=1, keepdim=True).clamp_min(1.0e-12)
-                    v_meas = beam_meas[:, :, fb] * beam_meas[:, :, fa].conj()  # [B, A]
-                    v_meas = v_meas / torch.linalg.vector_norm(v_meas, dim=1, keepdim=True).clamp_min(1.0e-12)
-                    inner = v_meas @ u_rep.conj().T  # [B, G]
-                    scores_acc = scores_acc + (inner.real.square() + inner.imag.square())
-                scores_acc = scores_acc * inv_p
-                best_score, best_idx = torch.max(scores_acc, dim=1)
-                z_idx = torch.div(best_idx, n_range, rounding_mode="floor")
-                r_idx = best_idx % n_range
-                pred_ranges.append(range_grid[r_idx].cpu())
-                pred_depths.append(depth_grid[z_idx].cpu())
-                peak_scores.append(best_score.cpu())
+        )
+        n_freq = int(beam_rep.size(2))
+        inv_f = 1.0 / float(n_freq)
+        rep_conj_perm = beam_rep.permute(2, 1, 0).conj().contiguous()
+        for start in range(0, n_samples, batch_size):
+            batch_c = x_complex_all[start : start + batch_size].to(device=exec_device)
+            beam_meas = _beamform_and_normalize(batch_c, steering)
+            scores_acc = torch.zeros((batch_c.size(0), n_grid), dtype=torch.float32, device=exec_device)
+            for f_idx in range(n_freq):
+                inner = beam_meas[:, :, f_idx] @ rep_conj_perm[f_idx]
+                scores_acc = scores_acc + (inner.real.square() + inner.imag.square())
+            scores_acc = scores_acc * inv_f
+            best_score, best_idx = torch.max(scores_acc, dim=1)
+            z_idx = torch.div(best_idx, n_range, rounding_mode="floor")
+            r_idx = best_idx % n_range
+            pred_ranges.append(range_grid[r_idx].cpu())
+            pred_depths.append(depth_grid[z_idx].cpu())
+            peak_scores.append(best_score.cpu())
 
     return (
         torch.cat(pred_ranges, dim=0),

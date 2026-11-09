@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import glob
+from bisect import bisect_left
 import math
 import random
 from pathlib import Path
@@ -133,7 +134,15 @@ def periodic_blocked_split_indices(
     val_fraction: float,
     val_gap_s: float = 0.0,
     num_blocks: int = 5,
+    *,
+    window_start_s: Sequence[float] | None = None,
+    window_stop_s: Sequence[float] | None = None,
 ) -> tuple[list[int], list[int]]:
+    """Keep center-time gaps and, when supplied, disjoint half-open windows.
+
+    The dataset bundle always supplies physical boundaries. Optional boundaries
+    retain the center-only helper API for callers operating on abstract times.
+    """
     if isinstance(val_fraction, bool) or not math.isfinite(val_fraction) or not 0.0 < val_fraction < 1.0:
         raise ValueError("val_fraction must be finite and strictly between 0 and 1.")
     if isinstance(val_gap_s, bool) or not math.isfinite(val_gap_s) or val_gap_s < 0.0:
@@ -151,6 +160,21 @@ def periodic_blocked_split_indices(
         if not math.isfinite(moment):
             raise ValueError("window_center_s values must be finite.")
         times.append(moment)
+
+    boundaries = None
+    if window_start_s is not None or window_stop_s is not None:
+        if window_start_s is None or window_stop_s is None:
+            raise ValueError("Periodic split requires both window_start_s and window_stop_s.")
+        if len(window_start_s) != count or len(window_stop_s) != count:
+            raise ValueError("Periodic split window boundaries must match window_center_s.")
+        boundaries = []
+        for start, center, stop in zip(window_start_s, times, window_stop_s):
+            if isinstance(start, bool) or isinstance(stop, bool) or start is None or stop is None:
+                raise ValueError("Periodic split requires finite physical window boundaries.")
+            start, stop = float(start), float(stop)
+            if not math.isfinite(start) or not math.isfinite(stop) or not start <= center <= stop or start >= stop:
+                raise ValueError("Periodic split requires finite start <= center <= stop and start < stop.")
+            boundaries.append((start, stop))
 
     ordered = sorted(range(count), key=lambda idx: (times[idx], idx))
     val_total = min(max(1, int(round(count * val_fraction))), count - 1)
@@ -181,6 +205,23 @@ def periodic_blocked_split_indices(
         ]
     else:
         train_idx = [idx for idx in ordered if idx not in val_positions]
+    if boundaries is not None:
+        # Merge real validation supports: center gaps alone cannot guarantee
+        # disjoint raw samples for overlapping or variable-duration windows.
+        merged: list[tuple[float, float]] = []
+        for start, stop in sorted(boundaries[idx] for idx in val_idx):
+            if merged and start <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(stop, merged[-1][1]))
+            else:
+                merged.append((start, stop))
+        starts = [start for start, _ in merged]
+
+        def disjoint(idx: int) -> bool:
+            start, stop = boundaries[idx]
+            before_stop = bisect_left(starts, stop)
+            return before_stop == 0 or merged[before_stop - 1][1] <= start
+
+        train_idx = [idx for idx in train_idx if disjoint(idx)]
     if not train_idx or not val_idx:
         raise ValueError(
             "Periodic blocked validation split left an empty train or validation partition "

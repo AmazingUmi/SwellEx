@@ -1,9 +1,13 @@
-"""Complex residual encoder with Gaussian label-distribution head (`complex_FreqResNet_LD`).
+"""Project complex residual regressor with fixed Gaussian LD supervision.
 
-Implements the label-distribution-learning (LDL) localization paradigm (Ge et al., JASA
-2022, 151(6), 4140-4149) on top of the dual-stream physical complex residual encoder so point-wise
-`SmoothL1` regression (`complex_FreqResNet`) vs soft multi-modal Gaussian label-distribution
-supervision can be compared under strictly matched backbone capacity (~112k parameters).
+`complex_FreqResNet_LD` borrows the label-distribution idea from Ge et al., JASA
+2022, 151(6), 4140-4149; it is not the paper's LD-TL architecture or transfer pipeline.
+The shared dual-stream complex encoder feeds K=64 fixed anchors in standardized
+[-2.2, 2.2], sigma=0.12 single-Gaussian targets, expectation readout, and 0.15 KL
+auxiliary loss added to main regression. Target shape is single-peaked even though
+predicted probabilities may be multi-peaked. Physical support/width depend on the
+training target statistics. No dynamic label update or simulation pretraining is
+performed here; `LD_Paper` provides a separate core implementation/ablation.
 """
 from __future__ import annotations
 

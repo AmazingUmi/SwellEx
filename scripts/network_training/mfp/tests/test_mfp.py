@@ -139,6 +139,7 @@ class TestMfpPhysicsAndContracts(unittest.TestCase):
 
             scm_samples = []
             rbd_samples = []
+            pressure_samples = []
             theta_vec = np.deg2rad(np.linspace(-90.0, 90.0, 91, dtype=np.float64))
             delays = steering_delays_from_ssp(theta_vec, rec_depths, env)
             omega = 2.0 * math.pi * freqs
@@ -147,6 +148,7 @@ class TestMfpPhysicsAndContracts(unittest.TestCase):
                 # Inject arbitrary per-frequency source phase psi_s(f) to test phase invariance!
                 source_phase = np.exp(1j * np.asarray([0.3, -1.1, 2.2, 0.7]))
                 p_ef = p_ef * source_phase[None, :]
+                pressure_samples.append(np.stack([p_ef.real, p_ef.imag], axis=-1)[None])
                 p_norm = p_ef / np.linalg.norm(p_ef, axis=0, keepdims=True)
                 cov = np.einsum("if,jf->ijf", p_norm, p_norm.conj())
                 scm_pf = cov[pair_i, pair_j, :]  # [P, F]
@@ -183,9 +185,13 @@ class TestMfpPhysicsAndContracts(unittest.TestCase):
                 h5.create_dataset("split/source_segment_idx", data=np.asarray([1, 2], dtype=np.int64))
                 h5.create_dataset("time/window_center_s", data=np.asarray([10.0, 20.0], dtype=np.float64))
 
+            lfd_results = []
             for method, h5_path in (("SCM", scm_h5), ("RBD", rbd_h5)):
                 bundle = load_mfp_dataset([h5_path], method=method)
-                for processor in ("bartlett", "lfdmfp"):
+                # Song LFDMFP is verified against an independent formula oracle
+                # in test_lfdmfp.py; its depth-integrated minimum need not equal
+                # the exact pointwise matched-field maximum in this fixture.
+                for processor in ("bartlett",):
                     art = build_mfp_reference(
                         bundle,
                         method=method,
@@ -211,6 +217,49 @@ class TestMfpPhysicsAndContracts(unittest.TestCase):
                     wrong_method = "RBD" if method == "SCM" else "SCM"
                     with self.assertRaises(ValueError):
                         load_artifact(art_path, torch.device("cpu"), method=wrong_method, processor=processor)
+
+                with h5py.File(h5_path, "a") as h5:
+                    h5.create_dataset("time/window_start_s", data=[9.5, 19.5])
+                    h5.create_dataset("time/window_stop_s", data=[10.5, 20.5])
+                    pressure = h5.create_dataset("pressure/snapshots", data=np.asarray(pressure_samples, dtype=np.float32))
+                    pressure.attrs["axis_order"] = "sample,snapshot,element,frequency,real_imag"
+                    h5["pressure"].attrs.update(schema="synchronous-pressure-v1", normalization="none",
+                                                snapshot_duration_s=1., snapshot_step_s=1.)
+                    h5.create_dataset("pressure/snapshot_start_s", data=[[9.5], [19.5]])
+                pressure_bundle = load_mfp_dataset([h5_path], method=method, require_pressure=True)
+                lfd = build_mfp_reference(
+                    pressure_bundle, method=method, processor="lfdmfp", env_path=pekeris_env,
+                    dataset_name="synth", range_min_km=.6, range_max_km=1.6, range_step_km=.05,
+                    depth_min_m=18., depth_max_m=66., depth_step_m=6.,
+                )
+                self.assertGreater(float(lfd["integration_depth_grid_m"][0]), 0.)
+                self.assertLess(float(lfd["integration_depth_grid_m"][-1]), env.water_bottom_m)
+                self.assertAlmostEqual(float(lfd["integration_weights_m"].sum()), env.water_bottom_m)
+                self.assertEqual(lfd["lfd_quadrature"]["status"], "passed")
+                if method == "SCM":
+                    other_depth_grid = build_mfp_reference(
+                        pressure_bundle, method=method, processor="lfdmfp", env_path=pekeris_env,
+                        dataset_name="synth", range_min_km=.6, range_max_km=1.6, range_step_km=.05,
+                        depth_min_m=12., depth_max_m=72., depth_step_m=12.,
+                    )
+                    for name in ("integration_depth_grid_m", "integration_weights_m", "lfd_auto_operators", "lfd_cross_operators"):
+                        torch.testing.assert_close(lfd[name], other_depth_grid[name], rtol=0, atol=0)
+                lfd_path = tmp_dir / f"{method}_pressure_lfd.pt"
+                torch.save(lfd, lfd_path)
+                reloaded = load_artifact(lfd_path, torch.device("cpu"), method=method, processor="lfdmfp")
+                result = predict_mfp(reloaded, pressure_bundle)
+                self.assertTrue(all(bool(torch.isfinite(value).all()) for value in result))
+                lfd_results.append(result)
+                # The new algorithm never silently accepts the pre-audit artifact.
+                legacy = dict(lfd)
+                legacy.pop("algorithm_version")
+                torch.save(legacy, lfd_path)
+                with self.assertRaisesRegex(ValueError, "Legacy or unknown"):
+                    load_artifact(lfd_path, torch.device("cpu"), method=method, processor="lfdmfp")
+            # Both datasets contain identical raw pressure. Their /X feature route
+            # must have no effect on the physical LFDMFP result.
+            for scm_value, rbd_value in zip(*lfd_results):
+                torch.testing.assert_close(scm_value, rbd_value)
 
 
 if __name__ == "__main__":
