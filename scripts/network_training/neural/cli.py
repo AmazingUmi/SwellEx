@@ -161,6 +161,30 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Disable per-sample normalization of real and imaginary channels.",
     )
+    train_parser.add_argument(
+        "--mtcl-lambda-cl",
+        type=nonnegative_float,
+        default=None,
+        help="Optional distance-kernel KL weight override for mtcl_Net (default: config 0.25).",
+    )
+    train_parser.add_argument(
+        "--no-striation-branch",
+        action="store_true",
+        help="Disable the Stage-0 frequency-sequence Conformer branch in complex_FreqConformer_LD.",
+    )
+    train_parser.add_argument(
+        "--no-contrast-calibration",
+        action="store_true",
+        help="Disable running_contrast tracking and evaluation contrast calibration in complex_FreqConformer_LD.",
+    )
+    train_parser.add_argument(
+        "--no-hybrid-readout",
+        action="store_true",
+        help=(
+            "Disable linear readout mixing and is_rbd loss-weight asymmetry in "
+            "complex_FreqConformer_LD (uses pure Gaussian LD readout and unified kl_weight=0.15, lambda_cl=0.20)."
+        ),
+    )
     train_parser.set_defaults(func=run_train)
 
     predict_parser = subparsers.add_parser(

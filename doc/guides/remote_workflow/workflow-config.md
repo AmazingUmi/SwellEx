@@ -50,6 +50,8 @@
 | `training.optimizer` | `"adamw"`（缺省） | 显式可选 `adamw` 或 `adam`，转发 `--optimizer`；配置省略该字段时保持历史行为，不注入新的默认配置字段 |
 | `training.grad_clip_max_norm` | `5.0`（缺省） | 非负有限数；`0`完全禁用梯度裁剪，正值为范数上限。写入checkpoint/summary，续训必须一致；缺字段的历史共享checkpoint按5识别 |
 | `training.lr_schedule` | `"cosine"`（缺省） | 显式可选 `cosine` 或 `constant`，转发 `--lr-schedule`；续训保持优化器和调度身份并开启同类型新阶段，禁止静默换算法 |
+| `training.mtcl_lambda_cl` | `0.25`（缺省） | 可选非负有限数，转发 `--mtcl-lambda-cl` 覆盖 `mtcl_Net` 距离核 KL 权重（如设为 `0.20` 与 `complex_FreqResNet_LD_MTCL` 构成等权 `2×2` 消融；其他模型忽略） |
+| `training.conformer_{striation_branch,contrast_calibration,hybrid_readout}` | `true`（缺省） | 三个可选布尔值：设为 `false` 时分别转发 `--no-striation-branch`、`--no-contrast-calibration`、`--no-hybrid-readout` 以对 `complex_FreqConformer_LD` 执行逐组件正交消融（序列化写入检查点，续训须一致） |
 | `grnn.{cv_folds,spread,sigma_candidates}` | `5` / `0.01` / 29 个网格候选值 | `cv_folds = 0` 时直接使用固定平滑因子 `spread`；`cv_folds >= 2` 时要求提供非空的 `sigma_candidates` 列表 |
 | `grnn.{standardize_input,per_sample_channel_norm}` | `false` / `false` | 是否基于参考集做逐特征坐标 z-score 标准化；是否做逐样本实部/虚部通道归一化 |
 | `grnn.{batch_size,predict_batch_size}` | `1024` / `1024` | 正整数评估分块批大小 |

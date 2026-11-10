@@ -95,6 +95,24 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
             raise ValueError(f"{key} must be finite.")
     if args.lr <= 0 or args.weight_decay < 0 or args.huber_beta < 0 or not 0 <= args.dropout < 1 or args.base_channels <= 0:
         raise ValueError("Invalid optimizer, loss, or model settings.")
+    raw_mtcl_lambda_cl = getattr(args, "mtcl_lambda_cl", None)
+    if raw_mtcl_lambda_cl is not None:
+        if (
+            isinstance(raw_mtcl_lambda_cl, bool)
+            or not isinstance(raw_mtcl_lambda_cl, (int, float))
+            or not math.isfinite(raw_mtcl_lambda_cl)
+            or float(raw_mtcl_lambda_cl) < 0.0
+        ):
+            raise ValueError("mtcl_lambda_cl must be finite and nonnegative.")
+    no_striation_branch = bool(getattr(args, "no_striation_branch", False))
+    no_contrast_calibration = bool(getattr(args, "no_contrast_calibration", False))
+    no_hybrid_readout = bool(getattr(args, "no_hybrid_readout", False))
+    ablation_kwargs = {
+        "lambda_cl": float(raw_mtcl_lambda_cl) if raw_mtcl_lambda_cl is not None else None,
+        "use_striation_branch": False if no_striation_branch else None,
+        "use_contrast_calibration": False if no_contrast_calibration else None,
+        "use_hybrid_readout": False if no_hybrid_readout else None,
+    }
     seed_everything(args.seed)
     resume_path = resolve_resume_checkpoint(args)
     resume_checkpoint = None
@@ -247,10 +265,26 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
             input_shape,
             base_channels=args.base_channels,
             dropout=args.dropout,
+            **ablation_kwargs,
         )
     else:
         model_name, config = bindings.model.model_config_from_checkpoint(resume_checkpoint)
         bindings.check_config_shape(config, input_shape)
+        expected_cfg = bindings.model.build_model_config(
+            model_name,
+            input_shape,
+            base_channels=getattr(config, "base_channels", args.base_channels),
+            dropout=getattr(config, "dropout", args.dropout),
+            **ablation_kwargs,
+        )
+        for k in (
+            "lambda_cl",
+            "use_striation_branch",
+            "use_contrast_calibration",
+            "use_hybrid_readout",
+        ):
+            if hasattr(config, k) and getattr(config, k) != getattr(expected_cfg, k):
+                raise ValueError("Resume model ablation configuration differs from checkpoint.")
     device = torch.device(args.device)
     model = bindings.model.build_model(model_name, config).to(device)
     if resume_checkpoint is None and hasattr(model, "configure_training"):

@@ -122,6 +122,7 @@ class RbdMtclNetConfig:
     input_freq_bins: int
     base_channels: int = 16
     dropout: float = 0.15
+    lambda_cl: float = 0.25
 
 
 @dataclass
@@ -130,6 +131,7 @@ class ScmMtclNetConfig:
     input_freq_bins: int
     base_channels: int = 16
     dropout: float = 0.15
+    lambda_cl: float = 0.25
 
 
 @dataclass(frozen=True)
@@ -154,6 +156,9 @@ class RbdFreqConformerLdConfig:
     input_freq_bins: int
     base_channels: int = 16
     dropout: float = 0.15
+    use_striation_branch: bool = True
+    use_contrast_calibration: bool = True
+    use_hybrid_readout: bool = True
 
 
 @dataclass(frozen=True)
@@ -162,3 +167,6 @@ class ScmFreqConformerLdConfig:
     input_freq_bins: int
     base_channels: int = 16
     dropout: float = 0.15
+    use_striation_branch: bool = True
+    use_contrast_calibration: bool = True
+    use_hybrid_readout: bool = True

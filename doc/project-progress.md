@@ -1,12 +1,14 @@
 # SwellEx 项目进展
 
-核对日期：2026-11-09。本版根据当前源码、保留结果及专题02原文一致性审计修正项目状态。历史PASS仅对应其冻结源码和配置，不能迁移到本轮扩展。更早的完整进展保存在[清理前快照](../archive/source/doc/project-progress.pre-cleanup.md)。
+核对日期：2026-11-10。本版根据当前源码、保留结果、专题02原文一致性审计及2026-11-10专题03方案2受控消融与同预算GRNN校准批次修正项目状态。历史PASS仅对应其各自冻结源码和配置，不能跨批次迁移。更早的完整进展保存在[清理前快照](../archive/source/doc/project-progress.pre-cleanup.md)。
 
 追加工作以 `30cdc1e` 为检查点，此后不再提交或推送。下文59槽继续作为既有适配结果保留，不能代替完整ACA/LD-TL/MTCL；完整作者ACA候选、SIO、原生KRAKEN双域仿真及两阶段迁移模块见[专题02完整方法与门禁](report/02-academic-baselines-comparison-report.md#63-完整方法材料s59时间通道审计与仿真迁移门禁)。完整LD已完成20轮仿真预训练和30轮实测微调，330留出窗MAE/RMSE为1043.304/1917.046 m；MTCL完成200轮双域预训练和50轮S头微调，435窗为844.648/1385.098 m，二者均未重现论文精度。ACA完整S5→S59的100+30+30轮已PASS，S5留出为74.333/122.667 m，S59的0%/15%/30%标签预算分别为332.739/488.090、63.976/84.479、39.512/56.343 m。三方法原生测试集合及标签预算不同，不直接排名；各项重建边界仍保留，统一Q另报。
 
 统一Q的新完整方法采用原生特征并沿用历史测试中心、ID与标签，Q1/Q2为避免原始采样重叠各多排除10个拟合窗，形成630/160/700、550/140/800；Q3/Q4维持560/160/700、480/140/800。正式计划为3方法×4Q×3种子、各100目标轮，另计纯仿真源阶段；24份正式原生HDF5、独立LD源20轮及三方法训练门禁均已验收，36个正式任务全部PASS、444份交付文件SHA通过。四Q等权MAE为ACA 92.926±2.511、LD 111.147±4.125、MTCL 171.433±1.243 m，RMSE为109.177±2.882、181.625±29.012、225.601±0.613 m；先对每种子的四Q取均值，再算三种子样本SD。ACA汇总最低，LD在Q2/Q4的MAE及Q2的RMSE更低；不宣称所有任务一致排序。旧59槽与新Q1/Q2不具有完全相同训练预算，Q对共享测试输入，种子SD不代表跨环境不确定度。完整来源、逐Q表与图件见[02第6.1节](report/02-academic-baselines-comparison-report.md#61-统一q使用原生输入36个正式运行完成)。
 
 另按用户确认新增Niu2019独立宽带路线：无标签S5信号审查固定6组36个200–400 Hz扫频事件，保留全部9个完整一维ResNet50和真实多环境仿真；MAG输入、粗细分类及独立协议与通用二维ResNet18/50和Q矩阵分开。24环境/69,120样本及固定更新预算是明示计算规模适配。v2源库与36/6实测事件HDF5、18项测试、物理门禁和全量存储审计均PASS；独立及公共CUDA门禁均已PASS，正式九网run `7340ebff` 完成11000次更新及全部评估：四个仿真测试环境距离MAE/RMSE为276.684/791.691 m，36个实测事件为4789.615/5686.306 m，实测偏差+4755.827 m。该移植未重现论文精度；保留全部负面结果，不用测试误差调参，名义深度仅作代理。详见[方案与材料边界](report/02-academic-baselines-comparison-report.md#65-niu2019独立宽带路线的信号证据与冻结方案)。
+
+2026-11-10追加完成专题03方案2受控消融与同预算小样本GRNN校准批次（不改写75组历史运行结果）：在远端验证Quick Gate `20261110T030038Z-base-full-all-all-468d52e2`（`PASS`）与一致冻结源码摘要 `ef8bbeb37715b0bfea002e7e27f04b05ee95444de5296093db86a11e151a187b` 下，48份预注册预设（[review_20261110](../scripts/remote_workflow/presets/small_sample_generalization/review_20261110/README.md)）驱动的48组正式运行 / 75个新增槽位全部 `PASS`（100%复用既有HDF5特征缓存），连同历史锚点共509槽位台账经汇总校验 `PASS`。该批次补齐了统一 `lambda_cl=0.20` 的严格 `2×2`（`±LD × ±CL@0.20`）因素消融、`complex_FreqConformer_LD` 三组件 Leave-One-Out 消融（透明披露 `is_rbd` 超参分支）及 `Q1–Q5` 四档同索引 `periodic_blocked GRNN` 小样本曲线；完整台账与指标见[补充消融汇总](../output/data/topic03-ablation-20261110/summary/summary.md)、[新增运行清单](../output/data/topic03-ablation-20261110/new-runs-manifest.json)与[专题03第6节](report/03-small-sample-architecture-report.md#6-2026-11-10-补充消融与同预算-grnn-校准结果)。
 
 ## 当前代码与本轮实现
 
@@ -54,9 +56,9 @@
 | 多快拍SCM专题01 | 92组历史独立运行覆盖预处理、时间孔径和频率选择；窄带S1 BestPrep下complex_CNN为92.2±7.5m MAE；宽带W9反向为91.3±3.1m | 支持所列协议下预处理与时间孔径的经验差异，跨尺度样本预算和隔离带差异需一并披露。见[专题01](report/01-scm-multisnapshot-report.md) |
 | 项目主干对照 | complex_FreqResNet在SCM宽带W9正向为77.5±4.1m MAE，complex_CNN为101.9±4.2m | 支持该主干组合在该任务优于历史对照；前端、主干及读出变化不能自动拆成单组件因果贡献 |
 | 专题02旧方法集合 | 原报告122表行对应121唯一run，保留指标和PASS溯源；项目LD的Q1–Q4平均MAE为96.5m，旧mtcl_Net在Q1为84.0±1.3m，旧aca_ResConformer在Q4为70.0±4.2m | 数值属于借鉴变体。GRNN旧参考预算不齐，旧LFDMFP运算不等价，不能当作原论文公平排名。见[专题02复核版](report/02-academic-baselines-comparison-report.md)及其历史快照链接 |
-| 专题03项目架构与抽稀 | 历史Conformer项目模型Q1–Q4平均MAE/RMSE为84.2/96.7m，Q5为83.2±5.0m MAE；50%五任务平均MAE为95.8m；更稀疏时标量模型退化较平缓 | 保留旧结果，不宣称普适样本密度阈值。CL权重不一致且多结构同时变化，不能称严格二因素正交消融。见[专题03复核版](report/03-small-sample-architecture-report.md) |
+| 专题03项目架构与抽稀 | 历史Conformer项目模型Q1–Q4平均MAE/RMSE为84.2/96.7m，Q5为83.2±5.0m MAE；50%五任务平均MAE为95.8m；更稀疏时标量模型退化较平缓。`2026-11-10`补充48组运行/75槽位完成等权`2×2`（`mtcl_Net(0.20)`五任务MAE `103.41±0.63m`）、三组件LOO消融及同索引`periodic_blocked GRNN`四档曲线（五任务MAE `119.80/122.11/122.48/121.00m`） | 历史75运行与旧`legacy GRNN`原样保留不改写；补充实验量化了LD主效应（`SCM Q1–Q4` `-11.41±3.30m` MAE、交互项 `-0.47±2.20m`）及`ContrastCal`/`HybridReadout`/`StriationConformer`工程净贡献，仍不宣称普适样本密度阈值或跨海况泛化。见[专题03复核版](report/03-small-sample-architecture-report.md)及[第6节](report/03-small-sample-architecture-report.md#6-2026-11-10-补充消融与同预算-grnn-校准结果) |
 
-历史Quick Gate `20261108T062521Z-base-full-all-all-7ccdaa87`及专题03原运行索引均予保留；它们证明当时相应工程检查通过，不构成本轮新增模块、sidecar和切分修复的验证。
+历史Quick Gate `20261108T062521Z-base-full-all-all-7ccdaa87`及专题03原运行索引均予保留；它们证明当时相应工程检查通过，不构成本轮新增模块、sidecar和切分修复的验证；`2026-11-10`专题03补充消融与`periodic_blocked GRNN`批次由独立Quick Gate `20261110T030038Z-base-full-all-all-468d52e2`（`PASS`）覆盖。
 
 ## 原文核查后修正的方法身份
 
@@ -67,7 +69,7 @@
 - ACA原方法需要Log-Mel/GCC-PHAT、原AGC和共享融合。早期四阵元子阵属于适配；新 `ACA_Author` 使用21阵元/210对、40,502,545参数和固定作者历史源码数值对照，但该版本与定稿实验的一一对应尚无作者确认。统一Q从头训练与独立S5→S59迁移分别报告。
 - LD-TL需要论文1D-CNN、物理高斯标签、soft CE/argmax、逐样本动态更新及仿真预训后微调。MTCL-Net需要完整SCM、双距离任务、Siamese margin、标准/扰动环境配对和冻结后微调。缺少原仿真和迁移时，只能称核心机制与任务适配。
 - 固定环境Bartlett不代表距离相关环境反演或SBL；真实LFDMFP需要复匹配幅度、完整水柱积分及自谱扣除。旧差频SCM/RBD积的指标独立保留，pressure路径不能复制成RBD结果。
-- 共享距离正则的核为 `exp(-|Δr|/tau_r)`，属于拉普拉斯型而非高斯核；历史mtcl_Net的CL权重0.25，LD+CL为0.20。专题03撤回严格正交和“训练少8倍导致批内邻居少8倍”的断言。
+- 共享距离正则的核为 `exp(-|Δr|/tau_r)`，属于拉普拉斯型而非高斯核；历史mtcl_Net的CL权重0.25，LD+CL为0.20（`2026-11-10`已用统一`lambda_cl=0.20`独立补齐等权`2×2`对照，历史`0.25`保留不改写）。专题03仍撤回“训练少8倍导致批内邻居少8倍”的无直接证据断言。
 
 ## 数据解释与尚未完成的研究
 
@@ -76,9 +78,9 @@
 | 新模块与正式结果 | 59有效槽、17正式run、49神经槽100 epochs和3条LF替代链最终PASS。新数值仅属本轮固定任务、输入和预算，不将历史指标迁入新表，不声称完整论文实验重现 |
 | 原有输入与索引 | [六协议最终parity](../output/data/topic02-review-20261109/parity-v3-six-protocols-final.json)PASS/COMPLETE，23个保存的神经/GRNN产物；SCM Q1–Q4、RBD Q5/Q2的原数组、实际切分与stride1/2/4/8一致，原始训练/验证支持互斥。RBD Q2旧神经checkpoint为NOT_AVAILABLE，以冻结旧helper作用于真实HDF5为依据，不能声称旧神经artifact直接比对 |
 | 新增原生特征跨run | [输入parity](../output/data/topic02-review-20261109/new-input-parity-final.json)读取17run/34HDF5；SCM8组train/test全部20个dataset（含4native）跨cache/种子/替代run字节一致。RBD4组各单run，`SINGLE_RUN_NO_CROSS_RUN_COMPARISON`，总体跨run范围为`PARTIAL_SINGLE_RUN_GROUPS`，不声称RBD native跨run通过 |
-| GRNN比较预算 | 本轮周期holdout仅train索引建库，与neural索引一致。旧专题03仍属legacy随机CV及旧参考预算，不能因新代码完成就重标历史方法公平；同索引小样本GRNN重跑未完成 |
+| GRNN比较预算 | 周期`periodic_blocked` holdout仅以train索引建库，与neural训练/验证隔离带及保端点抽稀步长一致。历史专题03旧GRNN仍属`legacy`随机CV及未扣验证/隔离带预算（五象限四档均MAE `126.97/135.31/134.01/131.07 m`），历史结果原样保留不改写；`2026-11-10`已完成12组补充运行（15槽位）联合专题02 `100%`锚点的`Q1–Q5`四档同索引`periodic_blocked GRNN`重跑，参考窗数（`640/321/161/81`、`560/281/141/71`、`480/241/121/61`）与神经逐档严格一致，五象限均MAE为 `119.80 / 122.11 / 122.48 / 121.00 m`（`SCM Q1–Q4`为`117.90 / 120.74 / 120.50 / 120.02 m`），纠正了旧随机CV邻窗泄漏与选参失真。见[小样本GRNN核验表](../output/data/topic03-ablation-20261110/summary/grnn_small_sample.md) |
 | Q3实际样本计数 | [旧产物审计](../output/data/topic02-review-20261109/parity-q3-count-audit.json)20checkpoint确认神经full/50%/25%/12.5%=560/281/141/71，验证160；旧GRNN三档401/201/101。文档计数原误写528/265/133/67已更正；按表2–13指标列抽取，107模型结果行/887指标cell与旧快照完全一致，非整行字节一致；首次错误expected_counts的FAIL保留，最终parity通过。Q4维持480/140 |
-| 小样本与消融 | 36份Q1–Q4×3步长×3种子预设，Q5复用Q1选RBD；当前只验证规则/保存产物兼容性，未重跑全部旧小样本结果。物理LD支持诊断、统一CL权重正交消融与独立环境验证仍未完成 |
+| 小样本与消融 | 既有抽稀协议含36份`Q1–Q4×3步长×3种子`预设（`Q5`复用`Q1`选`RBD`），历史神经小样本结果保持不变；`2026-11-10`新增48份预注册预设（[review_20261110](../scripts/remote_workflow/presets/small_sample_generalization/review_20261110/README.md)）已在门禁`468d52e2`（源码`ef8bbeb3...1a187b`）下完成48组运行/75槽位（509槽位总台账`PASS`，见[补充汇总](../output/data/topic03-ablation-20261110/summary/summary.md)与[专题03第6节](report/03-small-sample-architecture-report.md#6-2026-11-10-补充消融与同预算-grnn-校准结果)）：等权`2×2`（`±LD × ±CL@0.20`）中`mtcl_Net(0.20)`五象限均MAE为`103.41±0.63 m`（历史`0.25`为`103.63±1.02 m`），确认主导降错来自LD（`SCM Q1–Q4` $\Delta_{\text{LD}}=-11.41\pm3.30\text{ m}$ MAE / $-24.21\pm3.15\text{ m}$ RMSE，交互项 $I=-0.47\pm2.20\text{ m}$ / 五象限 `-0.62±1.75 m`）；`complex_FreqConformer_LD`逐组件LOO透明披露`is_rbd`超参分支并量化五象限$\Delta\text{MAE}$（`ContrastCal` `+7.27±1.21 m`、`HybridReadout` `+3.91±3.99 m`、`StriationConformer` `+1.39±1.17 m`且集中于宽带`Q3/Q4`）。逐运行物理LD越界截断统计及独立海况/跨事件外推验证仍作为后续边界保留 |
 | 源码与训练元数据 | [最终源码/配置审计](../output/data/topic02-review-20261109/source-contract-audit-final.json)PASS/final_acceptance=true，覆盖59槽/49神经槽。快照逐run区分49raw相同与42raw＋7docstring-only/可执行AST一致；当前工作区为后者。[7文件AST证据](../output/data/topic02-review-20261109/legacy-model-docstring-proof.json)保留。元数据证明100 epochs，不替代checkpoint张量或远端数值检查 |
 | 图件身份 | 原Q1–Q3混合面板含superseded LFv1，不能作为全部当前方法图；Q4原六面板QA通过，换行修复后[5份range-time QA](../output/data/topic02-review-20261109/visual-qa-title-wrap.json)和[41项测试](../output/data/topic02-review-20261109/title-wrap-tests.log)通过，不扩大为每张新PDF均目视验收。图在haiqin生成，本地仅渲染检查；[5组metrics.csv新旧字节一致](../output/data/topic02-review-20261109/title-wrap-metrics-byte-parity.json)PASS，没有本地重算 |
 | LFv2积分门禁 | 四Q的401距离/参与频率/频对证书均通过同一2m/1e-5/6规则，连续两次相邻离散成本差界达标，不读取压力/标签。该差界不是真值余项界或声环境真实性证明。4次预算原拒绝保留，仅扩资源至6次，不放宽阈值；高海试误差未触发反向调参 |

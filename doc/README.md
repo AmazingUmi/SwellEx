@@ -4,7 +4,7 @@
 
 - **已验证实验结果与科学解释边界**：[project-progress.md](project-progress.md)
 - **专题实验报告索引**：[report/README.md](report/README.md)（[`01-scm-multisnapshot-report.md`](report/01-scm-multisnapshot-report.md)、[`02-academic-baselines-comparison-report.md`](report/02-academic-baselines-comparison-report.md)、[`03-small-sample-architecture-report.md`](report/03-small-sample-architecture-report.md)）
-- **下一阶段研发任务书（Phase R2+）**：[next-stage-task-spec.md](next-stage-task-spec.md)（配套小样本抽稀协议预设位于 [`scripts/remote_workflow/presets/small_sample_generalization/protocols/`](../scripts/remote_workflow/presets/small_sample_generalization/protocols/)，含 `Q1–Q4 × 3 seeds × 50% / 25% / 12.5%` 的 36 份协议 TOML；Q5 复用 Q1 的 RBD 配置）
+- **下一阶段研发任务书（Phase R2+）**：[next-stage-task-spec.md](next-stage-task-spec.md)（配套小样本抽稀协议预设位于 [`scripts/remote_workflow/presets/small_sample_generalization/protocols/`](../scripts/remote_workflow/presets/small_sample_generalization/protocols/)，含 `Q1–Q4 × 3 seeds × 50% / 25% / 12.5%` 的 36 份协议 TOML，Q5 复用 Q1 的 RBD 配置；补充受控消融与同预算 GRNN 预设位于 [`scripts/remote_workflow/presets/small_sample_generalization/review_20261110/`](../scripts/remote_workflow/presets/small_sample_generalization/review_20261110/)，共 48 份 TOML）
 - **参考文献汇编与方法综述**：[papers_reference/README.md](papers_reference/README.md)（配套表格 [papers.xlsx](papers_reference/papers.xlsx)）
 
 ## 实验包

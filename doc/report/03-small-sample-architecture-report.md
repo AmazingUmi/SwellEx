@@ -1,48 +1,54 @@
 # 专题 03：项目架构与训练子集抽稀评估（历史结果复核版）
 
-复核日期：2026-11-09。本版保留历史指标与run索引，修正[神经方法审计](02-academic-baselines-comparison-report.md#22-神经方法原文与共享组件逐项核对)指出的方法身份、CL权重及因果解释。以下结果属于审计前冻结源码的项目模型，不能改称新注册论文路径的结果。原始叙述及完整旧报告另保存在[审计前快照](../../archive/source/topic02-pre-audit/doc/report/03-small-sample-architecture-report.md)。
+复核日期：2026-11-10（基于 2026-11-09 历史复核版增补方案 2 受控消融与同预算 GRNN 校准）。本版在[第 4 节](#4-历史数值表保留原指标)完整保留审计前冻结历史指标与 run 索引，维持[神经方法审计](02-academic-baselines-comparison-report.md#22-神经方法原文与共享组件逐项核对)更正的方法身份、CL 权重披露及因果解释边界；第 4 节结果仍归属审计前项目模型，不能改称新注册论文路径的结果。针对 2026-11-09 复核指出的“历史 CL 权重不等、Conformer 多组件耦合及小样本 GRNN 预算/切分不一致”三项待验缺口，2026-11-10 新增 48 组受控远端运行（75 个模型槽位，连同冻结锚点共 509 槽位通过核验）统一记录于[第 6 节](#6-2026-11-10-补充消融与同预算-grnn-校准结果)及[附录 A.3](#a3-2026-11-10-补充消融与同预算-grnn-运行索引48-组运行--75-槽位--quick-gate)，不覆盖历史表 2–13。原始叙述及完整旧报告另保存在[审计前快照](../../archive/source/topic02-pre-audit/doc/report/03-small-sample-architecture-report.md)。
 
 ## 1. 方法身份与实际控制条件
 
-本专题比较 `complex_FreqResNet`、其LD/CL扩展和 `complex_FreqConformer_LD`，并引用旧 `niu_Classifier`、`aca_ResConformer` 和GRNN基线。它们是同一S5录音下的项目变体，不构成ACA-Net、MTCL-Net或LD-TL的完整论文复现。新增论文核心模块及后续重跑结果由[专题02](02-academic-baselines-comparison-report.md)另行记录。
+本专题比较 `complex_FreqResNet`、其 LD/CL 扩展和 `complex_FreqConformer_LD`，并引用旧 `niu_Classifier`、`aca_ResConformer` 和 GRNN 基线。它们是同一 S5 录音下的项目变体，不构成 ACA-Net、MTCL-Net 或 LD-TL 的完整论文复现。新增论文核心模块及跨阶段迁移结果由[专题 02](02-academic-baselines-comparison-report.md) 另行记录。
 
-| 旧模型 | 实际目标/结构 | 审计后的解释范围 |
+| 模型槽位 | 实际目标/结构 | 审计后的解释范围与 2026-11-10 补充对照 |
 |---|---|---|
-| `complex_FreqResNet` | 双流复残差、全局池化、标量回归 | 项目主干锚点 |
-| `mtcl_Net` | 同类主干与标量回归，加连续距离核KL；CL权重 **0.25** | 距离邻近正则变体，非论文双环境Siamese margin训练 |
-| `complex_FreqResNet_LD` | 固定标准化高斯标签、期望读出、KL权重0.15，加主回归损失 | 项目LD混合目标，不含LD-TL仿真预训、动态更新和迁移 |
-| `complex_FreqResNet_LD_MTCL` | LD目标加连续距离核KL；CL权重 **0.20** | 与 `mtcl_Net` 的CL权重不同；历史组合比较不能识别严格二因素交互作用 |
-| `complex_FreqConformer_LD` | 保留频率序列的附加分支、训练统计对比度校准、自适应LD/标量混合读出及辅助目标 | 多个结构和目标同时变化，只支持组合级性能比较 |
-| `aca_ResConformer` / `niu_Classifier` | 归一化能量–相位频率注意力 / 三层软标签MLP | 保留历史名称及指标，分别不是原ACA输入和Niu硬分类FNN |
-| 旧GRNN | 高斯核回归、随机CV与旧参考库协议 | 参考预算/内部切分与神经网络不一致，隔离为历史基线 |
+| `complex_FreqResNet` | 双流复残差、全局池化、标量回归 | 项目主干锚点（表 A 因素槽位 `(0,0)`） |
+| `mtcl_Net` | 同类主干与标量回归，加连续距离核 KL；历史默认 CL 权重 **0.25** | 距离邻近正则变体，非论文双环境 Siamese margin 训练；[第 6.2 节](#62-表-a严格等权-22-因素消融ld--cl020与交互作用分析)已补齐等权 `lambda_cl=0.20` 槽位 `(0,1)` |
+| `complex_FreqResNet_LD` | 固定标准化高斯标签、期望读出、KL 权重 0.15，加主回归损失 | 项目 LD 混合目标（槽位 `(1,0)`），不含 LD-TL 仿真预训、动态更新和迁移 |
+| `complex_FreqResNet_LD_MTCL` | LD 目标加连续距离核 KL；CL 权重 **0.20** | 历史与 `mtcl_Net(0.25)` 权重不同；与新增 `mtcl_Net(lambda_cl=0.20)` 共同构成[第 6.2 节](#62-表-a严格等权-22-因素消融ld--cl020与交互作用分析)严格等权 `2×2` 消融槽位 `(1,1)` |
+| `complex_FreqConformer_LD` | 保留频率序列的附加分支、训练统计对比度校准、相干门控 LD/标量混合读出及 `is_rbd` 通道差异化损失权重 | 历史默认多个结构和目标同时变化；[第 6.3 节](#63-表-bcomplex_freqconformer_ld-逐组件-leave-one-outloo消融)已通过三项正交开关完成 Leave-One-Out 逐组件消融 |
+| `aca_ResConformer` / `niu_Classifier` | 归一化能量–相位频率注意力 / 三层软标签 MLP | 保留历史名称及指标，分别不是原 ACA 输入和 Niu 硬分类 FNN |
+| 旧 `GRNN`（`legacy`） | 高斯核回归、随机 CV 与全输入 HDF5 参考库协议 | 参考预算/内部切分与神经网络不一致，保留于第 4 节；同索引 `periodic_blocked GRNN` 全档位重跑见[第 6.1 节](#61-专题-02-校准后-100-经典与物理基线对齐对照)与[第 6.4 节](#64-表-c同索引-periodic_blocked-grnn-小样本退化曲线与窗口预算核验) |
 
-共享 `mtcl_contrastive_loss` 的目标亲和度为 `p_ij ∝ exp(-|r_i-r_j|/tau_r)`，`tau_r=0.08 km`；这是指数绝对距离/拉普拉斯型核，不是高斯距离核。预测相似度由归一化嵌入内积及 `tau_f=0.15` 形成，再作KL。函数名中的MTCL不使其成为Zhao论文的margin目标。
+共享 `mtcl_contrastive_loss` 的目标亲和度为 $p_{ij} \propto \exp(-|r_i - r_j|/\tau_r)$（$\tau_r = 0.08\text{ km}$）；这是指数绝对距离/拉普拉斯型核，不是高斯距离核。预测相似度由归一化嵌入内积及 $\tau_f = 0.15$ 形成，再作 KL。函数名中的 MTCL 不使其成为 Zhao 论文的 margin 目标。
 
-因此撤回原“严格2×2正交消融”解释。历史数据可以描述加入某一组合后的差异，但识别LD和CL交互作用还需要统一CL权重、其余训练条件及多组件受控重跑。Conformer与校准、读出、监督同时变化，不能把总改善拆成各组件已确定的因果贡献。
+**`ComplexFreqConformerLD` 的 `is_rbd` 通道超参分支与正交消融契约披露**（源码见 [`complex_freq_conformer_ld.py`](../../scripts/network_training/neural/models/complex_freq_conformer_ld.py)）：默认完整 `complex_FreqConformer_LD`（`use_striation_branch=True, use_contrast_calibration=True, use_hybrid_readout=True`，与历史检查点逐位等价）在 `SCM`（`is_rbd=False`）与 `RBD`（`is_rbd=True`）两条特征通路上使用了不同的默认读出与损失超参数：
+- **`SCM` 通路（`is_rbd=False`）**：预测输出 $(1 - w_{\text{lin}})\hat{y}_{\text{LD}} + w_{\text{lin}}\hat{y}_{\text{lin}}$ 采用低占比相干自适应线性混合权重 $w_{\text{lin}} = 0.08(1 - 0.75\,\text{coh}_{\text{ind}})$（线性分支占 $2\%\text{–}8\%$），`auxiliary_loss` 中高斯 LD 的有效 KL 权重按批均跨频相干度动态取 $\text{kl\_eff} = 0.08 + 0.07\,\overline{\text{coh}} \in [0.08, 0.15]$（基准属性 `kl_weight = 0.15`），距离核对比正则权重为 `lambda_cl = 0.20`；
+- **`RBD` 通路（`is_rbd=True`）**：采用显著更高的线性标量混合权重 $w_{\text{lin}} = 0.65(1 - 0.85\,\text{coh}_{\text{ind}})$（线性分支占 $9.75\%\text{–}65\%$），并将辅助损失权重下调为固定 `kl_weight = 0.025`、`lambda_cl = 0.08`，以降低有界标准化 LD 锚点与批内距离核 KL 对单快拍波束域特征的牵引。
+
+为在不改变历史默认行为的前提下解耦上述复合设计，模型显式提供三项布尔消融开关：`use_striation_branch`（控制 Stage-0 频序 Conformer 分支、门控残差融合与 `0.04` 权重辅助回归损失）、`use_contrast_calibration`（控制训练期 `running_contrast` 指数滑动统计与评估期均值保持对比度增益校准）与 `use_hybrid_readout`（控制线性读出头与 `is_rbd` 非对称损失分支）。其中[第 6.3 节](#63-表-bcomplex_freqconformer_ld-逐组件-leave-one-outloo消融)新增的 `w/o HybridReadout (unified LD/CL)`（`use_hybrid_readout=False`）同时移除 `linear_head` 并将 `RBD` 与 `SCM` 统一退化为纯高斯 LD 期望读出及固定权重 `kl_weight = 0.15`（$\text{kl\_eff} = 0.15$）、`lambda_cl = 0.20`，从而透明剥离了混合读出与 `is_rbd` 非对称权重的联合效应。
+
+基于上述核查，第 4 节历史表 2–7 自身仍不构成严格 `2×2` 等权消融或单组件因果证明；严格统一 `lambda_cl=0.20` 后的二因素主效应/交互项以及 `complex_FreqConformer_LD` 逐组件净贡献均以[第 6 节](#6-2026-11-10-补充消融与同预算-grnn-校准结果)新增受控实验为准。
 
 ## 2. 抽稀协议、切分及待核验项
 
-神经网络在训练期验证切分之后，对实际拟合子集按序取每第s个索引，并补保最后端点；`s=1/2/4/8` 对应名义100%/50%/25%/12.5%。比例是近似值，因保端点而非精确减半。验证和测试不参与抽稀。
+神经网络在训练期验证切分之后，对实际拟合子集按序取每第 $s$ 个索引，并补保最后端点；`s=1/2/4/8` 对应名义 `100%/50%/25%/12.5%`。比例是近似值，因保端点而非精确减半。验证和测试不参与抽稀。
 
-当前[小样本协议目录](../../scripts/remote_workflow/presets/small_sample_generalization/protocols/)实际有 **36份TOML**：Q1–Q4四类协议×3个抽稀步长×3种子。Q5复用Q1配置并通过 `--method RBD` 选择输入；没有独立 `q5_rbd_...toml` 文件。附录已将该历史误写更正为实际Q1前缀。运行数、模型槽位数和配置文件数不可混算。
+冻结的历史[小样本协议目录](../../scripts/remote_workflow/presets/small_sample_generalization/protocols/)实际有 **36 份 TOML**：`Q1–Q4` 四类协议 × 3 个抽稀步长 × 3 种子。`Q5` 复用 `Q1` 配置并通过 `--method RBD` 选择输入；没有独立 `q5_rbd_...toml` 文件。附录 A.2 已将该历史误写更正为实际 `Q1` 前缀。2026-11-10 增补的受控消融与同预算 GRNN 预设独立存放于 [`presets/small_sample_generalization/review_20261110/`](../../scripts/remote_workflow/presets/small_sample_generalization/review_20261110/README.md)（共 **48 份 TOML**，不改动原 36 份协议）。运行数、模型槽位数和配置文件数不可混算。
 
-保时间端点不保证所有情况下都保距离极值，更不保证抽稀后的训练均值/标准差逐比特不变。固定标准化LD锚点 `[-2.2,2.2]` 与宽度0.12对应的物理距离支持和宽度会随训练统计改变；需逐运行检查train/val/test越界比例、物理锚点及变化幅度。Conformer另有标量混合路径，其整体输出不能直接套用纯LD头的有界结论。
+保时间端点不保证所有情况下都保距离极值，更不保证抽稀后的训练均值/标准差逐比特不变。固定标准化 LD 锚点 `[-2.2, 2.2]` 与宽度 `0.12` 对应的物理距离支持和宽度会随训练统计改变；逐运行检查 `train/val/test` 越界比例、物理锚点偏移及变化幅度仍属未完成的诊断项。Conformer 默认另有标量混合路径，其整体输出不能直接套用纯 LD 头的有界结论。
 
-Q3的[实产物计数审计](../../output/data/topic02-review-20261109/parity-q3-count-audit.json)已更正文档系统误写：神经网络实际full/50%/25%/12.5%为 **560/281/141/71**，验证均160；原文档528/265/133/67未反映已保存产物。核查覆盖full run的2模型以及三个抽稀run各6模型，共20份checkpoint，各档索引逐项等于full训练子集的stride1/2/4/8保端点抽稀，summary计数一致；所核配置均为 `val_gap_s=9.0`、`val_fraction=0.2`。它更正样本预算元数据，不重算或改变历史MAE/RMSE。原文档快照不改。Q4实际480/140经旧产物确认，维持原值。
+`Q3` 的[实产物计数审计](../../output/data/topic02-review-20261109/parity-q3-count-audit.json)已更正历史文档系统误写：神经网络实际 `full/50%/25%/12.5%` 为 **560/281/141/71**，验证均 `160`；原文档 `528/265/133/67` 未反映已保存产物。核查覆盖 full run 的 2 模型以及三个抽稀 run 各 6 模型，共 20 份 checkpoint，各档索引逐项等于 full 训练子集的 `stride=1/2/4/8` 保端点抽稀，summary 计数一致；所核配置均为 `val_gap_s=9.0`、`val_fraction=0.2`。它更正样本预算元数据，不重算或改变历史 MAE/RMSE。原文档快照不改。`Q4` 实际 `480/140` 经旧产物确认，维持原值。
 
-旧GRNN并未与神经网络共享同一训练/验证/gap样本预算。表中训练窗数描述神经网络实际子集，不能直接当成旧GRNN参考库窗数；**Q3旧GRNN的50%/25%/12.5%实际参考库分别为401/201/101窗，从原800窗输入HDF5抽稀，而非神经网络的281/141/71训练子集，且仍由legacy随机CV选σ**；GRNN低样本表现须在相同索引的holdout路径重跑后重新比较。
+第 4 节历史表中的旧 GRNN（`legacy`）并未与神经网络共享同一训练/验证/gap 样本预算：表中训练窗数仅描述神经网络实际子集，不能当成旧 GRNN 参考库窗数（例如 **`Q3` 旧 GRNN 的 `50%/25%/12.5%` 实际参考库分别为 `401/201/101` 窗，直接从原 `800` 窗输入 HDF5 抽稀，而非神经网络的 `281/141/71` 训练子集，且仍由 `legacy` 随机 CV 选 $\sigma$**；`Q2/Q4` 旧 GRNN 相应为 `700/351/176/89` 窗）。2026-11-10 已在严格相同 `periodic_blocked` 训练/验证隔离索引与 `stride=1/2/4/8` 保端点抽稀下完成 `Q1–Q5` 全部 20 个档位的同预算 GRNN 校准重跑与窗口数逐档核验（详见[第 6.4 节](#64-表-c同索引-periodic_blocked-grnn-小样本退化曲线与窗口预算核验)），第 4 节旧表维持 `legacy` 历史记录不变。
 
-本轮同时修复周期分块隔离的时间支持判定。六协议实际HDF5、helper、checkpoint/reference及当前neural/GRNN的索引与stride1/2/4/8规则parity已完整通过（见第5节），Q3旧神经full/抽稀实际产物也已核实。RBD反向缺历史神经checkpoint、RBD原生输入只有单run的证据边界仍需披露；索引一致不等于所有泄漏风险或泛化问题均已排除。若索引改变，受影响模型和全部抽稀档位需要新run，不覆盖下表。
+此前同时修复了周期分块隔离的时间支持判定。六协议实际 HDF5、helper、checkpoint/reference 及当前 neural/GRNN 的索引与 `stride=1/2/4/8` 规则 parity 已完整通过（见第 5 节），`Q3` 旧神经 full/抽稀实际产物也已核实。`RBD` 反向缺历史神经 checkpoint、`RBD` 原生补充特征（专题 02）只有单 run 的证据边界仍予保留；索引一致不等于所有泛化风险均已排除。新增实验统一单列于第 6 节，不覆盖第 4 节历史表。
 
 ## 3. 历史观察与尚待检验的解释
 
-在这些冻结结果内，`complex_FreqConformer_LD` 的Q1–Q4平均MAE为84.2m、五任务平均84.0m；50%时五任务平均95.8m。更稀疏时，项目标量模型的平均退化较平缓；Q4中旧 `aca_ResConformer` 的MAE在100%与12.5%分别为70.0m和81.9m。这些描述仅针对本组任务和预算，不能外推为普遍样本阈值或部署选型规则。
+在第 4 节冻结结果内，`complex_FreqConformer_LD` 的 `Q1–Q4` 平均 MAE 为 `84.2 m`、五任务平均 `84.0 m`；`50%` 时五任务平均 `95.8 m`。更稀疏时，项目标量模型的平均退化较平缓；`Q4` 中旧 `aca_ResConformer` 的 MAE 在 `100%` 与 `12.5%` 分别为 `70.0 m` 和 `81.9 m`。这些描述仅针对本组任务和预算，不能外推为普遍样本阈值或部署选型规则。
 
-训练总样本减少8倍不推出批内有效邻居密度减少8倍：batch大小、距离分布、抽样顺序和亲和度归一共同决定批内权重。没有实际批内距离、有效邻居数、嵌入和梯度诊断时，不能断言正样本枯竭、流形撕裂或锚点覆盖空洞造成误差变化。
+训练总样本减少 8 倍不推出批内有效邻居密度减少 8 倍：batch 大小、距离分布、抽样顺序和亲和度归一共同决定批内权重。在缺乏逐批距离分布、有效邻居数、嵌入谱和梯度诊断时，仍不能断言“正样本枯竭”“流形撕裂”或“锚点覆盖空洞”是稀疏退化的唯一内部机制。
 
-学习特征在池化前仍可编码频率和空间结构；全局池化本身不足以证明全部条纹或深度信息消失。通道对比度统计变化也不能直接归因于阵列倾角、海底斜坡或船体方向；SCM已逐频归一，特征均值不能直接解释为原始绝对声压能量。校准设计、条纹分支和混合读出可作为动机或可检验假设，需独立消融及环境证据支持因果归因。
+学习特征在池化前仍可编码频率和空间结构；全局池化本身不足以证明全部条纹或深度信息消失。通道对比度统计变化也不能直接归因于阵列倾角、海底斜坡或船体方向；SCM 已逐频归一，特征均值不能直接解释为原始绝对声压能量。[第 6.3 节](#63-表-bcomplex_freqconformer_ld-逐组件-leave-one-outloo消融)的受控 LOO 消融现已量化了对比度校准、频序 Conformer 分支与混合读出在 `Q1–Q5` 上的**算法组件净贡献与象限权衡**，但这仍属于模型组件层面的实证归因，将其对应到特定海洋波导或阵倾物理成因仍需独立声场敏感性证据。
 
-全部 `mean ± SD` 为种子 `{2026,2027,2028}` 的描述统计（样本SD），不表示跨海况置信区间。历史图表中的★及排序只标识该旧表候选集合内数值较小的行，不代表对原论文方法或独立环境的优势。旧LFDMFP行是逐元素差频旧算法，须从论文LFDMFP比较中隔离；旧Bartlett是固定环境基准。
+全部 `mean ± SD` 为种子 `{2026, 2027, 2028}` 的描述统计（样本 SD，`ddof=1`），不表示跨海况置信区间。历史图表中的 ★ 及排序只标识该旧表候选集合内数值较小的行，不代表对原论文方法或独立环境的优势。第 4 节旧 `LFDMFP` 行是逐元素差频旧算法，须从论文 Song 2024 LFDMFP 比较中隔离（开放 GL8 v2 对照见[第 6.1 节](#61-专题-02-校准后-100-经典与物理基线对齐对照)）；`Bartlett_MFP` 是固定环境基准。
 
 ## 4. 历史数值表（保留原指标）
 
@@ -231,13 +237,139 @@ LFDMFP v1短程PASS未验证宽频水柱积分充分性，后续开放GL8 v2按�
 
 旧模型出处/机制归因更正有[7文件AST证明](../../output/data/topic02-review-20261109/legacy-model-docstring-proof.json)，当前49项运行时源码为42项raw相同＋7项仅docstring不同且可执行AST一致；最终审计逐run区分这两种快照，不笼统宣称当前49项raw均相同。所有49神经槽100 epochs是元数据验收，不是checkpoint张量逐元素比较。
 
-专题02的GRNN与MTCL同域消融宏平均差约0.250m，不支持稳定优劣；其LD从头训练、MTCL同域距离配对和ACA输入适配也不能替代论文完整仿真迁移。本专题的物理LD支持诊断、统一CL权重消融和同索引GRNN小样本重跑仍未完成。独立海况/事件、距离外推及完整仿真到实测迁移仍是后续研究，不因当前59槽PASS而视为已验证。
+专题02的GRNN与MTCL同域消融宏平均差约0.250m，不支持稳定优劣；其LD从头训练、MTCL同域距离配对和ACA输入适配也不能替代论文完整仿真迁移。2026-11-10已在统一源码快照与门禁 `468d52e2` 下补齐本专题的统一 `lambda_cl=0.20` 二因素消融、`complex_FreqConformer_LD` 三组件 Leave-One-Out 消融及同索引 `periodic_blocked GRNN` 小样本重跑（见[第 6 节](#6-2026-11-10-补充消融与同预算-grnn-校准结果)与[附录 A.3](#a3-2026-11-10-补充消融与同预算-grnn-运行索引48-组运行--75-槽位--quick-gate)）。逐运行物理LD锚点越界比例诊断、批内有效邻居/梯度诊断、项目复数架构的完整仿真预训练迁移，以及独立海况/跨事件泛化与距离外推仍属未完成的后续研究边界，不因当前验收PASS而视为已验证。
 
 原Q1–Q3混合多面板含superseded LFv1，不作为全部当前方法图；Q4首次v2六面板[视觉QA](../../output/data/topic02-review-20261109/visual-qa-Q4.json)已通过。其余5组重导的range-time PDF已[逐一视觉QA通过](../../output/data/topic02-review-20261109/visual-qa-title-wrap.json)，[41项回归](../../output/data/topic02-review-20261109/title-wrap-tests.log)亦通过；只对这5份range-time验收，不把所有新PDF或旧标题裁切图都记为目视通过。[5组新旧metrics.csv字节一致](../../output/data/topic02-review-20261109/title-wrap-metrics-byte-parity.json)PASS，本地仅比较字节；本专题历史图件身份不变。
 
+## 6. 2026-11-10 补充消融与同预算 GRNN 校准结果
+
+本节在不改动[第 4 节](#4-历史数值表保留原指标)历史表 2–13 原始指标的前提下，汇总 2026-11-10 预注册方案 2 补充实验结果。全部新增运行在统一冻结源码快照 `ef8bbeb37715b0bfea002e7e27f04b05ee95444de5296093db86a11e151a187b`（远端 Quick Gate `20261110T030038Z-base-full-all-all-468d52e2` `PASS`）下执行，由 [`presets/small_sample_generalization/review_20261110/`](../../scripts/remote_workflow/presets/small_sample_generalization/review_20261110/README.md) 的 **48 份预注册 TOML 配置**驱动（`[dataset]/[rbd]/[scm]` 与既有协议逐字节一致，远端 `haiqin` **100% 直接命中既有 HDF5 特征缓存**），共完成 **48 组远端实验运行 / 75 个新增模型槽位**（运行清单见 [`new-runs-manifest.json`](../../output/data/topic03-ablation-20261110/new-runs-manifest.json)）。随后由纯标准库汇总校验器 [`topic03_ablation_summary.py`](../../scripts/remote_workflow/topic03_ablation_summary.py) 对总计 **509 个模型槽位**（[`ledger.json`](../../output/data/topic03-ablation-20261110/ledger.json)：434 个既有冻结锚点槽位 + 75 个新增槽位）执行象限内测试集 `source_segment_indices` 逐窗一致性（`Q1/Q3/Q5 = 700` 窗、`Q2/Q4 = 800` 窗）与神经网络/GRNN 窗口预算逐档核验，状态为 `PASS`（零诊断错误；完整产物位于 [`output/data/topic03-ablation-20261110/`](../../output/data/topic03-ablation-20261110/summary/summary.md)、[`grnn_small_sample.md`](../../output/data/topic03-ablation-20261110/summary/grnn_small_sample.md) 与 [`diagnostics.json`](../../output/data/topic03-ablation-20261110/summary/diagnostics.json)）。
+
+### 6.1 专题 02 校准后 `100%` 经典与物理基线对齐对照
+
+为避免将第 4 节历史 `legacy GRNN` 与旧逐元素差频 `LFDMFP` 误读为同预算或原论文实现，下表将[专题 02 第 5.3 节](02-academic-baselines-comparison-report.md#53-正式59槽结果远端验收完成)已完成远端验收的 `100%`（`stride=1`）校准后基线与第 4 节历史基线并列对照（所有距离误差单位为 `m`）：
+
+| 基线类别与协议口径 | `Q1` (`SCM`) | `Q2` (`SCM` / 辅线 `RBD`) | `Q3` (`SCM`) | `Q4` (`SCM`) | `SCM Q1–Q4` 均 MAE (RMSE) | `Q5` (`RBD`) | `Q1–Q5` 均 MAE | 溯源短码与适用边界 |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| **同索引 `periodic_blocked GRNN`**（仅以神经同索引训练窗建库：`640/560/560/480/640`） | **163.1** *(163.09 / 180.69)* | **143.2** *(143.23 / 159.40)*；`RBD`: **124.8** *(124.83 / 145.16)* | **83.0** *(83.01 / 102.72)* | **82.3** *(82.29 / 105.42)* | **117.9** *(117.90 / 137.06)* | **127.4** *(127.38 / 146.20)* | **119.8** *(119.80)* | `412a73ab`, `f45b09fc` (`RBD`: `204a4c6a`), `fb54d303`, `6fd46f0f`, `fdb783de`；与神经网络严格同预算（`Q2 RBD` 不计入四/五象限均值） |
+| 历史 `legacy GRNN`（第 4 节表 2–7，未扣验证/隔离带：`800/700/800/700/800`） | 176.6 *(176.62 / 194.5)* | 151.0 *(151.01 / 171.1)* | 82.8 *(82.78 / 103.5)* | 96.4 *(96.37 / 115.7)* | 126.7 *(126.69 / 146.2)* | 128.1 *(128.06 / 147.8)* | 127.0 *(126.97)* | `bada7e0c`, `534865c5`, `9dded271`, `49190e6d`, `83906449`；多占 20%–31% 参考窗且采用随机 CV，仅作历史留档 |
+| **开放 GL8 全水柱积分 `LFDMFP v2`**（同步 `/pressure/snapshots` + Song 2024 式 (3)(5)(11)） | **211.5** *(211.48 / 289.67)* | **294.9** *(294.93 / 376.61)* | **917.7** *(917.67 / 983.26)* | **887.3** *(887.25 / 960.92)* | **577.8** *(577.83 / 652.61)* | —（原 `RBD` 不直接承载同步阵元声压） | — | `783943d1`, `9811c7e8`, `22ccd6eb`, `6fd46f0f`；通过双级开放 GL8 算子差界证书（`rtol=1e-5`） |
+| 历史逐元素差频 `LFDMFP`（第 4 节表 3–7 已退役旧实现） | 89.6 *(95.7)* | 323.0 *(349.7)* | 575.7 *(787.8)* | 525.1 *(727.8)* | 378.4 *(490.3)* | 352.7 *(442.3)* | 373.2 | `57bf65d7`, `9288163a`, `0126394a`, `6779ef88`, `b40f02dd`；缺少复匹配幅度水柱积分与自谱扣除，与 v2 物理算子不同，仅作已退役旧实现留档 |
+
+### 6.2 表 A：严格等权 `2×2` 因素消融（`±LD × ±CL@0.20`）与交互作用分析
+
+新增 `mtcl_Net(lambda_cl=0.20)`（15 个槽位：`Q1–Q5 × 3` 种子）后，四个核心复残差模型在同一架构主干、同一训练超参数与统一距离核对比权重 `lambda_cl=0.20` 下构成严格正交 `2×2` 设计。记槽位指标为 $M_{ab}$（$a \in \{0,1\}$ 表示是否启用高斯标签分布读出 `LD`，$b \in \{0,1\}$ 表示是否启用 `lambda_cl=0.20` 距离核对比正则），配对种子下的二因素主效应与交互作用项定义为：
+
+$$\Delta_{\text{LD}} = \frac{1}{2}\left[(M_{10} - M_{00}) + (M_{11} - M_{01})\right], \qquad \Delta_{\text{CL@0.20}} = \frac{1}{2}\left[(M_{01} - M_{00}) + (M_{11} - M_{10})\right], \qquad I = (M_{11} - M_{10}) - (M_{01} - M_{00})$$
+
+**表 A-1：严格等权 `2×2` 因素消融（`±LD × ±CL@0.20`）测试 MAE 汇总与主效应/交互项（单位：`m`，3 种子 `mean ± sd`）**
+
+| 因素槽位 / 效应 | `Q1` (`SCM`) | `Q2` (`SCM`) | `Q3` (`SCM`) | `Q4` (`SCM`) | `SCM Q1–Q4` 均 MAE | `Q5` (`RBD`) | `Q1–Q5` 均 MAE |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `(0,0) complex_FreqResNet` | 85.10 ± 5.13 | 136.52 ± 5.13 | 77.52 ± 4.09 | 131.51 ± 6.67 | 107.66 ± 1.33 | 87.77 ± 7.20 | 103.68 ± 2.17 |
+| `(0,1) mtcl_Net(lambda_cl=0.20)` | 84.48 ± 1.86 | 139.05 ± 7.99 | 75.77 ± 2.86 | 129.92 ± 9.10 | 107.31 ± 2.31 | 87.83 ± 6.21 | 103.41 ± 0.63 |
+| `(1,0) complex_FreqResNet_LD` | 89.40 ± 3.66 | 128.32 ± 2.59 | 70.94 ± 4.79 | 97.29 ± 2.19 | 96.49 ± 2.22 | 98.69 ± 3.15 | 96.93 ± 2.09 |
+| `(1,1) complex_FreqResNet_LD_MTCL(lambda_cl=0.20)` | 92.82 ± 0.96 | 128.27 ± 2.09 | 71.11 ± 5.00 | 90.45 ± 5.29 | 95.66 ± 2.85 | 97.50 ± 5.15 | 96.03 ± 2.68 |
+| `[Hist] mtcl_Net(lambda_cl=0.25)`（历史对照） | 83.96 ± 1.33 | 138.96 ± 7.52 | 76.57 ± 4.09 | 129.65 ± 9.20 | 107.28 ± 2.84 | 89.00 ± 6.93 | 103.63 ± 1.02 |
+| **$\Delta_{\text{LD}}$（主效应）** | **+6.32 ± 5.56** | **-9.49 ± 6.81** | **-5.62 ± 5.48** | **-36.85 ± 10.49** | **-11.41 ± 3.30** | **+10.30 ± 9.40** | **-7.07 ± 3.23** |
+| **$\Delta_{\text{CL@0.20}}$（主效应）** | +1.40 ± 0.26 | +1.24 ± 1.50 | -0.79 ± 3.59 | -4.21 ± 1.29 | -0.59 ± 0.99 | -0.57 ± 4.10 | -0.58 ± 1.53 |
+| **$I$（二因素交互项）** | +4.03 ± 6.76 | -2.58 ± 2.80 | +1.94 ± 6.46 | -5.25 ± 9.61 | **-0.47 ± 2.20** | -1.25 ± 8.22 | **-0.62 ± 1.75** |
+
+**表 A-2：严格等权 `2×2` 因素消融测试 RMSE 与 P95 汇总（单位：`m`，3 种子 `mean ± sd`）**
+
+| 因素槽位 / 效应 | `Q1` RMSE | `Q2` RMSE | `Q3` RMSE | `Q4` RMSE | `SCM Q1–Q4` 均 RMSE | `Q5` RMSE | `Q1–Q5` 均 RMSE | `SCM Q1–Q4` 均 P95 | `Q1–Q5` 均 P95 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `(0,0) complex_FreqResNet` | 120.40 ± 0.21 | 166.11 ± 9.41 | 118.94 ± 3.45 | 155.08 ± 9.02 | 140.13 ± 4.25 | 128.59 ± 2.68 | 137.82 ± 2.94 | 315.95 ± 17.43 | 316.83 ± 16.12 |
+| `(0,1) mtcl_Net(lambda_cl=0.20)` | 121.26 ± 3.17 | 167.29 ± 11.17 | 115.07 ± 5.50 | 156.36 ± 8.32 | 140.00 ± 5.13 | 132.67 ± 7.55 | 138.53 ± 4.11 | 308.79 ± 13.77 | 314.93 ± 13.83 |
+| `(1,0) complex_FreqResNet_LD` | 103.72 ± 4.94 | 143.79 ± 3.44 | 97.95 ± 4.52 | 116.78 ± 5.66 | 115.56 ± 3.42 | 117.35 ± 2.67 | 115.92 ± 2.89 | 221.42 ± 14.54 | 218.98 ± 13.66 |
+| `(1,1) complex_FreqResNet_LD_MTCL(lambda_cl=0.20)` | 109.40 ± 1.66 | 145.60 ± 4.37 | 96.07 ± 2.41 | 113.49 ± 11.01 | 116.14 ± 4.64 | 121.13 ± 3.64 | 117.14 ± 4.20 | 221.03 ± 13.92 | 222.84 ± 11.70 |
+| `[Hist] mtcl_Net(lambda_cl=0.25)` | 120.85 ± 2.85 | 167.34 ± 10.19 | 116.07 ± 6.64 | 156.22 ± 9.04 | 140.12 ± 5.52 | 134.20 ± 9.01 | 138.94 ± 4.34 | 308.71 ± 14.00 | 315.80 ± 13.06 |
+| **$\Delta_{\text{LD}}$（主效应）** | **-14.28 ± 1.77** | **-22.01 ± 8.70** | **-20.00 ± 2.55** | **-40.58 ± 10.64** | **-24.21 ± 3.15** | **-11.39 ± 6.36** | **-21.65 ± 1.35** | **-91.14 ± 9.03** | **-94.97 ± 7.25** |
+| **$\Delta_{\text{CL@0.20}}$（主效应）** | +3.27 ± 0.27 | +1.50 ± 2.39 | -2.87 ± 2.74 | -1.01 ± 1.76 | +0.22 ± 0.99 | +3.93 ± 5.09 | +0.96 ± 1.73 | -3.78 ± 1.76 | +0.97 ± 1.59 |
+| **$I$（二因素交互项）** | +4.82 ± 6.81 | +0.63 ± 1.93 | +1.98 ± 7.60 | -4.57 ± 12.76 | **+0.72 ± 1.02** | -0.30 ± 7.38 | **+0.51 ± 0.68** | +6.77 ± 5.14 | +5.76 ± 6.62 |
+
+受控 `2×2` 实验支持三项明确结论（完整 Debiased RMSE 与 Bias 明细见 [`summary.md`](../../output/data/topic03-ablation-20261110/summary/summary.md)）：
+1. **排除历史 CL 权重差异的伪混淆**：等权槽位 `(0,1) mtcl_Net(lambda_cl=0.20)` 的五象限均 MAE 为 `103.41 ± 0.63 m`（`SCM Q1–Q4` 为 `107.31 ± 2.31 m`），与历史 `lambda_cl=0.25` 的 `103.63 ± 1.02 m`（`SCM Q1–Q4` 为 `107.28 ± 2.84 m`）高度一致，证明第 4 节历史组合趋势并非由 `0.25` 与 `0.20` 的权重差制造。
+2. **高斯标签分布读出 $\Delta_{\text{LD}}$ 是跨象限降错与抑峰的主导因素，但伴随单快拍正向有界收缩权衡**：`LD` 在 `SCM Q1–Q4` 上带来 MAE `-11.41 ± 3.30 m`、RMSE `-24.21 ± 3.15 m`、P95 `-91.14 ± 9.03 m` 的显著改善（五象限均 MAE `-7.07 ± 3.23 m`、RMSE `-21.65 ± 1.35 m`、P95 `-94.97 ± 7.25 m`），尤其在反向宽带 `Q4` 大幅降低 MAE `-36.85 ± 10.49 m`（RMSE `-40.58 ± 10.64 m`）；但在单快拍正向 `Q1` 与 `Q5` 上，标准化有界高斯期望读出对远端预测产生向中心收缩的系统负偏（Bias 变化 `-12.46 m` / `-17.60 m`），使平均绝对误差微升 `+6.32 ± 5.56 m` 与 `+10.30 ± 9.40 m`，尽管其尾部抑制仍使 `Q1`/`Q5` 的 RMSE 同步下降 `-14.28 ± 1.77 m` 与 `-11.39 ± 6.36 m`。
+3. **距离核对比正则 $\Delta_{\text{CL@0.20}}$ 平均主效应微弱，且与 `LD` 呈近似可加关系**：$\Delta_{\text{CL@0.20}}$ 在四/五象限均 MAE 上仅为 `-0.59 ± 0.99 m` 与 `-0.58 ± 1.53 m`，主要在跨 CPA 宽带反向 `Q4` 提供额外 MAE 改善（`-4.21 ± 1.29 m`）并收紧标量头跨象限种子标准差（`Q1–Q5` SD 从 `2.17 m` 收至 `0.63 m`）。二因素交互项 $I$ 在 `SCM Q1–Q4`（MAE `-0.47 ± 2.20 m`、RMSE `+0.72 ± 1.02 m`）与 `Q1–Q5`（MAE `-0.62 ± 1.75 m`、RMSE `+0.51 ± 0.68 m`）上均接近零且小于各自种子标准差，表明两者在本任务协议下以近似线性可加方式协同，不存在强超加性耦合。
+
+### 6.3 表 B：`complex_FreqConformer_LD` 逐组件 Leave-One-Out（LOO）消融
+
+以完整模型 `Full: complex_FreqConformer_LD`（三项开关全开 `(True, True, True)`）为基准，每次仅关闭单一组件（共新增 `3 × 15 = 45` 个槽位），定义配对退化量 $\Delta\text{MAE} = \text{MAE}(\text{variant}) - \text{MAE}(\text{Full})$ 与 $\Delta\text{RMSE} = \text{RMSE}(\text{variant}) - \text{RMSE}(\text{Full})$（正值代表移除该组件后误差恶化，即该组件的净正向贡献）：
+
+**表 B-1：`complex_FreqConformer_LD` 逐组件 LOO 消融跨象限 MAE 与汇总指标表（单位：`m`，3 种子 `mean ± sd`）**
+
+| 消融配置（开关状态 `(Striation, ContrastCal, HybridReadout)`） | `Q1` MAE | `Q2` MAE | `Q3` MAE | `Q4` MAE | `SCM Q1–Q4` 均 MAE | `SCM Q1–Q4` 均 RMSE | `Q5` (`RBD`) MAE | `Q1–Q5` 均 MAE | `Q1–Q5` 均 RMSE | `Q1–Q5` $\Delta\text{MAE}$ | `Q1–Q5` $\Delta\text{RMSE}$ |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `Base: complex_FreqResNet_LD_MTCL`（无三项扩展） | 92.82 ± 0.96 | 128.27 ± 2.09 | 71.11 ± 5.00 | 90.45 ± 5.29 | 95.66 ± 2.85 | 116.14 ± 4.64 | 97.50 ± 5.15 | 96.03 ± 2.68 | 117.14 ± 4.20 | +12.01 ± 1.42 | +17.79 ± 1.78 |
+| `w/o StriationConformer` `(False, True, True)` | 85.67 ± 1.50 | 110.64 ± 3.00 | 80.06 ± 8.13 | 66.69 ± 3.88 | 85.77 ± 2.13 | 100.05 ± 4.10 | 84.00 ± 3.34 | 85.41 ± 2.21 | 101.88 ± 3.41 | **+1.39 ± 1.17** | **+2.54 ± 0.80** |
+| `w/o ContrastCal` `(True, False, True)` | 93.71 ± 4.65 | 120.41 ± 1.48 | 72.10 ± 4.68 | 82.01 ± 7.45 | 92.06 ± 2.50 | 110.30 ± 3.26 | 88.24 ± 5.66 | 91.29 ± 3.13 | 112.91 ± 4.59 | **+7.27 ± 1.21** | **+13.57 ± 1.68** |
+| `w/o HybridReadout (unified LD/CL)` `(True, True, False)` | 88.64 ± 5.30 | 110.48 ± 3.33 | 73.28 ± 2.62 | 68.80 ± 7.73 | 85.30 ± 1.48 | 99.09 ± 2.28 | 98.46 ± 4.37 | 87.93 ± 2.04 | 101.61 ± 2.79 | **+3.91 ± 3.99** | **+2.27 ± 4.65** |
+| **`Full: complex_FreqConformer_LD`** `(True, True, True)` | **88.76 ± 3.53** | **109.01 ± 4.38** | **76.69 ± 3.98** | **62.42 ± 5.66** | **84.22 ± 2.51** | **96.74 ± 3.17** | **83.22 ± 5.03** | **84.02 ± 3.01** | **99.34 ± 3.79** | +0.00 ± 0.00 | +0.00 ± 0.00 |
+
+**表 B-2：逐象限与跨象限配对退化量 $\Delta\text{MAE}$ / $\Delta\text{RMSE}$ 明细（相对完整 `complex_FreqConformer_LD`，单位：`m`）**
+
+| 消融配置 | `Q1` $\Delta\text{MAE}$ ($\Delta\text{RMSE}$) | `Q2` $\Delta\text{MAE}$ ($\Delta\text{RMSE}$) | `Q3` $\Delta\text{MAE}$ ($\Delta\text{RMSE}$) | `Q4` $\Delta\text{MAE}$ ($\Delta\text{RMSE}$) | `SCM Q1–Q4` $\Delta\text{MAE}$ ($\Delta\text{RMSE}$) | `Q5` $\Delta\text{MAE}$ ($\Delta\text{RMSE}$) |
+|---|---:|---:|---:|---:|---:|---:|
+| `Base: complex_FreqResNet_LD_MTCL` | +4.05 ± 3.90 (+10.07 ± 2.22) | +19.26 ± 3.47 (+27.09 ± 2.58) | -5.58 ± 7.50 (+3.85 ± 4.85) | +28.03 ± 0.84 (+36.60 ± 7.91) | +11.44 ± 0.47 (+19.40 ± 2.33) | +14.28 ± 6.73 (+11.36 ± 5.31) |
+| `w/o StriationConformer` | -3.09 ± 5.01 (+0.09 ± 6.03) | +1.63 ± 6.72 (+1.49 ± 7.79) | **+3.36 ± 8.92 (+5.07 ± 10.50)** | **+4.27 ± 3.47 (+6.59 ± 3.66)** | +1.54 ± 0.48 (+3.31 ± 0.97) | +0.78 ± 3.95 (-0.54 ± 6.62) |
+| `w/o ContrastCal` | +4.94 ± 1.27 (+10.78 ± 0.74) | **+11.40 ± 3.30 (+18.82 ± 2.14)** | **-4.60 ± 1.73** (+1.55 ± 1.89) | **+19.59 ± 2.51 (+23.11 ± 4.58)** | +7.83 ± 1.15 (+13.57 ± 0.68) | +5.03 ± 1.56 (+13.59 ± 5.72) |
+| `w/o HybridReadout (unified LD/CL)` | -0.13 ± 6.96 (+0.32 ± 7.63) | +1.46 ± 7.54 (+0.22 ± 9.87) | -3.42 ± 4.09 (-2.89 ± 4.71) | **+6.38 ± 5.61 (+11.75 ± 13.03)** | +1.08 ± 3.07 (+2.35 ± 3.95) | **+15.24 ± 7.66** (+1.95 ± 7.98) |
+
+LOO 消融清晰分离出三项组件在 `Q1–Q5` 上的正交实证行为与象限权衡：
+1. **`ContrastCal` 贡献最大，且直接解释 `Q3` 结构性权衡**（五象限 $\Delta\text{MAE} = +7.27 \pm 1.21\text{ m}$，$\Delta\text{RMSE} = +13.57 \pm 1.68\text{ m}$；`SCM Q1–Q4` $\Delta\text{MAE} = +7.83 \pm 1.15\text{ m}$）：移除评估期对比度增益校准后，跨 CPA 反向航迹 `Q4`（`+19.59 ± 2.51 m`，$\Delta\text{RMSE} = +23.11 \pm 4.58\text{ m}$）与 `Q2`（`+11.40 ± 3.30 m`，$\Delta\text{RMSE} = +18.82 \pm 2.14\text{ m}$）均发生剧烈退化，`Q1`/`Q5` 亦退化约 `+5.0 m`；唯独在正向宽带 `Q3` 上，去掉对比度校准反而使 MAE 降低 `-4.60 ± 1.73 m`（`76.69 -> 72.10 m`），直接定位了完整 `complex_FreqConformer_LD` 在 `Q3` 的 MAE 略逊于 `complex_FreqResNet_LD`（`70.94 m`）的内部原因——固定对比度阈值 $\tau = 1.22$ 在反向远离→靠近航迹抑制了测试统计偏移，但在正向连续宽带谱上引入了轻微过增益偏差。
+2. **`HybridReadout`（含 `is_rbd` 损失权重适配）整体居次，主导 `Q5 RBD` 提升**（五象限 $\Delta\text{MAE} = +3.91 \pm 3.99\text{ m}$）：关闭线性标量混合并将 `RBD`/`SCM` 统一退化为纯高斯 LD 期望读出与统一损失权重（`kl_weight=0.15, lambda_cl=0.20`）后，`Q5 RBD` 的 MAE 从 `83.22 ± 5.03 m` 恶化至 `98.46 ± 4.37 m`（$\Delta\text{MAE} = +15.24 \pm 7.66\text{ m}$，回落至与纯 LD 主干 `98.69 m` 同一水平），同时 `Q4` 退化 `+6.38 ± 5.61 m`（$\Delta\text{RMSE} = +11.75 \pm 13.03\text{ m}$），证实默认 `RBD` 通路的线性读出占比与降权 LD/CL 设计是缓解表 A 中单快拍 `RBD` 纯 LD 负偏的关键机制。
+3. **`StriationConformer` 专精密集频点连续宽带谱**（五象限 $\Delta\text{MAE} = +1.39 \pm 1.17\text{ m}$，$\Delta\text{RMSE} = +2.54 \pm 0.80\text{ m}$；`SCM Q1–Q4` $\Delta\text{MAE} = +1.54 \pm 0.48\text{ m}$，$\Delta\text{RMSE} = +3.31 \pm 0.97\text{ m}$）：移除 Stage-0 频序 Conformer 分支在 64 频点连续宽带 `Q4`（`+4.27 ± 3.47 m`，$\Delta\text{RMSE} = +6.59 \pm 3.66\text{ m}$）与 `Q3`（`+3.36 ± 8.92 m`，$\Delta\text{RMSE} = +5.07 \pm 10.50\text{ m}$）上均造成一致退化，而在仅含 22 个稀疏离散导频点的 `Q1/Q2/Q5` 上影响微弱且正负互现（`-3.09 / +1.63 / +0.78 m`）。这一差异与连续波导干涉条纹需密集频率采样才能被频序模块有效捕获的物理条件相容，但本结论仍限定于 S5 当前协议，不外推为跨海况定论。
+
+### 6.4 表 C：同索引 `periodic_blocked GRNN` 小样本退化曲线与窗口预算核验
+
+新增 Batch G（12 组远端运行 / 15 个小样本槽位：`Q1–Q5 × stride={2,4,8}`）联合专题 02 已验收的 5 个 `stride=1` 槽位，补齐了 `periodic_blocked GRNN` 在全部 20 个 `(象限, stride)` 档位的严格同预算评估。下表首先给出 [`diagnostics.json`](../../output/data/topic03-ablation-20261110/summary/diagnostics.json) 与 [`grnn_small_sample.md`](../../output/data/topic03-ablation-20261110/summary/grnn_small_sample.md) 对全部 20 个档位实际拟合/参考窗数及所选核宽 $\sigma$ 的核验结果：
+
+**表 C-1：`Q1–Q5` 四档密度下神经网络训练窗数与 `periodic_blocked` / `legacy` GRNN 参考库窗数逐档核验表**
+
+| 象限与通道 | 比例与步长 | 预期同预算窗数 | 神经网络实际训练窗数 | `periodic_blocked GRNN` 参考窗数（所选 $\sigma$） | 历史 `legacy GRNN` 参考窗数（所选 $\sigma$） | 同预算逐档核验 |
+|---|---|---:|---:|---:|---:|---|
+| **`Q1` (`SCM`)** | `100% / 50% / 25% / 12.5%` (`s=1/2/4/8`) | `640 / 321 / 161 / 81` | `640 / 321 / 161 / 81` | `640 / 321 / 161 / 81` (`0.8 / 0.8 / 0.8 / 0.8`) | `800 / 401 / 201 / 101` (`0.5 / 0.6 / 0.7 / 0.7`) | `PASS` (4/4) |
+| **`Q2` (`SCM`)** | `100% / 50% / 25% / 12.5%` (`s=1/2/4/8`) | `560 / 281 / 141 / 71` | `560 / 281 / 141 / 71` | `560 / 281 / 141 / 71` (`0.8 / 0.8 / 0.8 / 0.7`) | `700 / 351 / 176 / 89` (`0.6 / 0.7 / 0.8 / 0.9`) | `PASS` (4/4) |
+| **`Q3` (`SCM`)** | `100% / 50% / 25% / 12.5%` (`s=1/2/4/8`) | `560 / 281 / 141 / 71` | `560 / 281 / 141 / 71` | `560 / 281 / 141 / 71` (`0.4 / 0.4 / 0.4 / 0.5`) | `800 / 401 / 201 / 101` (`0.5 / 0.7 / 0.7 / 0.6`) | `PASS` (4/4) |
+| **`Q4` (`SCM`)** | `100% / 50% / 25% / 12.5%` (`s=1/2/4/8`) | `480 / 241 / 121 / 61` | `480 / 241 / 121 / 61` | `480 / 241 / 121 / 61` (`0.3 / 0.6 / 0.6 / 0.6`) | `700 / 351 / 176 / 89` (`0.6 / 0.8 / 0.8 / 0.8`) | `PASS` (4/4) |
+| **`Q5` (`RBD`)** | `100% / 50% / 25% / 12.5%` (`s=1/2/4/8`) | `640 / 321 / 161 / 81` | `640 / 321 / 161 / 81` | `640 / 321 / 161 / 81` (`0.8 / 0.6 / 0.6 / 0.7`) | `800 / 401 / 201 / 101` (`0.7 / 0.4 / 0.5 / 0.7`) | `PASS` (4/4) |
+
+**表 C-2：同索引 `periodic_blocked GRNN`、历史 `legacy GRNN` 与核心神经网络在四档标注密度下的测试 MAE 对照表（单位：`m`）**
+
+| 范围 | 模型槽位 | 同预算 | `100%` (`s=1`) | `50%` (`s=2`) | `25%` (`s=4`) | `12.5%` (`s=8`) | `25% vs 100%` $\Delta\text{MAE}$ | `12.5% vs 100%` $\Delta\text{MAE}$ |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| **`SCM Q1–Q4`** | **`GRNN_periodic_blocked`** | **是** | **117.90** | **120.74** | **120.50** | **120.02** | **+2.59** | **+2.11** |
+| `SCM Q1–Q4` | `GRNN_legacy` | 否 (`legacy`) | 126.69 | 136.44 | 134.95 | 133.15 | +8.26 | +6.45 |
+| `SCM Q1–Q4` | `complex_FreqConformer_LD` | 是 | 84.22 ± 2.51 | 98.06 ± 1.14 | 122.66 ± 3.91 | 195.37 ± 18.50 | +38.44 ± 3.97 | +111.15 ± 16.03 |
+| `SCM Q1–Q4` | `complex_FreqResNet_LD_MTCL` | 是 | 95.66 ± 2.85 | 106.44 ± 1.27 | 130.30 ± 3.34 | 201.95 ± 17.89 | +34.64 ± 2.95 | +106.28 ± 16.52 |
+| `SCM Q1–Q4` | `complex_FreqResNet_LD` | 是 | 96.49 ± 2.22 | 103.43 ± 2.36 | 119.35 ± 3.33 | 157.15 ± 6.65 | +22.86 ± 2.97 | +60.67 ± 6.77 |
+| `SCM Q1–Q4` | `complex_FreqResNet` | 是 | 107.66 ± 1.33 | 107.58 ± 3.68 | 109.87 ± 7.59 | 116.40 ± 5.28 | +2.21 ± 6.99 | +8.74 ± 4.64 |
+| `SCM Q1–Q4` | `aca_ResConformer` | 是 | 118.39 ± 1.84 | 116.61 ± 2.42 | 120.07 ± 4.49 | 124.67 ± 4.94 | +1.68 ± 5.10 | +6.28 ± 3.44 |
+| `SCM Q1–Q4` | `niu_Classifier` | 是 | 116.94 ± 1.28 | 120.71 ± 1.67 | 134.86 ± 5.00 | 155.30 ± 5.94 | +17.91 ± 3.82 | +38.36 ± 4.82 |
+| **`Q1–Q5`** | **`GRNN_periodic_blocked`** | **是** | **119.80** | **122.11** | **122.48** | **121.00** | **+2.68** | **+1.20** |
+| `Q1–Q5` | `GRNN_legacy` | 否 (`legacy`) | 126.97 | 135.31 | 134.01 | 131.07 | +7.04 | +4.11 |
+| `Q1–Q5` | `complex_FreqConformer_LD` | 是 | 84.02 ± 3.01 | 95.85 ± 0.94 | 116.83 ± 2.86 | 176.92 ± 14.81 | +32.81 ± 3.00 | +92.90 ± 11.83 |
+| `Q1–Q5` | `complex_FreqResNet_LD_MTCL` | 是 | 96.03 ± 2.68 | 103.79 ± 1.19 | 127.01 ± 3.74 | 192.56 ± 17.23 | +30.98 ± 2.39 | +96.53 ± 15.10 |
+| `Q1–Q5` | `complex_FreqResNet_LD` | 是 | 96.93 ± 2.09 | 101.93 ± 2.77 | 115.21 ± 3.83 | 151.29 ± 6.69 | +18.28 ± 2.80 | +54.36 ± 6.08 |
+| `Q1–Q5` | `complex_FreqResNet` | 是 | 103.68 ± 2.17 | 104.16 ± 1.60 | 106.67 ± 5.49 | 112.46 ± 3.97 | +2.99 ± 6.03 | +8.77 ± 4.33 |
+| `Q1–Q5` | `aca_ResConformer` | 是 | 120.50 ± 3.04 | 117.79 ± 2.98 | 120.57 ± 4.40 | 124.70 ± 4.58 | +0.07 ± 5.49 | +4.20 ± 1.56 |
+| `Q1–Q5` | `niu_Classifier` | 是 | 116.85 ± 0.88 | 119.22 ± 1.64 | 131.95 ± 4.40 | 153.25 ± 4.69 | +15.10 ± 3.52 | +36.40 ± 3.84 |
+| `Q1` (`SCM`) | `GRNN_periodic_blocked` / `GRNN_legacy` | 是 / 否 | 163.09 / 176.62 | 163.27 / 171.89 | 163.12 / 166.90 | 163.01 / 167.40 | +0.03 / -9.72 | -0.08 / -9.22 |
+| `Q2` (`SCM`) | `GRNN_periodic_blocked` / `GRNN_legacy` | 是 / 否 | 143.23 / 151.01 | 143.12 / 148.27 | 143.26 / 147.84 | 143.31 / 147.92 | +0.02 / -3.16 | +0.07 / -3.09 |
+| `Q3` (`SCM`) | `GRNN_periodic_blocked` / `GRNN_legacy` | 是 / 否 | 83.01 / 82.78 | **82.95** / 96.74 | **82.59** / 96.57 | **81.81** / 89.76 | -0.41 / +13.80 | -1.19 / +6.99 |
+| `Q4` (`SCM`) | `GRNN_periodic_blocked` / `GRNN_legacy` | 是 / 否 | **82.29** / 96.37 | **93.64** / 128.86 | **93.02** / 128.50 | **91.93** / 127.51 | +10.73 / +32.13 | +9.65 / +31.14 |
+| `Q5` (`RBD`) | `GRNN_periodic_blocked` / `GRNN_legacy` | 是 / 否 | 127.38 / 128.06 | 127.56 / 130.79 | 130.41 / 130.21 | 124.93 / 122.77 | +3.03 / +2.16 | -2.45 / -5.29 |
+
+*(注：逐象限全部神经模型四档完整明细与 `summary.csv` / `grnn_small_sample.csv` 见 [`grnn_small_sample.md`](../../output/data/topic03-ablation-20261110/summary/grnn_small_sample.md)。)*
+
+同预算校准结果给出两项关键结论：
+1. **带隔离周期分块验证消除了邻窗泄漏对核宽 $\sigma$ 选择的扭曲，以更少参考窗实现全面降错**：在严格同索引且参考库减少约 `20%–31%` 的条件下，`periodic_blocked GRNN` 的 `SCM Q1–Q4` 均 MAE（`117.90 -> 120.74 -> 120.50 -> 120.02 m`）与 `Q1–Q5` 均 MAE（`119.80 -> 122.11 -> 122.48 -> 121.00 m`）在全部四档密度上均优于多占窗口的历史 `legacy GRNN`（五象限 `126.97 -> 135.31 -> 134.01 -> 131.07 m`）。具体而言，在单快拍 `Q1`/`Q2` 上，旧随机 CV 受相邻 1 秒航迹高度相关干扰而选出偏窄核宽（如 `Q1` `0.5–0.7` vs `periodic_blocked` 稳定 `0.8`），导致跨 CPA 泛化过拟合；而在重叠 9 秒滑窗宽带 `Q3`（抽稀档 `82.95/82.59/81.81 m` vs `96.74/96.57/89.76 m`）与 `Q4`（`82.29/93.64/93.02/91.93 m` vs `96.37/128.86/128.50/127.51 m`）上，旧实现既存在重叠窗随机折泄漏又将未隔离边界窗混入参考库（抽稀时 $\sigma$ 漂移至 `0.6–0.8` 造成向均值过度平滑），启用 `val_gap_s=9.0` 的 `periodic_blocked` 验证恢复了校准核宽（`Q3: 0.4–0.5`，`Q4: 0.3–0.6`），大幅降错 `8–36 m`。
+2. **极稀疏 `12.5%` 档位下的非参数核基线重新定位**：在仅 `61–81` 个训练窗的 `12.5%`（`stride=8`）档位下，`periodic_blocked GRNN` 的五象限均 MAE（`121.00 m`，`SCM Q1–Q4` `120.02 m`）优于全部带标准化高斯 LD/CL 头的复合神经变体（`complex_FreqResNet_LD` `151.29 ± 6.69 m`、`complex_FreqConformer_LD` `176.92 ± 14.81 m`、`complex_FreqResNet_LD_MTCL` `192.56 ± 17.23 m`）以及 `aca_ResConformer`（`124.70 ± 4.58 m`）和 `niu_Classifier`（`153.25 ± 4.69 m`），在同预算参评模型中仅次于纯标量复残差主干 `complex_FreqResNet`（`112.46 ± 3.97 m`）。
+
 ## 附录：历史远端运行索引
 
-以下PASS是历史源码快照的状态，包含历史Quick Gate `7ccdaa87`；不能用作本轮修改的验证结果。缩写run需与实际交付目录和模型artifact共同解析，同一多模型运行可对应多个表行。
+A.1 与 A.2 记录 2026-11-08 历史源码快照（Quick Gate `7ccdaa87`）下的冻结运行；A.3 记录 2026-11-10 冻结源码快照（`ef8bbeb37715b0bfea002e7e27f04b05ee95444de5296093db86a11e151a187b`，Quick Gate `468d52e2`）下的 48 组补充运行。缩写 run 需与实际交付目录和模型 artifact 共同解析，同一多模型或双通道运行可对应多个槽位。
 
 ### A.1 远端验证门禁与 Batch 1（`100%` 训练窗，`Q1–Q5 × 3 Seeds`）运行索引
 
@@ -279,3 +411,59 @@ LFDMFP v1短程PASS未验证宽频水柱积分充分性，后续开放GL8 v2按�
 | **`Q5` (`RBD`)** | `50%` (`stride=2`) | `321 / 640` | `q1_s1_before_sub50_s{2026,2027,2028}.toml` | `acde49b3`, `5b28a309`, `7ad964b3` | `PASS` |
 | **`Q5` (`RBD`)** | `25%` (`stride=4`) | `161 / 640` | `q1_s1_before_sub25_s{2026,2027,2028}.toml` | `77afde53`, `1f128245`, `dbce834d` | `PASS` |
 | **`Q5` (`RBD`)** | `12.5%` (`stride=8`) | `81 / 640` | `q1_s1_before_sub12p5_s{2026,2027,2028}.toml` | `3e1a71e2`, `6b79e9c7`, `ba197318` | `PASS` |
+
+### A.3 2026-11-10 补充消融与同预算 GRNN 运行索引（48 组运行 / 75 槽位 + Quick Gate）
+
+以下全部 49 条运行记录均绑定同一冻结源码摘要 `ef8bbeb37715b0bfea002e7e27f04b05ee95444de5296093db86a11e151a187b`（清单见 [`new-runs-manifest.json`](../../output/data/topic03-ablation-20261110/new-runs-manifest.json)），预设根目录为 `presets/small_sample_generalization/review_20261110/`（其中 `q1_s1_before_*.toml` 通过 `--method RBD SCM` 单次运行同时产出 `Q1 (SCM)` 与 `Q5 (RBD)` 槽位）：
+
+| 批次 | 预设相对路径（`presets/small_sample_generalization/review_20261110/` 下） | 象限与方法 | 种子 / 步长 | 新增评测槽位（计入 75 槽） | 远端完整 `<run_id>` | 状态 |
+|---|---|---|---|---|---|---|
+| **Quick Gate** | 远端 `quick` 全量验证套件（源码/契约/公式/消融开关/GRNN 切分门禁） | `RBD, SCM` | — | 门禁验收（不计入实验槽位） | `20261110T030038Z-base-full-all-all-468d52e2` | `PASS` |
+| **Batch G** (`1/12`) | `grnn_periodic_blocked/q1_s1_before_sub50_s2026.toml` | `Q1 (SCM) + Q5 (RBD)` | `2026` / `s=2` (`50%`) | `2` (`GRNN_periodic_blocked`) | `20261110T030355Z-base-before-all-GRNN-596dfc0a` | `PASS` |
+| **Batch G** (`2/12`) | `grnn_periodic_blocked/q1_s1_before_sub25_s2026.toml` | `Q1 (SCM) + Q5 (RBD)` | `2026` / `s=4` (`25%`) | `2` (`GRNN_periodic_blocked`) | `20261110T030445Z-base-before-all-GRNN-096e9811` | `PASS` |
+| **Batch G** (`3/12`) | `grnn_periodic_blocked/q1_s1_before_sub12p5_s2026.toml` | `Q1 (SCM) + Q5 (RBD)` | `2026` / `s=8` (`12.5%`) | `2` (`GRNN_periodic_blocked`) | `20261110T030527Z-base-before-all-GRNN-1c9467dd` | `PASS` |
+| **Batch G** (`4/12`) | `grnn_periodic_blocked/q2_s1_after_sub50_s2026.toml` | `Q2 (SCM)` | `2026` / `s=2` (`50%`) | `1` (`GRNN_periodic_blocked`) | `20261110T030612Z-base-after-SCM-GRNN-862ada1f` | `PASS` |
+| **Batch G** (`5/12`) | `grnn_periodic_blocked/q2_s1_after_sub25_s2026.toml` | `Q2 (SCM)` | `2026` / `s=4` (`25%`) | `1` (`GRNN_periodic_blocked`) | `20261110T030658Z-base-after-SCM-GRNN-792d264c` | `PASS` |
+| **Batch G** (`6/12`) | `grnn_periodic_blocked/q2_s1_after_sub12p5_s2026.toml` | `Q2 (SCM)` | `2026` / `s=8` (`12.5%`) | `1` (`GRNN_periodic_blocked`) | `20261110T030740Z-base-after-SCM-GRNN-3e87287e` | `PASS` |
+| **Batch G** (`7/12`) | `grnn_periodic_blocked/q3_mel64_w9_before_sub50_s2026.toml` | `Q3 (SCM)` | `2026` / `s=2` (`50%`) | `1` (`GRNN_periodic_blocked`) | `20261110T030918Z-base-before-SCM-GRNN-2dc3f698` | `PASS` |
+| **Batch G** (`8/12`) | `grnn_periodic_blocked/q3_mel64_w9_before_sub25_s2026.toml` | `Q3 (SCM)` | `2026` / `s=4` (`25%`) | `1` (`GRNN_periodic_blocked`) | `20261110T031007Z-base-before-SCM-GRNN-b1cc94ed` | `PASS` |
+| **Batch G** (`9/12`) | `grnn_periodic_blocked/q3_mel64_w9_before_sub12p5_s2026.toml` | `Q3 (SCM)` | `2026` / `s=8` (`12.5%`) | `1` (`GRNN_periodic_blocked`) | `20261110T031051Z-base-before-SCM-GRNN-418c4502` | `PASS` |
+| **Batch G** (`10/12`) | `grnn_periodic_blocked/q4_mel64_w9_after_sub50_s2026.toml` | `Q4 (SCM)` | `2026` / `s=2` (`50%`) | `1` (`GRNN_periodic_blocked`) | `20261110T031133Z-base-after-SCM-GRNN-f71fc7af` | `PASS` |
+| **Batch G** (`11/12`) | `grnn_periodic_blocked/q4_mel64_w9_after_sub25_s2026.toml` | `Q4 (SCM)` | `2026` / `s=4` (`25%`) | `1` (`GRNN_periodic_blocked`) | `20261110T031217Z-base-after-SCM-GRNN-a97656a4` | `PASS` |
+| **Batch G** (`12/12`) | `grnn_periodic_blocked/q4_mel64_w9_after_sub12p5_s2026.toml` | `Q4 (SCM)` | `2026` / `s=8` (`12.5%`) | `1` (`GRNN_periodic_blocked`) | `20261110T031300Z-base-after-SCM-GRNN-2a7617aa` | `PASS` |
+| **Batch A1** (`1/12`) | `ablations/cl020_no_contrast/q1_s1_before_s2026.toml` | `Q1 (SCM) + Q5 (RBD)` | `2026` / `s=1` (`100%`) | `4` (`mtcl_Net_cl020` + `wo_ContrastCal`) | `20261110T031413Z-base-before-all-mtcl_Net+complex_FreqConformer_LD-329ea7bf` | `PASS` |
+| **Batch A1** (`2/12`) | `ablations/cl020_no_contrast/q1_s1_before_s2027.toml` | `Q1 (SCM) + Q5 (RBD)` | `2027` / `s=1` (`100%`) | `4` (`mtcl_Net_cl020` + `wo_ContrastCal`) | `20261110T031455Z-base-before-all-mtcl_Net+complex_FreqConformer_LD-01468970` | `PASS` |
+| **Batch A1** (`3/12`) | `ablations/cl020_no_contrast/q1_s1_before_s2028.toml` | `Q1 (SCM) + Q5 (RBD)` | `2028` / `s=1` (`100%`) | `4` (`mtcl_Net_cl020` + `wo_ContrastCal`) | `20261110T031537Z-base-before-all-mtcl_Net+complex_FreqConformer_LD-c02db5d5` | `PASS` |
+| **Batch A1** (`4/12`) | `ablations/cl020_no_contrast/q2_s1_after_s2026.toml` | `Q2 (SCM)` | `2026` / `s=1` (`100%`) | `2` (`mtcl_Net_cl020` + `wo_ContrastCal`) | `20261110T031622Z-base-after-SCM-mtcl_Net+complex_FreqConformer_LD-f16a9b61` | `PASS` |
+| **Batch A1** (`5/12`) | `ablations/cl020_no_contrast/q2_s1_after_s2027.toml` | `Q2 (SCM)` | `2027` / `s=1` (`100%`) | `2` (`mtcl_Net_cl020` + `wo_ContrastCal`) | `20261110T031709Z-base-after-SCM-mtcl_Net+complex_FreqConformer_LD-7e1d4f6a` | `PASS` |
+| **Batch A1** (`6/12`) | `ablations/cl020_no_contrast/q2_s1_after_s2028.toml` | `Q2 (SCM)` | `2028` / `s=1` (`100%`) | `2` (`mtcl_Net_cl020` + `wo_ContrastCal`) | `20261110T031802Z-base-after-SCM-mtcl_Net+complex_FreqConformer_LD-e485d0e2` | `PASS` |
+| **Batch A1** (`7/12`) | `ablations/cl020_no_contrast/q3_mel64_w9_before_s2026.toml` | `Q3 (SCM)` | `2026` / `s=1` (`100%`) | `2` (`mtcl_Net_cl020` + `wo_ContrastCal`) | `20261110T032008Z-base-before-SCM-mtcl_Net+complex_FreqConformer_LD-58b187b8` | `PASS` |
+| **Batch A1** (`8/12`) | `ablations/cl020_no_contrast/q3_mel64_w9_before_s2027.toml` | `Q3 (SCM)` | `2027` / `s=1` (`100%`) | `2` (`mtcl_Net_cl020` + `wo_ContrastCal`) | `20261110T032051Z-base-before-SCM-mtcl_Net+complex_FreqConformer_LD-b5f90919` | `PASS` |
+| **Batch A1** (`9/12`) | `ablations/cl020_no_contrast/q3_mel64_w9_before_s2028.toml` | `Q3 (SCM)` | `2028` / `s=1` (`100%`) | `2` (`mtcl_Net_cl020` + `wo_ContrastCal`) | `20261110T032133Z-base-before-SCM-mtcl_Net+complex_FreqConformer_LD-3e542bac` | `PASS` |
+| **Batch A1** (`10/12`) | `ablations/cl020_no_contrast/q4_mel64_w9_after_s2026.toml` | `Q4 (SCM)` | `2026` / `s=1` (`100%`) | `2` (`mtcl_Net_cl020` + `wo_ContrastCal`) | `20261110T032324Z-base-after-SCM-mtcl_Net+complex_FreqConformer_LD-84caac05` | `PASS` |
+| **Batch A1** (`11/12`) | `ablations/cl020_no_contrast/q4_mel64_w9_after_s2027.toml` | `Q4 (SCM)` | `2027` / `s=1` (`100%`) | `2` (`mtcl_Net_cl020` + `wo_ContrastCal`) | `20261110T032413Z-base-after-SCM-mtcl_Net+complex_FreqConformer_LD-09f82f64` | `PASS` |
+| **Batch A1** (`12/12`) | `ablations/cl020_no_contrast/q4_mel64_w9_after_s2028.toml` | `Q4 (SCM)` | `2028` / `s=1` (`100%`) | `2` (`mtcl_Net_cl020` + `wo_ContrastCal`) | `20261110T032718Z-base-after-SCM-mtcl_Net+complex_FreqConformer_LD-d84f1641` | `PASS` |
+| **Batch A2** (`1/12`) | `ablations/no_striation/q1_s1_before_s2026.toml` | `Q1 (SCM) + Q5 (RBD)` | `2026` / `s=1` (`100%`) | `2` (`wo_StriationConformer`) | `20261110T032923Z-base-before-all-complex_FreqConformer_LD-3b87dc95` | `PASS` |
+| **Batch A2** (`2/12`) | `ablations/no_striation/q1_s1_before_s2027.toml` | `Q1 (SCM) + Q5 (RBD)` | `2027` / `s=1` (`100%`) | `2` (`wo_StriationConformer`) | `20261110T033122Z-base-before-all-complex_FreqConformer_LD-9a8c09a4` | `PASS` |
+| **Batch A2** (`3/12`) | `ablations/no_striation/q1_s1_before_s2028.toml` | `Q1 (SCM) + Q5 (RBD)` | `2028` / `s=1` (`100%`) | `2` (`wo_StriationConformer`) | `20261110T033350Z-base-before-all-complex_FreqConformer_LD-2a464f7b` | `PASS` |
+| **Batch A2** (`4/12`) | `ablations/no_striation/q2_s1_after_s2026.toml` | `Q2 (SCM)` | `2026` / `s=1` (`100%`) | `1` (`wo_StriationConformer`) | `20261110T033636Z-base-after-SCM-complex_FreqConformer_LD-35493621` | `PASS` |
+| **Batch A2** (`5/12`) | `ablations/no_striation/q2_s1_after_s2027.toml` | `Q2 (SCM)` | `2027` / `s=1` (`100%`) | `1` (`wo_StriationConformer`) | `20261110T033934Z-base-after-SCM-complex_FreqConformer_LD-12663337` | `PASS` |
+| **Batch A2** (`6/12`) | `ablations/no_striation/q2_s1_after_s2028.toml` | `Q2 (SCM)` | `2028` / `s=1` (`100%`) | `1` (`wo_StriationConformer`) | `20261110T034227Z-base-after-SCM-complex_FreqConformer_LD-e55a213e` | `PASS` |
+| **Batch A2** (`7/12`) | `ablations/no_striation/q3_mel64_w9_before_s2026.toml` | `Q3 (SCM)` | `2026` / `s=1` (`100%`) | `1` (`wo_StriationConformer`) | `20261110T034446Z-base-before-SCM-complex_FreqConformer_LD-bbd8143b` | `PASS` |
+| **Batch A2** (`8/12`) | `ablations/no_striation/q3_mel64_w9_before_s2027.toml` | `Q3 (SCM)` | `2027` / `s=1` (`100%`) | `1` (`wo_StriationConformer`) | `20261110T034702Z-base-before-SCM-complex_FreqConformer_LD-fc67eece` | `PASS` |
+| **Batch A2** (`9/12`) | `ablations/no_striation/q3_mel64_w9_before_s2028.toml` | `Q3 (SCM)` | `2028` / `s=1` (`100%`) | `1` (`wo_StriationConformer`) | `20261110T035003Z-base-before-SCM-complex_FreqConformer_LD-4eccc97b` | `PASS` |
+| **Batch A2** (`10/12`) | `ablations/no_striation/q4_mel64_w9_after_s2026.toml` | `Q4 (SCM)` | `2026` / `s=1` (`100%`) | `1` (`wo_StriationConformer`) | `20261110T035148Z-base-after-SCM-complex_FreqConformer_LD-58d36195` | `PASS` |
+| **Batch A2** (`11/12`) | `ablations/no_striation/q4_mel64_w9_after_s2027.toml` | `Q4 (SCM)` | `2027` / `s=1` (`100%`) | `1` (`wo_StriationConformer`) | `20261110T035413Z-base-after-SCM-complex_FreqConformer_LD-c39b1569` | `PASS` |
+| **Batch A2** (`12/12`) | `ablations/no_striation/q4_mel64_w9_after_s2028.toml` | `Q4 (SCM)` | `2028` / `s=1` (`100%`) | `1` (`wo_StriationConformer`) | `20261110T035518Z-base-after-SCM-complex_FreqConformer_LD-779be72e` | `PASS` |
+| **Batch A3** (`1/12`) | `ablations/no_hybrid_readout/q1_s1_before_s2026.toml` | `Q1 (SCM) + Q5 (RBD)` | `2026` / `s=1` (`100%`) | `2` (`wo_HybridReadout`) | `20261110T035847Z-base-before-all-complex_FreqConformer_LD-06366287` | `PASS` |
+| **Batch A3** (`2/12`) | `ablations/no_hybrid_readout/q1_s1_before_s2027.toml` | `Q1 (SCM) + Q5 (RBD)` | `2027` / `s=1` (`100%`) | `2` (`wo_HybridReadout`) | `20261110T040002Z-base-before-all-complex_FreqConformer_LD-0dfd4072` | `PASS` |
+| **Batch A3** (`3/12`) | `ablations/no_hybrid_readout/q1_s1_before_s2028.toml` | `Q1 (SCM) + Q5 (RBD)` | `2028` / `s=1` (`100%`) | `2` (`wo_HybridReadout`) | `20261110T040044Z-base-before-all-complex_FreqConformer_LD-ecc4a02f` | `PASS` |
+| **Batch A3** (`4/12`) | `ablations/no_hybrid_readout/q2_s1_after_s2026.toml` | `Q2 (SCM)` | `2026` / `s=1` (`100%`) | `1` (`wo_HybridReadout`) | `20261110T040223Z-base-after-SCM-complex_FreqConformer_LD-6318b46c` | `PASS` |
+| **Batch A3** (`5/12`) | `ablations/no_hybrid_readout/q2_s1_after_s2027.toml` | `Q2 (SCM)` | `2027` / `s=1` (`100%`) | `1` (`wo_HybridReadout`) | `20261110T040311Z-base-after-SCM-complex_FreqConformer_LD-b9b29920` | `PASS` |
+| **Batch A3** (`6/12`) | `ablations/no_hybrid_readout/q2_s1_after_s2028.toml` | `Q2 (SCM)` | `2028` / `s=1` (`100%`) | `1` (`wo_HybridReadout`) | `20261110T040705Z-base-after-SCM-complex_FreqConformer_LD-71a648e1` | `PASS` |
+| **Batch A3** (`7/12`) | `ablations/no_hybrid_readout/q3_mel64_w9_before_s2026.toml` | `Q3 (SCM)` | `2026` / `s=1` (`100%`) | `1` (`wo_HybridReadout`) | `20261110T040756Z-base-before-SCM-complex_FreqConformer_LD-ac87e073` | `PASS` |
+| **Batch A3** (`8/12`) | `ablations/no_hybrid_readout/q3_mel64_w9_before_s2027.toml` | `Q3 (SCM)` | `2027` / `s=1` (`100%`) | `1` (`wo_HybridReadout`) | `20261110T040839Z-base-before-SCM-complex_FreqConformer_LD-ca49dc64` | `PASS` |
+| **Batch A3** (`9/12`) | `ablations/no_hybrid_readout/q3_mel64_w9_before_s2028.toml` | `Q3 (SCM)` | `2028` / `s=1` (`100%`) | `1` (`wo_HybridReadout`) | `20261110T040922Z-base-before-SCM-complex_FreqConformer_LD-7d373c72` | `PASS` |
+| **Batch A3** (`10/12`) | `ablations/no_hybrid_readout/q4_mel64_w9_after_s2026.toml` | `Q4 (SCM)` | `2026` / `s=1` (`100%`) | `1` (`wo_HybridReadout`) | `20261110T041032Z-base-after-SCM-complex_FreqConformer_LD-7fc3eb1d` | `PASS` |
+| **Batch A3** (`11/12`) | `ablations/no_hybrid_readout/q4_mel64_w9_after_s2027.toml` | `Q4 (SCM)` | `2027` / `s=1` (`100%`) | `1` (`wo_HybridReadout`) | `20261110T041158Z-base-after-SCM-complex_FreqConformer_LD-fe3794b9` | `PASS` |
+| **Batch A3** (`12/12`) | `ablations/no_hybrid_readout/q4_mel64_w9_after_s2028.toml` | `Q4 (SCM)` | `2028` / `s=1` (`100%`) | `1` (`wo_HybridReadout`) | `20261110T041332Z-base-after-SCM-complex_FreqConformer_LD-a924ff0e` | `PASS` |

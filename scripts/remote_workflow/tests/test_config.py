@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import json
 from pathlib import Path
 import unittest
 
@@ -63,6 +64,125 @@ class LfdIntegrationConfigurationTests(unittest.TestCase):
             with self.subTest(fields=fields):
                 with self.assertRaisesRegex(ValueError, r"\[mfp\] fields"):
                     config.validate_config(self.candidate(fields))
+
+
+class Topic03ReviewConfigurationTests(unittest.TestCase):
+    PRESETS_DIR = Path(__file__).resolve().parents[1] / "presets"
+    REVIEW_DIR = PRESETS_DIR / "small_sample_generalization/review_20261110"
+    SSG_PROTOCOLS = PRESETS_DIR / "small_sample_generalization/protocols"
+    AB_PROTOCOLS = PRESETS_DIR / "academic_baselines/protocols"
+
+    def test_optional_training_ablation_fields_accept_valid_and_reject_invalid_types(self):
+        baseline = config.load_config(PRESET)
+        for key in (
+            "mtcl_lambda_cl",
+            "conformer_striation_branch",
+            "conformer_contrast_calibration",
+            "conformer_hybrid_readout",
+        ):
+            self.assertNotIn(key, baseline["training"])
+
+        for lambda_cl in (0, 0.0, 0.20, 1.5):
+            for flag_val in (True, False):
+                candidate = copy.deepcopy(baseline)
+                candidate["training"].update(
+                    mtcl_lambda_cl=lambda_cl,
+                    conformer_striation_branch=flag_val,
+                    conformer_contrast_calibration=flag_val,
+                    conformer_hybrid_readout=flag_val,
+                )
+                snapshot = copy.deepcopy(candidate)
+                with self.subTest(lambda_cl=lambda_cl, flag_val=flag_val):
+                    self.assertEqual(config.validate_config(candidate), snapshot)
+
+        for bad_lambda in (-0.1, -1, True, False, "0.2", None, float("nan"), float("inf"), float("-inf")):
+            candidate = copy.deepcopy(baseline)
+            candidate["training"]["mtcl_lambda_cl"] = bad_lambda
+            with self.subTest(field="mtcl_lambda_cl", value=bad_lambda):
+                with self.assertRaisesRegex(ValueError, r"training\.mtcl_lambda_cl"):
+                    config.validate_config(candidate)
+
+        for key in (
+            "conformer_striation_branch",
+            "conformer_contrast_calibration",
+            "conformer_hybrid_readout",
+        ):
+            for bad_bool in ("no", "false", "true", 0, 1, 0.0, None, [], {}):
+                candidate = copy.deepcopy(baseline)
+                candidate["training"][key] = bad_bool
+                with self.subTest(field=key, value=bad_bool):
+                    with self.assertRaisesRegex(ValueError, rf"training\.{key} must be boolean"):
+                        config.validate_config(candidate)
+
+    def test_review_20261110_all_48_presets_validate_and_match_origin_generation_payload_bytes(self):
+        all_tomls = sorted(self.REVIEW_DIR.rglob("*.toml"))
+        self.assertEqual(len(all_tomls), 48)
+
+        groups = {
+            "grnn_periodic_blocked": (
+                sorted((self.REVIEW_DIR / "grnn_periodic_blocked").glob("*.toml")),
+                self.SSG_PROTOCOLS,
+            ),
+            "cl020_no_contrast": (
+                sorted((self.REVIEW_DIR / "ablations/cl020_no_contrast").glob("*.toml")),
+                self.AB_PROTOCOLS,
+            ),
+            "no_striation": (
+                sorted((self.REVIEW_DIR / "ablations/no_striation").glob("*.toml")),
+                self.AB_PROTOCOLS,
+            ),
+            "no_hybrid_readout": (
+                sorted((self.REVIEW_DIR / "ablations/no_hybrid_readout").glob("*.toml")),
+                self.AB_PROTOCOLS,
+            ),
+        }
+        for group_name, (paths, origin_dir) in groups.items():
+            self.assertEqual(len(paths), 12, f"Expected 12 TOMLs in {group_name}")
+            for path in paths:
+                origin_path = origin_dir / path.name
+                self.assertTrue(origin_path.is_file(), f"Missing origin preset {origin_path}")
+                with self.subTest(group=group_name, name=path.name):
+                    review_cfg = config.load_config(path)
+                    origin_cfg = config.load_config(origin_path)
+                    self.assertEqual(review_cfg["dataset"]["manual_dataset_variant_tag"], "")
+                    self.assertNotIn("supplemental_features", review_cfg["dataset"])
+                    self.assertEqual(review_cfg["experiment"]["methods"], ["SCM"])
+
+                    if group_name == "grnn_periodic_blocked":
+                        self.assertEqual(review_cfg["experiment"]["networks"], ["GRNN"])
+                        self.assertEqual(review_cfg["grnn"]["val_split_mode"], "periodic_blocked")
+                        self.assertEqual(review_cfg["grnn"]["val_fraction"], 0.20)
+                        self.assertEqual(review_cfg["grnn"]["val_gap_s"], review_cfg["training"]["val_gap_s"])
+                        self.assertEqual(
+                            review_cfg["grnn"]["reference_subsample_stride"],
+                            origin_cfg["grnn"]["reference_subsample_stride"],
+                        )
+                    elif group_name == "cl020_no_contrast":
+                        self.assertEqual(
+                            review_cfg["experiment"]["networks"],
+                            ["mtcl_Net", "complex_FreqConformer_LD"],
+                        )
+                        self.assertEqual(review_cfg["training"]["mtcl_lambda_cl"], 0.20)
+                        self.assertIs(review_cfg["training"]["conformer_contrast_calibration"], False)
+                    elif group_name == "no_striation":
+                        self.assertEqual(review_cfg["experiment"]["networks"], ["complex_FreqConformer_LD"])
+                        self.assertIs(review_cfg["training"]["conformer_striation_branch"], False)
+                    elif group_name == "no_hybrid_readout":
+                        self.assertEqual(review_cfg["experiment"]["networks"], ["complex_FreqConformer_LD"])
+                        self.assertIs(review_cfg["training"]["conformer_hybrid_readout"], False)
+
+                    for methods in (None, ("SCM",), ("RBD",), ("RBD", "SCM")):
+                        review_bytes = json.dumps(
+                            config.generation_payload(review_cfg, methods=methods),
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        ).encode("utf-8")
+                        origin_bytes = json.dumps(
+                            config.generation_payload(origin_cfg, methods=methods),
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        ).encode("utf-8")
+                        self.assertEqual(review_bytes, origin_bytes)
 
 
 if __name__ == "__main__":

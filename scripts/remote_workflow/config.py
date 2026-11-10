@@ -94,7 +94,16 @@ FIELDS = {
 
 OPTIONAL_FIELDS = {
     "dataset": {"supplemental_features"},
-    "training": {"train_subsample_stride", "optimizer", "lr_schedule", "grad_clip_max_norm"},
+    "training": {
+        "train_subsample_stride",
+        "optimizer",
+        "lr_schedule",
+        "grad_clip_max_norm",
+        "mtcl_lambda_cl",
+        "conformer_striation_branch",
+        "conformer_contrast_calibration",
+        "conformer_hybrid_readout",
+    },
     "grnn": {"reference_subsample_stride", "val_split_mode", "val_fraction", "val_gap_s"},
 }
 
@@ -244,6 +253,15 @@ def validate_config(config: dict) -> dict:
         raise ValueError("Invalid training.val_split_mode")
     if "train_subsample_stride" in t:
         positive(t["train_subsample_stride"], "training.train_subsample_stride", integer=True)
+    if "mtcl_lambda_cl" in t:
+        positive(t["mtcl_lambda_cl"], "training.mtcl_lambda_cl", zero=True)
+    for key in (
+        "conformer_striation_branch",
+        "conformer_contrast_calibration",
+        "conformer_hybrid_readout",
+    ):
+        if key in t and not isinstance(t[key], bool):
+            raise ValueError(f"training.{key} must be boolean")
 
     g = config["grnn"]
     positive(g["cv_folds"], "grnn.cv_folds", integer=True, zero=True)

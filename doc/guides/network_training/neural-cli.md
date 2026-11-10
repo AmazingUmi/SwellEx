@@ -38,6 +38,8 @@ NEURAL_OUTPUT='outputs/manual_results/rbd-complex-cnn'
 | `--epochs N` / `--seed N` | `100` / `2026` | 全新训练轮数或断点续训追加轮数；划分与训练随机种子（`0..2**32-1`） |
 | `--lr` / `--weight-decay` | `3e-4` / `1e-4` | 优化器学习率与权重衰减 |
 | `--optimizer` / `--lr-schedule` / `--grad-clip-max-norm` | `adamw` / `cosine` / `5.0` | 支持显式切换 `{adamw,adam}`、`{cosine,constant}` 及梯度范数裁剪上限（设为 `0` 完全禁用裁剪；身份写入检查点与摘要） |
+| `--mtcl-lambda-cl` | 模型默认（`0.25`） | 可选非负浮点数，覆盖 `mtcl_Net` 的批内距离核 KL 权重 `lambda_cl`（序列化进 `model_config`，续训强制核对） |
+| `--no-{striation-branch,contrast-calibration,hybrid-readout}` | 关闭（全启用） | 可选正交消融开关，分别关闭 `complex_FreqConformer_LD` 的保频 Conformer 分支、评估期对比度增益校准或相干度混合读出（关闭混合读出时双路统一使用纯 LD 读出与 `kl_weight=0.15, lambda_cl=0.20`） |
 | `--base-channels` / `--dropout` | `16` / `0.15` | 复数/卷积主干基础通道宽度 `c`；Dropout 比例（`[0, 1)`） |
 | `--loss-space` / `--huber-beta` | `normalized` / `0.5` | 旧默认模型在 `normalized` 或 `km` 空间计算主回归 SmoothL1 损失；实现 `compute_loss` 的新模型使用完整目标，不再叠加该损失（工作流 TOML 使用 `km`）；验证与测试的 MAE/RMSE 始终以 km 报告 |
 | `--no-input-norm` | 关闭 | 禁用单样本实/虚部 z-score 归一化（声明 `DATASET_INPUT_NORM = False` 的旧默认7种物理保留架构——`complex_FreqResNet`、`complex_FreqResNet_LD`、`niu_Classifier`、`aca_ResConformer`、`mtcl_Net`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`——以及五种显式启用论文核心模块始终强制 `input_normalized_per_sample = False`） |

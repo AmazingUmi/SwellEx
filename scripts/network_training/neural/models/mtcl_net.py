@@ -4,15 +4,20 @@ Related paper: Zhao et al., Remote Sensing 2026, 18, 1343. This historical varia
 uses a dual-stream complex residual encoder, one scalar regression head, and a
 2-layer L2-normalized projection in S^{63}. Its within-batch target affinities are
 proportional to exp(-abs(delta_range)/tau_r), an exponential absolute-distance
-(Laplacian-type) kernel, with tau_r=0.08 km, tau_f=0.15 and lambda_cl=0.25 for B>=4.
+(Laplacian-type) kernel, with tau_r=0.08 km, tau_f=0.15 and default lambda_cl=0.25
+for B>=4.
 
 The objective is not the paper's Siamese margin loss or standard/perturbed-domain
 range/depth pairing. Smooth range representations and reduced seed variance are
 design hypotheses, not established physical or cross-environment guarantees.
-The LD+CL variant uses lambda_cl=0.20, so their historical comparison is not a
-strict equal-weight 2x2 factorial ablation. `MTCL_Paper` is a separate registration.
+Default `lambda_cl=0.25` preserves historical preset and checkpoint behavior, while
+explicitly passing `lambda_cl=0.20` aligns the CL weight with
+`ComplexFreqResNetLDMTCL` (`lambda_cl=0.20`) to form a strict equal-weight 2x2
+factorial ablation. `MTCL_Paper` is a separate registration.
 """
 from __future__ import annotations
+
+import math
 
 import torch
 from torch import nn
@@ -40,6 +45,15 @@ class MtclNet(nn.Module):
         c = config.base_channels
         if isinstance(c, bool) or not isinstance(c, int) or c < 1:
             raise ValueError(f"base_channels must be a positive integer, got {c!r}.")
+        lambda_cl = getattr(config, "lambda_cl", 0.25)
+        if (
+            isinstance(lambda_cl, bool)
+            or not isinstance(lambda_cl, (int, float))
+            or not math.isfinite(lambda_cl)
+            or float(lambda_cl) < 0.0
+        ):
+            raise ValueError(f"lambda_cl must be a finite nonnegative float, got {lambda_cl!r}.")
+        self.lambda_cl = float(lambda_cl)
         if hasattr(config, "input_elements"):
             self.stem: RbdDualStreamStem | ScmDualStreamStem = RbdDualStreamStem(config.input_elements)
         elif hasattr(config, "input_pairs"):
@@ -90,7 +104,7 @@ class MtclNet(nn.Module):
         del y_norm
         u = aux["proj"]
         batch_size = int(u.size(0))
-        if not self.training or batch_size < 4:
+        if not self.training or batch_size < 4 or self.lambda_cl == 0.0:
             return u.sum() * 0.0
 
         y = y_km.view(-1)

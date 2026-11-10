@@ -629,6 +629,123 @@ class SelectedWorkerTests(unittest.TestCase):
             self.assertEqual(bad_instance.execute(), 1)
         self.assertIn("SCM models did not evaluate the same test source windows", bad_instance.report["error"])
 
+    def test_ablation_flags_forwarding_in_train_predict_and_checkpoint_resume(self):
+        ablation_flags = (
+            "--mtcl-lambda-cl",
+            "--no-striation-branch",
+            "--no-contrast-calibration",
+            "--no-hybrid-readout",
+        )
+        # 1) Default preset and explicit True booleans emit zero new CLI flags.
+        for extra_training in (
+            {},
+            {
+                "conformer_striation_branch": True,
+                "conformer_contrast_calibration": True,
+                "conformer_hybrid_readout": True,
+            },
+        ):
+            self.config["training"].update(extra_training)
+            self.select("SCM", "complex_FreqConformer_LD")
+            instance = self.prepare_operation()
+            model = tasks.resolve_selection("SCM", "complex_FreqConformer_LD")["model"]
+            output = self.project / "outputs/networks_results/SCM" / model
+            best = output / "train_outputs/fixture_best_1008_120000.pt"
+
+            def default_cmd(name, argv, timeout, _best=best, _out=output):
+                if name.startswith("train_"):
+                    _best.parent.mkdir(parents=True, exist_ok=True)
+                    _best.write_bytes(b"checkpoint fixture")
+                    history = [
+                        {
+                            "epoch": ep,
+                            "train_loss": 1.0,
+                            "val_loss": 1.0,
+                            "train_mae_km": 1.0,
+                            "val_mae_km": 1.0,
+                            "val_rmse_km": 1.0,
+                        }
+                        for ep in range(1, self.config["training"]["epochs"] + 1)
+                    ]
+                    worker.write_json(_best.parent / "fixture_history_1008_120000.json", history)
+                else:
+                    self.predictions(_out / "test_outputs")
+
+            with mock.patch.object(instance, "command", side_effect=default_cmd) as commands, \
+                 mock.patch.object(instance, "test_rows", return_value=[(5, 4.5, 2.0)]):
+                instance.train_predict("SCM", model)
+            train_argv, predict_argv = [c.args[1] for c in commands.call_args_list]
+            for flag in ablation_flags:
+                self.assertNotIn(flag, train_argv)
+                self.assertNotIn(flag, predict_argv)
+
+        # 2) Configured ablation fields forward exact flags to both train_predict and checkpoint_resume.
+        self.config["training"].update(
+            mtcl_lambda_cl=0.20,
+            conformer_striation_branch=False,
+            conformer_contrast_calibration=False,
+            conformer_hybrid_readout=False,
+        )
+        self.select(selection_override={"methods": ["SCM"], "networks": ["mtcl_Net", "complex_FreqConformer_LD"]})
+        instance = self.prepare_operation()
+        model = tasks.resolve_selection("SCM", "mtcl_Net")["model"]
+        output = self.project / "outputs/networks_results/SCM" / model
+        best = output / "train_outputs/fixture_best_1008_120000.pt"
+        last = output / "train_outputs/fixture_last_1008_120000.pt"
+
+        def ablation_cmd(name, argv, timeout):
+            if name.startswith("train_"):
+                best.parent.mkdir(parents=True, exist_ok=True)
+                best.write_bytes(b"checkpoint fixture")
+                last.write_bytes(b"last checkpoint fixture")
+                history = [
+                    {
+                        "epoch": ep,
+                        "train_loss": 0.5,
+                        "val_loss": 0.5,
+                        "train_mae_km": 0.5,
+                        "val_mae_km": 0.5,
+                        "val_rmse_km": 0.5,
+                    }
+                    for ep in range(1, self.config["training"]["epochs"] + 1)
+                ]
+                worker.write_json(best.parent / "fixture_history_1008_120000.json", history)
+            else:
+                self.predictions(output / "test_outputs")
+
+        with mock.patch.object(instance, "command", side_effect=ablation_cmd) as commands, \
+             mock.patch.object(instance, "test_rows", return_value=[(5, 4.5, 2.0)]):
+            instance.train_predict("SCM", model)
+        train_argv, predict_argv = [c.args[1] for c in commands.call_args_list]
+        self.assertEqual(train_argv[train_argv.index("--mtcl-lambda-cl") + 1], "0.2")
+        self.assertIn("--no-striation-branch", train_argv)
+        self.assertIn("--no-contrast-calibration", train_argv)
+        self.assertIn("--no-hybrid-readout", train_argv)
+        for flag in ablation_flags:
+            self.assertNotIn(flag, predict_argv)
+
+        resumed_ckpt = self.project / "outputs/resume_validation/SCM" / model / "train_outputs/resumed_last_1008_120100.pt"
+
+        def resume_cmd(name, argv, timeout):
+            self.assertEqual(name, "checkpoint_resume")
+            resumed_ckpt.parent.mkdir(parents=True, exist_ok=True)
+            resumed_ckpt.write_bytes(b"resumed checkpoint fixture")
+
+        fake_torch = mock.MagicMock()
+        fake_torch.load.side_effect = lambda path, **kwargs: (
+            {"epoch": 2, "train_indices": [0, 1], "val_indices": [2]}
+            if Path(path) == resumed_ckpt
+            else {"epoch": 1, "train_indices": [0, 1], "val_indices": [2]}
+        )
+        with mock.patch.object(instance, "command", side_effect=resume_cmd) as resume_commands, \
+             mock.patch.dict(sys.modules, {"torch": fake_torch}):
+            instance.checkpoint_resume()
+        resume_argv = resume_commands.call_args_list[0].args[1]
+        self.assertEqual(resume_argv[resume_argv.index("--mtcl-lambda-cl") + 1], "0.2")
+        self.assertIn("--no-striation-branch", resume_argv)
+        self.assertIn("--no-contrast-calibration", resume_argv)
+        self.assertIn("--no-hybrid-readout", resume_argv)
+
 
 if __name__ == "__main__":
     unittest.main()

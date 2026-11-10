@@ -519,6 +519,22 @@ class Worker:
         self.save()
         return result
 
+    def _append_optional_training_flags(self, argv: list[str]) -> None:
+        cfg = self.config["training"]
+        if not cfg["normalize_input"]:
+            argv.append("--no-input-norm")
+        t_stride = train_subsample_stride(self.config)
+        if t_stride > 1:
+            argv.extend(["--train-subsample-stride", str(t_stride)])
+        if "mtcl_lambda_cl" in cfg:
+            argv.extend(["--mtcl-lambda-cl", str(cfg["mtcl_lambda_cl"])])
+        if not cfg.get("conformer_striation_branch", True):
+            argv.append("--no-striation-branch")
+        if not cfg.get("conformer_contrast_calibration", True):
+            argv.append("--no-contrast-calibration")
+        if not cfg.get("conformer_hybrid_readout", True):
+            argv.append("--no-hybrid-readout")
+
     def train_predict(self, method: str, model: str) -> dict:
         cfg, v = self.config["training"], self.config["validation"]
         data = self.dataset_dirs[method]
@@ -574,11 +590,7 @@ class Worker:
             "--device",
             v["device"],
         ]
-        if not cfg["normalize_input"]:
-            train_args.append("--no-input-norm")
-        t_stride = train_subsample_stride(self.config)
-        if t_stride > 1:
-            train_args.extend(["--train-subsample-stride", str(t_stride)])
+        self._append_optional_training_flags(train_args)
         self.phase(f"train_{name}", lambda: self.command(f"train_{name}", train_args, v["training_timeout_s"]))
         checkpoints = sorted((output / model / "train_outputs").glob("*_best_*.pt"))
         if len(checkpoints) != 1:
@@ -889,11 +901,7 @@ class Worker:
             "--device",
             v["device"],
         ]
-        if not cfg["normalize_input"]:
-            resume_args.append("--no-input-norm")
-        t_stride = train_subsample_stride(self.config)
-        if t_stride > 1:
-            resume_args.extend(["--train-subsample-stride", str(t_stride)])
+        self._append_optional_training_flags(resume_args)
         self.command("checkpoint_resume", resume_args, v["training_timeout_s"])
         import torch
         resumed_paths = list(target.rglob("*_last_*.pt"))

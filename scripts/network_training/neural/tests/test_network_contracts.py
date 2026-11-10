@@ -873,6 +873,511 @@ assert "scripts.network_training.neural.models.resnet" in sys.modules
                 self.assertTrue(summary_bn["drop_last_singleton_tail"])
                 self.assertIsNotNone(summary_bn["best_rmse_km"])
 
+    def test_mtcl_net_lambda_cl_config_scaling_zero_and_rejections(self):
+        from scripts.network_training.neural.model import build_model, build_model_config
+        from scripts.network_training.neural.models.mtcl_net import MtclNet
+
+        for method_model, spatial_dim in (
+            ("mtcl_net_range", 3),
+            ("scm_mtcl_net_range", 6),
+        ):
+            with self.subTest(model=method_model):
+                cfg_default = build_model_config(
+                    method_model,
+                    (2, spatial_dim, 8),
+                    base_channels=4,
+                    dropout=0.0,
+                )
+                self.assertEqual(cfg_default.lambda_cl, 0.25)
+                cfg_020 = build_model_config(
+                    method_model,
+                    (2, spatial_dim, 8),
+                    base_channels=4,
+                    dropout=0.0,
+                    lambda_cl=0.20,
+                )
+                self.assertEqual(cfg_020.lambda_cl, 0.20)
+                cfg_zero = build_model_config(
+                    method_model,
+                    (2, spatial_dim, 8),
+                    base_channels=4,
+                    dropout=0.0,
+                    lambda_cl=0.0,
+                )
+                self.assertEqual(cfg_zero.lambda_cl, 0.0)
+
+                torch.manual_seed(2026)
+                m_025 = build_model(method_model, cfg_default)
+                torch.manual_seed(2026)
+                m_020 = build_model(method_model, cfg_020)
+                torch.manual_seed(2026)
+                m_000 = build_model(method_model, cfg_zero)
+                self.assertEqual(m_025.lambda_cl, 0.25)
+                self.assertEqual(m_020.lambda_cl, 0.20)
+                self.assertEqual(m_000.lambda_cl, 0.0)
+
+                torch.manual_seed(2027)
+                x = torch.randn(4, 2, spatial_dim, 8)
+                y_norm = torch.tensor([[-1.0], [-0.2], [0.3], [1.1]], dtype=torch.float32)
+                y_km = torch.tensor([[0.9], [1.3], [1.8], [2.4]], dtype=torch.float32)
+                m_025.train()
+                m_020.train()
+                m_000.train()
+                _, aux_025 = m_025.forward_with_aux(x)
+                _, aux_020 = m_020.forward_with_aux(x)
+                pred_000, aux_000 = m_000.forward_with_aux(x)
+                loss_025 = m_025.auxiliary_loss(aux_025, y_norm, y_km)
+                loss_020 = m_020.auxiliary_loss(aux_020, y_norm, y_km)
+                loss_000 = m_000.auxiliary_loss(aux_000, y_norm, y_km)
+                self.assertGreater(float(loss_025.item()), 0.0)
+                self.assertTrue(
+                    torch.allclose(loss_020, loss_025 * (0.20 / 0.25), rtol=1.0e-5, atol=1.0e-6)
+                )
+                self.assertEqual(float(loss_000.item()), 0.0)
+
+                m_000.zero_grad(set_to_none=True)
+                (nn.functional.smooth_l1_loss(pred_000, y_norm, beta=0.5) + loss_000).backward()
+                for p_name, param in m_000.named_parameters():
+                    if param.requires_grad:
+                        self.assertIsNotNone(param.grad, f"Missing gradient on {method_model}.{p_name}")
+                        self.assertTrue(bool(torch.isfinite(param.grad).all()))
+
+        for bad_lambda in (-0.01, -1, float("nan"), float("inf"), float("-inf"), True, False, "0.2", None):
+            with self.subTest(bad_lambda=bad_lambda), self.assertRaises(ValueError):
+                MtclNet(
+                    SimpleNamespace(
+                        input_elements=3,
+                        input_freq_bins=8,
+                        base_channels=4,
+                        dropout=0.0,
+                        lambda_cl=bad_lambda,
+                    )
+                )
+
+    def test_complex_freq_conformer_ld_orthogonal_ablations_and_contracts(self):
+        from scripts.network_training.neural.model import build_model, build_model_config
+        from scripts.network_training.neural.models.complex_freq_conformer_ld import ComplexFreqConformerLD
+        from scripts.network_training.neural.models.heads import mtcl_contrastive_loss
+
+        for flag_name in (
+            "use_striation_branch",
+            "use_contrast_calibration",
+            "use_hybrid_readout",
+        ):
+            for bad_val in (1, 0, None, "false", 0.5):
+                with self.subTest(flag=flag_name, bad_val=bad_val), self.assertRaises(ValueError):
+                    ComplexFreqConformerLD(
+                        SimpleNamespace(
+                            input_elements=3,
+                            input_freq_bins=8,
+                            base_channels=4,
+                            dropout=0.0,
+                            **{flag_name: bad_val},
+                        )
+                    )
+
+        def _assert_all_grads_finite_and_non_none(model: nn.Module, label: str, spatial_dim: int) -> dict[str, torch.Tensor]:
+            model.train()
+            model.zero_grad(set_to_none=True)
+            x_plain = torch.randn(4, 2, spatial_dim, 8)
+            pred_plain = model(x_plain)
+            self.assertEqual(tuple(pred_plain.shape), (4, 1))
+            self.assertTrue(bool(torch.isfinite(pred_plain).all()))
+
+            model.zero_grad(set_to_none=True)
+            x_aux = torch.randn(4, 2, spatial_dim, 8, requires_grad=True)
+            pred_aux, aux = model.forward_with_aux(x_aux)
+            self.assertEqual(tuple(pred_aux.shape), (4, 1))
+            self.assertTrue(bool(torch.isfinite(pred_aux).all()))
+            y_norm = torch.tensor([[-1.1], [-0.3], [0.4], [1.2]], dtype=torch.float32)
+            y_km = torch.tensor([[0.9], [1.3], [1.7], [2.1]], dtype=torch.float32)
+            aux_loss = model.auxiliary_loss(aux, y_norm, y_km)
+            self.assertTrue(bool(torch.isfinite(aux_loss).all()))
+            (nn.functional.smooth_l1_loss(pred_aux, y_norm, beta=0.5) + aux_loss).backward()
+            self.assertIsNotNone(x_aux.grad)
+            self.assertTrue(bool(torch.isfinite(x_aux.grad).all()))
+            for p_name, param in model.named_parameters():
+                if param.requires_grad:
+                    self.assertIsNotNone(param.grad, f"Missing gradient on {label}.{p_name}")
+                    self.assertTrue(
+                        bool(torch.isfinite(param.grad).all()),
+                        f"Nonfinite gradient on {label}.{p_name}",
+                    )
+            return aux
+
+        for method, spatial_dim, model_name in (
+            ("RBD", 21, "complex_freq_conformer_ld_range"),
+            ("SCM", 231, "scm_complex_freq_conformer_ld_range"),
+        ):
+            with self.subTest(method=method, model=model_name):
+                torch.manual_seed(2026)
+                cfg_default = build_model_config(
+                    model_name,
+                    (2, spatial_dim, 8),
+                    base_channels=8,
+                    dropout=0.0,
+                )
+                m_default = build_model(model_name, cfg_default)
+                default_params = sum(p.numel() for p in m_default.parameters())
+                if method == "RBD":
+                    self.assertEqual(m_default.kl_weight, 0.025)
+                    self.assertEqual(m_default.lambda_cl, 0.08)
+                else:
+                    self.assertEqual(m_default.kl_weight, 0.15)
+                    self.assertEqual(m_default.lambda_cl, 0.20)
+                self.assertIsNotNone(m_default.linear_head)
+                self.assertIsNotNone(m_default.striation_gate)
+
+                # 1. Disable striation branch: no striation modules/gate, strictly fewer params, no pred_striation.
+                cfg_no_str = build_model_config(
+                    model_name,
+                    (2, spatial_dim, 8),
+                    base_channels=8,
+                    dropout=0.0,
+                    use_striation_branch=False,
+                )
+                m_no_str = build_model(model_name, cfg_no_str)
+                self.assertIsNone(m_no_str.seq_proj)
+                self.assertIsNone(m_no_str.conformer)
+                self.assertIsNone(m_no_str.attn_pool)
+                self.assertIsNone(m_no_str.striation_out)
+                self.assertIsNone(m_no_str.striation_gate)
+                no_str_params = sum(p.numel() for p in m_no_str.parameters())
+                self.assertLess(no_str_params, default_params)
+                aux_no_str = _assert_all_grads_finite_and_non_none(
+                    m_no_str, f"{model_name}[no_striation]", spatial_dim
+                )
+                self.assertEqual(set(aux_no_str.keys()), {"logits", "proj", "coh_ind"})
+
+                # 2. Disable contrast calibration: same parameter count, running_contrast untouched & unused in eval.
+                cfg_no_cc = build_model_config(
+                    model_name,
+                    (2, spatial_dim, 8),
+                    base_channels=8,
+                    dropout=0.0,
+                    use_contrast_calibration=False,
+                )
+                m_no_cc = build_model(model_name, cfg_no_cc)
+                self.assertEqual(sum(p.numel() for p in m_no_cc.parameters()), default_params)
+                m_no_cc.train()
+                _ = m_no_cc(torch.randn(4, 2, spatial_dim, 8))
+                self.assertAlmostEqual(float(m_no_cc.running_contrast.item()), 0.45, places=7)
+                m_no_cc.eval()
+                x_eval = torch.randn(4, 2, spatial_dim, 8)
+                m_no_cc.running_contrast.fill_(0.05)
+                out_low = m_no_cc(x_eval)
+                m_no_cc.running_contrast.fill_(50.0)
+                out_high = m_no_cc(x_eval)
+                self.assertTrue(torch.equal(out_low, out_high))
+                _assert_all_grads_finite_and_non_none(
+                    m_no_cc, f"{model_name}[no_contrast_calibration]", spatial_dim
+                )
+
+                # 3. Disable hybrid readout: linear_head is None, RBD & SCM share kl_weight=0.15 and lambda_cl=0.20.
+                cfg_no_hyb = build_model_config(
+                    model_name,
+                    (2, spatial_dim, 8),
+                    base_channels=8,
+                    dropout=0.0,
+                    use_hybrid_readout=False,
+                )
+                m_no_hyb = build_model(model_name, cfg_no_hyb)
+                self.assertIsNone(m_no_hyb.linear_head)
+                self.assertEqual(default_params - sum(p.numel() for p in m_no_hyb.parameters()), 4 * 8 + 1)
+                self.assertEqual(m_no_hyb.kl_weight, 0.15)
+                self.assertEqual(m_no_hyb.lambda_cl, 0.20)
+                aux_no_hyb = _assert_all_grads_finite_and_non_none(
+                    m_no_hyb, f"{model_name}[no_hybrid_readout]", spatial_dim
+                )
+                m_no_hyb.train()
+                y_norm = torch.tensor([[-1.1], [-0.3], [0.4], [1.2]], dtype=torch.float32)
+                y_km = torch.tensor([[0.9], [1.3], [1.7], [2.1]], dtype=torch.float32)
+                aux_zero_coh = {**aux_no_hyb, "coh_ind": torch.zeros_like(aux_no_hyb["coh_ind"])}
+                actual_aux_loss = m_no_hyb.auxiliary_loss(aux_zero_coh, y_norm, y_km)
+                expected_aux_loss = (
+                    0.15 * m_no_hyb.head.kl_loss(aux_zero_coh["logits"], y_norm)
+                    + 0.20 * mtcl_contrastive_loss(
+                        aux_zero_coh["proj"], y_km, tau_r=0.08, tau_f=0.15, training=True
+                    )
+                    + 0.04 * nn.functional.smooth_l1_loss(
+                        aux_zero_coh["pred_striation"],
+                        y_norm.reshape_as(aux_zero_coh["pred_striation"]),
+                        beta=0.5,
+                    )
+                )
+                self.assertTrue(torch.allclose(actual_aux_loss, expected_aux_loss, rtol=1.0e-6, atol=1.0e-7))
+
+                # 4. Disable all three simultaneously: valid predictions and no dead parameters.
+                cfg_all_off = build_model_config(
+                    model_name,
+                    (2, spatial_dim, 8),
+                    base_channels=8,
+                    dropout=0.0,
+                    use_striation_branch=False,
+                    use_contrast_calibration=False,
+                    use_hybrid_readout=False,
+                )
+                m_all_off = build_model(model_name, cfg_all_off)
+                aux_all_off = _assert_all_grads_finite_and_non_none(
+                    m_all_off, f"{model_name}[all_off]", spatial_dim
+                )
+                self.assertEqual(set(aux_all_off.keys()), {"logits", "proj", "coh_ind"})
+
+    def test_legacy_checkpoint_deserialization_and_ablation_cli_resume_contracts(self):
+        from scripts.network_training.neural.bindings import bindings_for
+        from scripts.network_training.neural.cli import build_parser
+        from scripts.network_training.neural.model import model_config_from_checkpoint
+
+        # 1. Legacy checkpoint model_config dicts without ablation keys deserialize to historical defaults.
+        for model_name, count_key, count_val in (
+            ("mtcl_net_range", "input_elements", 21),
+            ("scm_mtcl_net_range", "input_pairs", 231),
+        ):
+            _, cfg = model_config_from_checkpoint(
+                {
+                    "model_name": model_name,
+                    "model_config": {
+                        count_key: count_val,
+                        "input_freq_bins": 23,
+                        "base_channels": 16,
+                        "dropout": 0.15,
+                    },
+                }
+            )
+            self.assertEqual(cfg.lambda_cl, 0.25)
+
+        for model_name, count_key, count_val in (
+            ("complex_freq_conformer_ld_range", "input_elements", 21),
+            ("scm_complex_freq_conformer_ld_range", "input_pairs", 231),
+        ):
+            _, cfg = model_config_from_checkpoint(
+                {
+                    "model_name": model_name,
+                    "model_config": {
+                        count_key: count_val,
+                        "input_freq_bins": 23,
+                        "base_channels": 16,
+                        "dropout": 0.15,
+                    },
+                }
+            )
+            self.assertIs(cfg.use_striation_branch, True)
+            self.assertIs(cfg.use_contrast_calibration, True)
+            self.assertIs(cfg.use_hybrid_readout, True)
+
+        # 2. CLI parsing and rejection on train vs predict subcommands.
+        parser = build_parser()
+        default_cli = parser.parse_args(
+            ["train", "--method", "SCM", "--model", "scm_complex_freq_conformer_ld_range", "--data", "test"]
+        )
+        self.assertIsNone(default_cli.mtcl_lambda_cl)
+        self.assertIs(default_cli.no_striation_branch, False)
+        self.assertIs(default_cli.no_contrast_calibration, False)
+        self.assertIs(default_cli.no_hybrid_readout, False)
+
+        ablation_cli = parser.parse_args(
+            [
+                "train",
+                "--method",
+                "SCM",
+                "--model",
+                "scm_complex_freq_conformer_ld_range",
+                "--data",
+                "test",
+                "--mtcl-lambda-cl",
+                "0.2",
+                "--no-striation-branch",
+                "--no-contrast-calibration",
+                "--no-hybrid-readout",
+            ]
+        )
+        self.assertAlmostEqual(ablation_cli.mtcl_lambda_cl, 0.2, places=7)
+        self.assertIs(ablation_cli.no_striation_branch, True)
+        self.assertIs(ablation_cli.no_contrast_calibration, True)
+        self.assertIs(ablation_cli.no_hybrid_readout, True)
+
+        zero_cli = parser.parse_args(
+            ["train", "--method", "SCM", "--model", "scm_mtcl_net_range", "--data", "test", "--mtcl-lambda-cl", "0"]
+        )
+        self.assertEqual(zero_cli.mtcl_lambda_cl, 0.0)
+
+        for bad_train_extra in (
+            ["--mtcl-lambda-cl", "-0.1"],
+            ["--mtcl-lambda-cl", "nan"],
+            ["--mtcl-lambda-cl", "inf"],
+            ["--mtcl-lambda-cl", "abc"],
+        ):
+            with self.subTest(bad_train_extra=bad_train_extra), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                parser.parse_args(
+                    ["train", "--method", "SCM", "--model", "scm_mtcl_net_range", "--data", "test", *bad_train_extra]
+                )
+
+        for disallowed_predict_flag in (
+            ["--mtcl-lambda-cl", "0.2"],
+            ["--no-striation-branch"],
+            ["--no-contrast-calibration"],
+            ["--no-hybrid-readout"],
+        ):
+            with self.subTest(disallowed_predict_flag=disallowed_predict_flag), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                parser.parse_args(
+                    [
+                        "predict",
+                        "--method",
+                        "SCM",
+                        "--model",
+                        "scm_complex_freq_conformer_ld_range",
+                        "--data",
+                        "test",
+                        *disallowed_predict_flag,
+                    ]
+                )
+
+        # 3. Resume ablation mismatch rejection and matching resume acceptance in train().
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            h5_path = root / "ablation_6.h5"
+            fixture(h5_path, "RBD")
+            with h5py.File(h5_path, "r+") as handle:
+                del handle["X"], handle["y_range_km"], handle["split/source_segment_idx"], handle["time/window_center_s"]
+                del handle["frequency/freq_hz"]
+                x_vals = np.random.default_rng(2026).standard_normal((6, 3, 8, 2)).astype(np.float32)
+                x_ds = handle.create_dataset("X", data=x_vals)
+                x_ds.attrs["axis_order"] = "sample,element,frequency,real_imag"
+                x_ds.attrs["storage_axis_order"] = "sample,element,frequency,real_imag"
+                handle["frequency/freq_hz"] = np.arange(8, dtype=np.float64) * 10.0 + 50.0
+                handle["y_range_km"] = np.linspace(0.9, 2.4, 6, dtype=np.float64)
+                handle["split/source_segment_idx"] = np.arange(1, 7, dtype=np.int64)
+                handle["time/window_center_s"] = np.arange(6, dtype=np.float64) * 5.0
+
+            bindings = bindings_for("RBD")
+            base_train_kwargs = dict(
+                seed=2026,
+                no_resume=True,
+                resume_checkpoint=None,
+                train_data=[str(h5_path)],
+                val_data=None,
+                data="abl6",
+                no_input_norm=False,
+                val_fraction=1 / 3,
+                val_split_mode="blocked",
+                val_gap_s=0.0,
+                train_subsample_stride=1,
+                loss_space="normalized",
+                batch_size=4,
+                num_workers=0,
+                device="cpu",
+                dropout=0.0,
+                huber_beta=0.5,
+                lr=1.0e-3,
+                weight_decay=0.0,
+                epochs=1,
+            )
+
+            for bad_lambda_arg in (-0.1, float("nan"), float("inf"), True):
+                bad_args = argparse.Namespace(
+                    **base_train_kwargs,
+                    model="mtcl_net_range",
+                    base_channels=2,
+                    output_dir=root / "bad_mtcl",
+                    mtcl_lambda_cl=bad_lambda_arg,
+                )
+                with self.subTest(bad_lambda_arg=bad_lambda_arg), self.assertRaises(ValueError):
+                    train(bad_args, bindings)
+
+            out_mtcl = root / "out_mtcl"
+            args_mtcl = argparse.Namespace(
+                **base_train_kwargs,
+                model="mtcl_net_range",
+                base_channels=2,
+                output_dir=out_mtcl,
+                mtcl_lambda_cl=0.20,
+            )
+            with patch("scripts.network_training.neural.training.time_suffix", return_value="0101_000040"), patch("sys.stdout", io.StringIO()):
+                summary_mtcl = train(args_mtcl, bindings)
+            self.assertEqual(summary_mtcl["model_config"]["lambda_cl"], 0.20)
+            mtcl_last = out_mtcl / "mtcl_net_range/train_outputs/abl6_last_0101_000040.pt"
+
+            for mismatched_lambda in (None, 0.25):
+                mismatch_mtcl_args = argparse.Namespace(
+                    **{
+                        **vars(args_mtcl),
+                        "no_resume": False,
+                        "resume_checkpoint": mtcl_last,
+                        "mtcl_lambda_cl": mismatched_lambda,
+                    }
+                )
+                with self.subTest(mismatched_lambda=mismatched_lambda), self.assertRaisesRegex(
+                    ValueError, "Resume model ablation configuration differs from checkpoint"
+                ):
+                    train(mismatch_mtcl_args, bindings)
+
+            match_mtcl_args = argparse.Namespace(
+                **{
+                    **vars(args_mtcl),
+                    "no_resume": False,
+                    "resume_checkpoint": mtcl_last,
+                    "mtcl_lambda_cl": 0.20,
+                }
+            )
+            with patch("scripts.network_training.neural.training.time_suffix", return_value="0101_000041"), patch("sys.stdout", io.StringIO()):
+                resumed_mtcl = train(match_mtcl_args, bindings)
+            self.assertEqual(resumed_mtcl["end_epoch"], 2)
+
+            out_conf = root / "out_conf"
+            args_conf = argparse.Namespace(
+                **base_train_kwargs,
+                model="complex_freq_conformer_ld_range",
+                base_channels=4,
+                output_dir=out_conf,
+                no_striation_branch=True,
+                no_contrast_calibration=False,
+                no_hybrid_readout=True,
+            )
+            with patch("scripts.network_training.neural.training.time_suffix", return_value="0101_000050"), patch("sys.stdout", io.StringIO()):
+                summary_conf = train(args_conf, bindings)
+            self.assertEqual(
+                summary_conf["model_config"],
+                {
+                    "input_elements": 3,
+                    "input_freq_bins": 8,
+                    "base_channels": 4,
+                    "dropout": 0.0,
+                    "use_striation_branch": False,
+                    "use_contrast_calibration": True,
+                    "use_hybrid_readout": False,
+                },
+            )
+            conf_last = out_conf / "complex_freq_conformer_ld_range/train_outputs/abl6_last_0101_000050.pt"
+
+            for bad_flags in (
+                {"no_striation_branch": False, "no_contrast_calibration": False, "no_hybrid_readout": True},
+                {"no_striation_branch": True, "no_contrast_calibration": True, "no_hybrid_readout": True},
+                {"no_striation_branch": True, "no_contrast_calibration": False, "no_hybrid_readout": False},
+            ):
+                mismatch_conf_args = argparse.Namespace(
+                    **{
+                        **vars(args_conf),
+                        "no_resume": False,
+                        "resume_checkpoint": conf_last,
+                        **bad_flags,
+                    }
+                )
+                with self.subTest(bad_flags=bad_flags), self.assertRaisesRegex(
+                    ValueError, "Resume model ablation configuration differs from checkpoint"
+                ):
+                    train(mismatch_conf_args, bindings)
+
+            match_conf_args = argparse.Namespace(
+                **{
+                    **vars(args_conf),
+                    "no_resume": False,
+                    "resume_checkpoint": conf_last,
+                }
+            )
+            with patch("scripts.network_training.neural.training.time_suffix", return_value="0101_000051"), patch("sys.stdout", io.StringIO()):
+                resumed_conf = train(match_conf_args, bindings)
+            self.assertEqual(resumed_conf["end_epoch"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

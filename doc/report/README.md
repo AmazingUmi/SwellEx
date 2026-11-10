@@ -10,7 +10,7 @@
 |---|---|---|
 | [01-scm-multisnapshot-report.md](01-scm-multisnapshot-report.md) | **专题一：多快拍 `SCM` 与复数卷积网络测距实验报告**：汇总 `haiqin` 上 **92 组独立 TOML 配置**（3 随机种子 + `periodic_blocked` 隔离带 `val_gap_s = T_eff`）的正交预处理消融（锁定 `BestPrep`）、窄带导频与宽带 `mel-64` 多快拍物理分岔、跨 CPA 正反偏置镜像翻转规律、网络池化瓶颈诊断及全部 `<run_id>` 索引 | 92 组 PASS 运行 + 4 幅诊断图 |
 | [02-academic-baselines-comparison-report.md](02-academic-baselines-comparison-report.md) | **专题二：方法原文一致性复核与同协议评估**：区分项目借鉴变体、必要适配与完整论文方法；保留旧结果，并独立登记完整网络、物理仿真预训练及迁移流程。协议、材料与门禁见[报告第6节](02-academic-baselines-comparison-report.md#6-完整方法补齐独立运行与结果边界) | 旧修复批次17个run/59有效槽及3条LF替代链保留；完整LD、MTCL、ACA原生流程已PASS；统一Q的24份数据和Niu2019宽带/仿真数据已验收；统一Q的36个100轮正式任务全部PASS并完成独立汇总/图件核验；Niu2019九网正式评测已完成，实测表现很差并如实保留 |
-| [03-small-sample-architecture-report.md](03-small-sample-architecture-report.md) | **专题三：项目架构与小样本评估复核**：保留Conformer与复残差LD/CL系列在同S5录音、Q1–Q5和四档标注密度下的结果；修正Q3样本计数，披露CL权重与多结构同时变化，不能称严格二因素正交消融或独立环境泛化 | 75组历史新增运行及图件，历史指标保留；未因02新增组件重算 |
+| [03-small-sample-architecture-report.md](03-small-sample-architecture-report.md) | **专题三：项目架构与小样本评估复核**：保留Conformer与复残差LD/CL系列在同S5录音、Q1–Q5和四档标注密度下的历史结果（修正Q3样本计数，旧`legacy GRNN`原样保留）；`2026-11-10`补充完成同索引 `periodic_blocked GRNN` 四档小样本曲线、等权 `2×2`（`±LD × ±CL@0.20`）因素消融、`ComplexFreqConformerLD` 三组件 LOO 消融及 `is_rbd` 超参分支披露（见[报告第6节](03-small-sample-architecture-report.md#6-2026-11-10-补充消融与同预算-grnn-校准结果)），仍不外推为独立环境泛化 | 75 组历史运行及 4 幅诊断图保留 + `2026-11-10` 冻结门禁 `468d52e2` 下新增 **48 组受控补充运行 / 75 个槽位**（总计 509 槽位经 [`topic03_ablation_summary.py`](../../scripts/remote_workflow/topic03_ablation_summary.py) 校验通过） |
 
 关联文档：
 
@@ -50,5 +50,6 @@
   - [`scripts/remote_workflow/presets/scm_multisnapshot/`](../../scripts/remote_workflow/presets/scm_multisnapshot/)：多快拍 `SCM` 四阶段实验配置（共 92 份 `.toml`）。
   - [`scripts/remote_workflow/presets/complex_freq_resnet/`](../../scripts/remote_workflow/presets/complex_freq_resnet/)：`complex_FreqResNet` 基准评测配置（共 13 份 `.toml`）。
   - [`scripts/remote_workflow/presets/academic_baselines/protocols/`](../../scripts/remote_workflow/presets/academic_baselines/protocols/)：`P0–P4` 与模型正交解耦的 13 份纯数据协议预设（`Q1–Q4 × 3 seeds + Q5 seed 2026`）。
-  - [`scripts/remote_workflow/presets/small_sample_generalization/protocols/`](../../scripts/remote_workflow/presets/small_sample_generalization/protocols/)：15 份小样本抽稀纯协议 `.toml`（`Q1–Q5 × 3 seeds` 在 `50% / 25% / 12.5%` 抽稀步长 `stride = 2, 4, 8` 下的协议预设）。
+  - [`scripts/remote_workflow/presets/small_sample_generalization/protocols/`](../../scripts/remote_workflow/presets/small_sample_generalization/protocols/)：**36 份**小样本抽稀纯协议 `.toml`（`Q1–Q4 × 3 步长 × 3 种子`，覆盖 `50% / 25% / 12.5%` 抽稀步长 `stride = 2, 4, 8`，`Q5` 通过 `--method RBD` 复用 `Q1`）。
+  - [`scripts/remote_workflow/presets/small_sample_generalization/review_20261110/`](../../scripts/remote_workflow/presets/small_sample_generalization/review_20261110/)：**48 份**专题 03 补充组件消融与同索引 `periodic_blocked GRNN` 小样本校准预设及[说明文档](../../scripts/remote_workflow/presets/small_sample_generalization/review_20261110/README.md)。
 - **本地交付目录**：指标表、预测 CSV 与日志保存在 `output/data/<run_id>/`，远端自动生成的标准评估图保存在 `output/figure/<run_id>/`（按仓库 Git 规则不纳入版本控制，完整 `<run_id>` 对照表见各专题报告附录）。

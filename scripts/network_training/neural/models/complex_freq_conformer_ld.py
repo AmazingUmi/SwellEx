@@ -20,8 +20,27 @@ not certified separation of normal modes or waveguide-invariant information:
    exp(-abs(delta_range)/tau_r) KL regularization, and auxiliary regression are
    project objectives, not evidence of physical invariance or eliminated overfit.
 
-Multiple structures, calibration and objectives vary together; historical scores
-support combination-level comparisons, not isolated causal component claims.
+Default `is_rbd` branch hyperparameters differ across feature routes:
+- `SCM` (`is_rbd=False`): `kl_weight` is dynamically weighted in `auxiliary_loss` as
+  `0.08 + 0.07 * coh_mean` (range `[0.08, 0.15]`), `lambda_cl = 0.20`, and linear
+  readout mixing weight `w_lin = 0.08 * (1.0 - 0.75 * coh_ind)` (`2%–8%`).
+- `RBD` (`is_rbd=True`): `kl_weight = 0.025`, `lambda_cl = 0.08`, and linear
+  readout mixing weight `w_lin = 0.65 * (1.0 - 0.85 * coh_ind)` (up to `65%`
+  scalar linear readout).
+
+Three orthogonal ablation switches isolate coupled mechanisms while keeping
+`(True, True, True)` bitwise identical to the historical default:
+- `use_striation_branch`: enables/disables the Stage-0 frequency-sequence Conformer
+  branch, gated fusion, and auxiliary `pred_striation` SmoothL1 loss.
+- `use_contrast_calibration`: enables/disables training-time `running_contrast`
+  EMA updates and evaluation-time contrast gain calibration (`h_modal = h_modal_raw`
+  when `False`).
+- `use_hybrid_readout`: enables/disables `linear_head` mixing and the `is_rbd`
+  loss-weight asymmetry; when `False`, readout uses pure Gaussian LD expectation
+  and both `RBD` and `SCM` share fixed `kl_weight = 0.15` and `lambda_cl = 0.20`.
+
+Multiple structures, calibration and objectives vary together in historical defaults;
+isolated causal claims require explicit single-factor ablations.
 """
 from __future__ import annotations
 
@@ -155,6 +174,17 @@ class ComplexFreqConformerLD(nn.Module):
             f_bins = config.input_freq_bins
             if isinstance(f_bins, bool) or not isinstance(f_bins, int) or f_bins < 1:
                 raise ValueError(f"input_freq_bins must be a positive integer, got {f_bins!r}.")
+        for flag_name in (
+            "use_striation_branch",
+            "use_contrast_calibration",
+            "use_hybrid_readout",
+        ):
+            flag_val = getattr(config, flag_name, True)
+            if type(flag_val) is not bool:
+                raise ValueError(f"{flag_name} must be a bool, got {flag_val!r}.")
+        self.use_striation_branch: bool = getattr(config, "use_striation_branch", True)
+        self.use_contrast_calibration: bool = getattr(config, "use_contrast_calibration", True)
+        self.use_hybrid_readout: bool = getattr(config, "use_hybrid_readout", True)
 
         if hasattr(config, "input_elements"):
             self.stem: RbdDualStreamStem | ScmDualStreamStem = RbdDualStreamStem(config.input_elements)
@@ -166,8 +196,12 @@ class ComplexFreqConformerLD(nn.Module):
             raise ValueError("ComplexFreqConformerLD config must declare input_elements or input_pairs.")
 
         dropout_val = float(dropout)
-        self.kl_weight = 0.025 if self.is_rbd else 0.15
-        self.lambda_cl = 0.08 if self.is_rbd else 0.20
+        if self.use_hybrid_readout:
+            self.kl_weight = 0.025 if self.is_rbd else 0.15
+            self.lambda_cl = 0.08 if self.is_rbd else 0.20
+        else:
+            self.kl_weight = 0.15
+            self.lambda_cl = 0.20
         self.tau_r = 0.08
         self.tau_f = 0.15
         self.gate_scale = 3.0
@@ -189,39 +223,45 @@ class ComplexFreqConformerLD(nn.Module):
         ffn_dim = max(8, 2 * c)
         attn_hidden = max(4, c)
 
-        self.seq_proj = nn.Sequential(
-            nn.Linear(7 * c_early, d_model, bias=False),
-            nn.LayerNorm(d_model),
-        )
-        self.conformer = nn.Sequential(
-            StriationConformerBlock(
-                d_model,
-                num_heads=self.num_heads,
-                ffn_dim=ffn_dim,
-                conv_kernel=5,
-                dropout=dropout_val,
-            ),
-            StriationConformerBlock(
-                d_model,
-                num_heads=self.num_heads,
-                ffn_dim=ffn_dim,
-                conv_kernel=5,
-                dropout=dropout_val,
-            ),
-        )
-        self.attn_pool = nn.Sequential(
-            nn.Linear(d_model, attn_hidden),
-            nn.Tanh(),
-            nn.Linear(attn_hidden, 1),
-        )
-        self.striation_out = nn.Sequential(
-            nn.Linear(2 * d_model, c4, bias=False),
-            nn.LayerNorm(c4),
-            nn.GELU(),
-            nn.Dropout(dropout_val),
-        )
-
-        self.striation_gate = nn.Parameter(torch.zeros(1))
+        if self.use_striation_branch:
+            self.seq_proj: nn.Sequential | None = nn.Sequential(
+                nn.Linear(7 * c_early, d_model, bias=False),
+                nn.LayerNorm(d_model),
+            )
+            self.conformer: nn.Sequential | None = nn.Sequential(
+                StriationConformerBlock(
+                    d_model,
+                    num_heads=self.num_heads,
+                    ffn_dim=ffn_dim,
+                    conv_kernel=5,
+                    dropout=dropout_val,
+                ),
+                StriationConformerBlock(
+                    d_model,
+                    num_heads=self.num_heads,
+                    ffn_dim=ffn_dim,
+                    conv_kernel=5,
+                    dropout=dropout_val,
+                ),
+            )
+            self.attn_pool: nn.Sequential | None = nn.Sequential(
+                nn.Linear(d_model, attn_hidden),
+                nn.Tanh(),
+                nn.Linear(attn_hidden, 1),
+            )
+            self.striation_out: nn.Sequential | None = nn.Sequential(
+                nn.Linear(2 * d_model, c4, bias=False),
+                nn.LayerNorm(c4),
+                nn.GELU(),
+                nn.Dropout(dropout_val),
+            )
+            self.striation_gate: nn.Parameter | None = nn.Parameter(torch.zeros(1))
+        else:
+            self.seq_proj = None
+            self.conformer = None
+            self.attn_pool = None
+            self.striation_out = None
+            self.striation_gate = None
 
         self.projector = nn.Sequential(
             nn.Linear(c4, c4),
@@ -235,7 +275,7 @@ class ComplexFreqConformerLD(nn.Module):
             anchor_max=2.2,
             sigma=0.12,
         )
-        self.linear_head = nn.Linear(c4, 1)
+        self.linear_head: nn.Linear | None = nn.Linear(c4, 1) if self.use_hybrid_readout else None
         self.proj_head = nn.Sequential(
             nn.Linear(c4, c4),
             nn.GELU(),
@@ -303,12 +343,18 @@ class ComplexFreqConformerLD(nn.Module):
             ).to(dtype=spec_seq.dtype)
             spec_seq = spec_seq * (mask / keep_prob)
 
+        assert (
+            self.seq_proj is not None
+            and self.conformer is not None
+            and self.attn_pool is not None
+            and self.striation_out is not None
+        )
         seq = self.conformer(self.seq_proj(spec_seq))
         weights = torch.softmax(self.attn_pool(seq), dim=1)
         pooled_seq = torch.cat([(weights * seq).sum(dim=1), seq.mean(dim=1)], dim=-1)
         return self.striation_out(pooled_seq)
 
-    def _encode_pathways(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    def _encode_pathways(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor]:
         x_depth, x_lag = self.stem(x)
         coh_ind = self._broadband_coherence_indicator(x_lag)
 
@@ -322,7 +368,9 @@ class ComplexFreqConformerLD(nn.Module):
         mag_late = torch.sqrt(zr_late.square() + zi_late.square() + 1.0e-8)
         h_modal_raw = self.modal_pool(mag_late).flatten(start_dim=1)
 
-        if self.training:
+        if not self.use_contrast_calibration:
+            h_modal = h_modal_raw
+        elif self.training:
             with torch.no_grad():
                 hm_tr = h_modal_raw.mean(dim=-1)
                 hs_tr = h_modal_raw.std(dim=-1, correction=0)
@@ -339,11 +387,22 @@ class ComplexFreqConformerLD(nn.Module):
             )
             h_modal = hm + gain * (h_modal_raw - hm)
 
+        if not self.use_striation_branch:
+            return h_modal, None, coh_ind
+
         z_early = complex_cat([z_d0, z_l0])
         h_striation = self._encode_striation(z_early)
         return h_modal, h_striation, coh_ind
 
-    def _fuse(self, h_modal: torch.Tensor, h_striation: torch.Tensor, coh_ind: torch.Tensor) -> torch.Tensor:
+    def _fuse(
+        self,
+        h_modal: torch.Tensor,
+        h_striation: torch.Tensor | None,
+        coh_ind: torch.Tensor,
+    ) -> torch.Tensor:
+        if not self.use_striation_branch or h_striation is None:
+            return h_modal
+        assert self.striation_gate is not None
         modal_std = torch.sqrt(h_modal.detach().var(dim=-1, correction=0, keepdim=True) + 1.0e-6)
         striation_centered = h_striation - h_striation.mean(dim=-1, keepdim=True)
         striation_unit = striation_centered * torch.rsqrt(
@@ -359,6 +418,9 @@ class ComplexFreqConformerLD(nn.Module):
         coh_ind: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         pred_ld, logits = self.head.forward_with_logits(z_proj)
+        if not self.use_hybrid_readout:
+            return pred_ld, logits
+        assert self.linear_head is not None
         pred_lin = self.linear_head(z_proj)
         if self.is_rbd:
             w_lin = 0.65 * (1.0 - 0.85 * coh_ind)
@@ -378,6 +440,12 @@ class ComplexFreqConformerLD(nn.Module):
         h_fused = self._fuse(h_modal, h_striation, coh_ind)
         pred_norm, logits = self._readout(self.projector(h_fused), coh_ind)
         proj = F_nn.normalize(self.proj_head(h_fused), p=2.0, dim=-1, eps=1.0e-8)
+        if not self.use_striation_branch or h_striation is None:
+            return pred_norm, {
+                "logits": logits,
+                "proj": proj,
+                "coh_ind": coh_ind,
+            }
 
         modal_std = torch.sqrt(h_modal.detach().var(dim=-1, correction=0, keepdim=True) + 1.0e-6)
         striation_probe = h_modal.detach() + 0.25 * modal_std * h_striation
@@ -395,7 +463,7 @@ class ComplexFreqConformerLD(nn.Module):
         y_norm: torch.Tensor,
         y_km: torch.Tensor,
     ) -> torch.Tensor:
-        if self.is_rbd:
+        if not self.use_hybrid_readout or self.is_rbd:
             kl_eff = self.kl_weight
         else:
             coh_mean = float(aux["coh_ind"].mean().item()) if "coh_ind" in aux else 1.0
@@ -408,6 +476,8 @@ class ComplexFreqConformerLD(nn.Module):
             tau_f=self.tau_f,
             training=self.training,
         )
+        if not self.use_striation_branch:
+            return ld_loss + cl_loss
         striation_loss = self.aux_striation_weight * F_nn.smooth_l1_loss(
             aux["pred_striation"],
             y_norm.reshape_as(aux["pred_striation"]),
