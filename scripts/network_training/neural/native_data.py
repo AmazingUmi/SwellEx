@@ -9,7 +9,15 @@ import torch
 
 from scripts.data_processing.aca_author_contract import aca_author_signature
 
-from .data import ScmRangeH5Dataset
+from .data import RbdRangeH5Dataset, ScmRangeH5Dataset
+
+
+class IndexedRbdDataset(RbdRangeH5Dataset):
+    """Attach stable split-global IDs for train-only episodic support memory."""
+
+    def __getitem__(self, idx):
+        features, target = super().__getitem__(idx)
+        return {"features": features, "sample_id": torch.tensor(idx, dtype=torch.long)}, target
 
 
 class IndexedScmDataset(ScmRangeH5Dataset):
@@ -80,8 +88,10 @@ def dataset_class_for_model(model_name, default_class):
         return AcaNativeDataset
     if model_name == "scm_aca_author_range":
         return AcaAuthorNativeDataset
-    if model_name == "scm_ld_paper_range":
+    if model_name in {"scm_ld_paper_range", "scm_audio_proto_kernel_net_range"}:
         return IndexedScmDataset
+    if model_name == "audio_proto_kernel_net_range":
+        return IndexedRbdDataset
     return default_class
 
 

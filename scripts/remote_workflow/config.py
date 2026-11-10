@@ -103,6 +103,10 @@ OPTIONAL_FIELDS = {
         "conformer_striation_branch",
         "conformer_contrast_calibration",
         "conformer_hybrid_readout",
+        "proto_bc_backbone",
+        "proto_filter_mix",
+        "proto_rnc_loss",
+        "proto_local_residual",
     },
     "grnn": {"reference_subsample_stride", "val_split_mode", "val_fraction", "val_gap_s"},
 }
@@ -259,6 +263,10 @@ def validate_config(config: dict) -> dict:
         "conformer_striation_branch",
         "conformer_contrast_calibration",
         "conformer_hybrid_readout",
+        "proto_bc_backbone",
+        "proto_filter_mix",
+        "proto_rnc_loss",
+        "proto_local_residual",
     ):
         if key in t and not isinstance(t[key], bool):
             raise ValueError(f"training.{key} must be boolean")

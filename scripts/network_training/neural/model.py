@@ -19,6 +19,10 @@ from .paper_models.configs import AcaPaperConfig, LabelDistributionConfig, MtclP
 from .models.configs import RbdNiuFnnConfig, ScmNiuFnnConfig
 from .models.configs import (
     RbdAcaResConformerConfig,
+    RbdAudioBcSubSpecNetConfig,
+    RbdAudioFilterMixNetConfig,
+    RbdAudioProtoKernelNetConfig,
+    RbdAudioSpecMaeNetConfig,
     RbdCnnConfig,
     RbdFreqConformerLdConfig,
     RbdFreqResNetConfig,
@@ -28,6 +32,10 @@ from .models.configs import (
     RbdNiuClassifierConfig,
     RbdResNetConfig,
     ScmAcaResConformerConfig,
+    ScmAudioBcSubSpecNetConfig,
+    ScmAudioFilterMixNetConfig,
+    ScmAudioProtoKernelNetConfig,
+    ScmAudioSpecMaeNetConfig,
     ScmCnnConfig,
     ScmFreqConformerLdConfig,
     ScmFreqResNetConfig,
@@ -73,6 +81,26 @@ _MODEL_SPECS: dict[str, _ModelSpec] = {
         "ComplexFreqConformerLD",
         False,
     ),
+    "audio_FilterMixNet": _ModelSpec(
+        ".models.audio_filter_mix_net",
+        "AudioFilterMixNet",
+        False,
+    ),
+    "audio_BCSubSpecNet": _ModelSpec(
+        ".models.audio_bc_subspec_net",
+        "AudioBCSubSpecNet",
+        False,
+    ),
+    "audio_SpecMAENet": _ModelSpec(
+        ".models.audio_spec_mae_net",
+        "AudioSpecMAENet",
+        False,
+    ),
+    "audio_ProtoKernelNet": _ModelSpec(
+        ".models.audio_proto_kernel_net",
+        "AudioProtoKernelNet",
+        False,
+    ),
 }
 _CONFIG_CLASSES: dict[str, dict[str, type]] = {
     "RBD": {
@@ -87,6 +115,10 @@ _CONFIG_CLASSES: dict[str, dict[str, type]] = {
         "mtcl_Net": RbdMtclNetConfig,
         "complex_FreqResNet_LD_MTCL": RbdFreqResNetLdMtclConfig,
         "complex_FreqConformer_LD": RbdFreqConformerLdConfig,
+        "audio_FilterMixNet": RbdAudioFilterMixNetConfig,
+        "audio_BCSubSpecNet": RbdAudioBcSubSpecNetConfig,
+        "audio_SpecMAENet": RbdAudioSpecMaeNetConfig,
+        "audio_ProtoKernelNet": RbdAudioProtoKernelNetConfig,
     },
     "SCM": {
         "NiuFNN": ScmNiuFnnConfig,
@@ -104,6 +136,10 @@ _CONFIG_CLASSES: dict[str, dict[str, type]] = {
         "mtcl_Net": ScmMtclNetConfig,
         "complex_FreqResNet_LD_MTCL": ScmFreqResNetLdMtclConfig,
         "complex_FreqConformer_LD": ScmFreqConformerLdConfig,
+        "audio_FilterMixNet": ScmAudioFilterMixNetConfig,
+        "audio_BCSubSpecNet": ScmAudioBcSubSpecNetConfig,
+        "audio_SpecMAENet": ScmAudioSpecMaeNetConfig,
+        "audio_ProtoKernelNet": ScmAudioProtoKernelNetConfig,
     },
 }
 

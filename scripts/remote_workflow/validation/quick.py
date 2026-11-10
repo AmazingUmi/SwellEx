@@ -182,7 +182,8 @@ def model_check(method, name, device):
     shape = (2, height, 23)
     torch.manual_seed(2026)
     if name in {"niu_fnn_range", "scm_niu_fnn_range", "scm_aca_paper_range",
-                "scm_aca_author_range", "scm_ld_paper_range", "scm_mtcl_paper_range"}:
+                "scm_aca_author_range", "scm_ld_paper_range", "scm_mtcl_paper_range",
+                "audio_proto_kernel_net_range", "scm_audio_proto_kernel_net_range"}:
         return complete_objective_model_check(method, name, device, shape)
     config = module.build_model_config(name, shape, dropout=0.0)
     model = module.build_model(name, config).to(device)
@@ -267,7 +268,12 @@ def complete_objective_model_check(method, name, device, shape):
     else:
         features = torch.randn(4, *shape, device=device, requires_grad=True)
         differentiable_inputs = [features]
-        x = {"features": features, "sample_id": sample_ids} if name == "scm_ld_paper_range" else features
+        indexed_names = {
+            "scm_ld_paper_range",
+            "audio_proto_kernel_net_range",
+            "scm_audio_proto_kernel_net_range",
+        }
+        x = {"features": features, "sample_id": sample_ids} if name in indexed_names else features
     prediction, aux = model.forward_with_aux(x)
     require(tuple(prediction.shape) == (len(y_km), 1) and bool(torch.isfinite(prediction).all()),
             "invalid complete-objective prediction")
@@ -574,7 +580,7 @@ def quick(report, device):
         report.check(f"loader.{method}", lambda m=method: loader_check(m))
         try:
             names = model_module().models_for(method)
-            expected_count = {"RBD": 11, "SCM": 15}[method]
+            expected_count = {"RBD": 15, "SCM": 19}[method]
             require(len(names) == expected_count, f"{method} registry must contain {expected_count} supported models")
         except Exception as exc:
             report.check(f"models.{method}.registry", lambda: (_ for _ in ()).throw(exc))

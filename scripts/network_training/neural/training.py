@@ -107,11 +107,19 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
     no_striation_branch = bool(getattr(args, "no_striation_branch", False))
     no_contrast_calibration = bool(getattr(args, "no_contrast_calibration", False))
     no_hybrid_readout = bool(getattr(args, "no_hybrid_readout", False))
+    no_proto_bc_backbone = bool(getattr(args, "no_proto_bc_backbone", False))
+    no_proto_filter_mix = bool(getattr(args, "no_proto_filter_mix", False))
+    no_proto_rnc_loss = bool(getattr(args, "no_proto_rnc_loss", False))
+    no_proto_local_residual = bool(getattr(args, "no_proto_local_residual", False))
     ablation_kwargs = {
         "lambda_cl": float(raw_mtcl_lambda_cl) if raw_mtcl_lambda_cl is not None else None,
         "use_striation_branch": False if no_striation_branch else None,
         "use_contrast_calibration": False if no_contrast_calibration else None,
         "use_hybrid_readout": False if no_hybrid_readout else None,
+        "use_bc_backbone": False if no_proto_bc_backbone else None,
+        "use_filter_mix": False if no_proto_filter_mix else None,
+        "use_rnc_loss": False if no_proto_rnc_loss else None,
+        "use_local_residual": False if no_proto_local_residual else None,
     }
     seed_everything(args.seed)
     resume_path = resolve_resume_checkpoint(args)
@@ -282,6 +290,10 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
             "use_striation_branch",
             "use_contrast_calibration",
             "use_hybrid_readout",
+            "use_bc_backbone",
+            "use_filter_mix",
+            "use_rnc_loss",
+            "use_local_residual",
         ):
             if hasattr(config, k) and getattr(config, k) != getattr(expected_cfg, k):
                 raise ValueError("Resume model ablation configuration differs from checkpoint.")

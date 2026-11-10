@@ -57,18 +57,18 @@ class PredictionGridTests(unittest.TestCase):
         ])
         self.assertEqual([model.name for model in models], names)
 
-    def test_full_sparse_registry_has_32_slots_without_extending_default_experiment(self):
+    def test_full_sparse_registry_has_40_slots_without_extending_default_experiment(self):
         plan = [resolve_selection(method, architecture)
                 for method in METHODS for architecture in ARCHITECTURES
                 if method == "SCM" or architecture not in SCM_ONLY_MODELS]
-        self.assertEqual(len(plan), 32)
+        self.assertEqual(len(plan), 40)
         self.assertEqual(len(model_plan("experiment")), 26)
         layout = prediction_grid_layout(self.models(plan))
         self.assertEqual(layout, [
-            [*range(14), None, None, None, None],
-            [*range(14, 32)],
+            [*range(14), None, None, None, None, *range(14, 18)],
+            [*range(18, 40)],
         ])
-        self.assertEqual(sorted(index for row in layout for index in row if index is not None), list(range(32)))
+        self.assertEqual(sorted(index for row in layout for index in row if index is not None), list(range(40)))
 
     def test_full_opt_in_paper_selection_keeps_one_scm_row(self):
         plan = model_plan("selected", {"methods": ["SCM"],

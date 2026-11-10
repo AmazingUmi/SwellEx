@@ -185,6 +185,26 @@ def build_parser() -> argparse.ArgumentParser:
             "complex_FreqConformer_LD (uses pure Gaussian LD readout and unified kl_weight=0.15, lambda_cl=0.20)."
         ),
     )
+    train_parser.add_argument(
+        "--no-proto-bc-backbone",
+        action="store_true",
+        help="Disable broadcasted residual + SubSpectralNorm backbone in audio_ProtoKernelNet (fallback to compact complex stream).",
+    )
+    train_parser.add_argument(
+        "--no-proto-filter-mix",
+        action="store_true",
+        help="Disable phase-preserving FilterAugment and Freq-MixStyle in audio_ProtoKernelNet.",
+    )
+    train_parser.add_argument(
+        "--no-proto-rnc-loss",
+        action="store_true",
+        help="Disable scale-free Rank-N-Contrast loss in audio_ProtoKernelNet.",
+    )
+    train_parser.add_argument(
+        "--no-proto-local-residual",
+        action="store_true",
+        help="Disable local feature-residual slope correction in audio_ProtoKernelNet (pure Nadaraya-Watson readout).",
+    )
     train_parser.set_defaults(func=run_train)
 
     predict_parser = subparsers.add_parser(

@@ -43,7 +43,7 @@
 | `training.{epochs,batch_size,predict_batch_size}` | `100` / `64` / `64` | 正整数训练轮数、训练批大小与预测批大小 |
 | `training.{lr,weight_decay}` | `3e-4` / `1e-4` | 正学习率；非负 AdamW 权重衰减系数 |
 | `training.{base_channels,dropout}` | `16` / `0.15` | 正整数卷积基础通道宽度（`ResNet` 使用固定的 torchvision 通道宽度）；`[0, 1)` 内的 Dropout 比例 |
-| `training.{loss_space,huber_beta,normalize_input}` | `"km"` / `0.5` / `true` | `"km"` 或 `"normalized"` 空间的 SmoothL1 损失；非负阈值 `huber_beta`；逐样本实部/虚部 z-score 归一化（声明 `DATASET_INPUT_NORM = False` 的旧默认7种模型——`complex_FreqResNet`、`niu_Classifier`、`complex_FreqResNet_LD`、`aca_ResConformer`、`mtcl_Net`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`——及五种显式启用模块始终禁用数据集级 z-score） |
+| `training.{loss_space,huber_beta,normalize_input}` | `"km"` / `0.5` / `true` | `"km"` 或 `"normalized"` 空间的 SmoothL1 损失；非负阈值 `huber_beta`；逐样本实部/虚部 z-score 归一化（声明 `DATASET_INPUT_NORM = False` 的旧默认 7 种模型——`complex_FreqResNet`、`niu_Classifier`、`complex_FreqResNet_LD`、`aca_ResConformer`、`mtcl_Net`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`——以及 5 种论文核心模块与 4 种专题 04 音频小样本模块始终禁用数据集级 z-score） |
 | `training.{val_split_mode,val_fraction,val_gap_s}` | `"random"` / `0.25` / `0.0` | 验证集划分模式：固定种子的 `"random"` 随机留出、尾部连续的 `"blocked"` 留出，或分 5 段内部连续留出的 `"periodic_blocked"`（配合双侧时间隔离缓冲带 `val_gap_s >= 0`，单位为秒） |
 | `training.train_subsample_stride` | `1` | 可选正整数训练下采样步幅：划分验证集后对 `train_idx` 执行保端点均匀下采样（保留首尾距离凸包 `[r_min, r_max]`，不改变 `val_idx` 与测试集），转发为神经网络训练参数 `--train-subsample-stride`（若未在 `[grnn]` 中显式覆盖 `reference_subsample_stride`，小样本协议配置同步设置 `[grnn].reference_subsample_stride` 转发为 GRNN 构建参数 `--reference-subsample-stride`） |
 | `training.num_workers` | `0` | 非负整数 DataLoader 工作进程数 |
@@ -52,6 +52,7 @@
 | `training.lr_schedule` | `"cosine"`（缺省） | 显式可选 `cosine` 或 `constant`，转发 `--lr-schedule`；续训保持优化器和调度身份并开启同类型新阶段，禁止静默换算法 |
 | `training.mtcl_lambda_cl` | `0.25`（缺省） | 可选非负有限数，转发 `--mtcl-lambda-cl` 覆盖 `mtcl_Net` 距离核 KL 权重（如设为 `0.20` 与 `complex_FreqResNet_LD_MTCL` 构成等权 `2×2` 消融；其他模型忽略） |
 | `training.conformer_{striation_branch,contrast_calibration,hybrid_readout}` | `true`（缺省） | 三个可选布尔值：设为 `false` 时分别转发 `--no-striation-branch`、`--no-contrast-calibration`、`--no-hybrid-readout` 以对 `complex_FreqConformer_LD` 执行逐组件正交消融（序列化写入检查点，续训须一致） |
+| `training.proto_{bc_backbone,filter_mix,rnc_loss,local_residual}` | `true`（缺省） | 四个可选布尔值：设为 `false` 时分别转发 `--no-proto-bc-backbone`、`--no-proto-filter-mix`、`--no-proto-rnc-loss`、`--no-proto-local-residual` 以对 `audio_ProtoKernelNet` 执行逐组件正交消融（序列化写入检查点 `model_config`，续训须一致；其他模型忽略） |
 | `grnn.{cv_folds,spread,sigma_candidates}` | `5` / `0.01` / 29 个网格候选值 | `cv_folds = 0` 时直接使用固定平滑因子 `spread`；`cv_folds >= 2` 时要求提供非空的 `sigma_candidates` 列表 |
 | `grnn.{standardize_input,per_sample_channel_norm}` | `false` / `false` | 是否基于参考集做逐特征坐标 z-score 标准化；是否做逐样本实部/虚部通道归一化 |
 | `grnn.{batch_size,predict_batch_size}` | `1024` / `1024` | 正整数评估分块批大小 |
@@ -66,7 +67,7 @@
 | `mfp.lfd_integration_max_refinements` | `6` | `2..8` 整数，允许的最大减半细化次数；耗尽仍未连续两次达标则拒绝构建参考库 |
 | `mfp.{lfd_max_delta_freq_hz,points_per_wavelength,batch_size}` | `25.0` / `20.0` / `64` | 正数 LFDMFP 最大差频间隔（Hz）、有限差分网格密度（`>= 8.0`）与正整数评估批大小 |
 
-`experiment.networks` 还允许显式启用 `NiuFNN`（RBD/SCM）以及仅SCM的 `ACA_Paper`、`ACA_Author`、`LD_Paper`、`MTCL_Paper`；全部目录18架构/32槽，默认列表保持不变。不支持的模型/方法组合直接拒绝。论文核心模块采用各自完整 `compute_loss`，不受普通SmoothL1配置叠加；其类别数、物理sigma、AGC及阶段等适配值见[核心配置](../../../scripts/network_training/neural/paper_models/configs.py)与[运行时契约](../../../scripts/network_training/neural/paper_models/README.md)。
+`experiment.networks` 还允许显式启用论文核心模块 `PAPER_NEURAL_MODELS`（`NiuFNN` 双路，以及仅 `SCM` 的 `ACA_Paper`、`ACA_Author`、`LD_Paper`、`MTCL_Paper`，共 5 架构 / 6 槽位）与专题 04 小样本音频启发模块 `TOPIC04_NEURAL_MODELS`（`audio_FilterMixNet`、`audio_BCSubSpecNet`、`audio_SpecMAENet`、`audio_ProtoKernelNet`，全部支持 `RBD`/`SCM` 双路，共 4 架构 / 8 槽位）；全目录共 **22 种架构 / 40 个模型槽位**，默认列表（13 架构 / 26 槽位）保持不变。不支持的模型/方法组合直接拒绝。论文核心模块与 `audio_ProtoKernelNet` 采用各自完整 `compute_loss`，不受普通 SmoothL1 配置叠加；论文模块类别数、物理 sigma、AGC 及阶段等适配值见[核心配置](../../../scripts/network_training/neural/paper_models/configs.py)与[运行时契约](../../../scripts/network_training/neural/paper_models/README.md)，专题 04 的 168 份预注册协议配置（48 份主矩阵 + 96 份四组件正交 LOO 消融 + 24 份 `batch_size = 16` 小样本敏感性诊断，100% 复用既有 HDF5 缓存）详见 [`presets/small_sample_generalization/topic04_audio_fewshot/`](../../../scripts/remote_workflow/presets/small_sample_generalization/topic04_audio_fewshot/README.md)。
 
 `ACA_Author` 必须显式请求 `dataset.supplemental_features=["aca_author"]`（可另含其他旁路），且只选SCM、1500 Hz、1 s、单快拍、`signal_centering="none"`。工程预设为 [`full_methods_20261109/aca_author_smoke.toml`](../../../scripts/remote_workflow/presets/academic_baselines/full_methods_20261109/aca_author_smoke.toml)，只有32个原始秒窗和2 epochs；不可冒充论文正式结果或用于选择正式超参。
 

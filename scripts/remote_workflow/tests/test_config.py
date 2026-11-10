@@ -42,8 +42,8 @@ class LfdIntegrationConfigurationTests(unittest.TestCase):
         registered = [resolve_selection(method, architecture)
                       for method in METHODS for architecture in ARCHITECTURES
                       if method == "SCM" or architecture not in SCM_ONLY_MODELS]
-        self.assertEqual(len(registered), 32)
-        self.assertEqual(len({(item["method"], item["model"]) for item in registered}), 32)
+        self.assertEqual(len(registered), 40)
+        self.assertEqual(len({(item["method"], item["model"]) for item in registered}), 40)
 
     def test_invalid_integration_limits_and_boolean_values_are_rejected(self):
         invalid = {
@@ -79,6 +79,10 @@ class Topic03ReviewConfigurationTests(unittest.TestCase):
             "conformer_striation_branch",
             "conformer_contrast_calibration",
             "conformer_hybrid_readout",
+            "proto_bc_backbone",
+            "proto_filter_mix",
+            "proto_rnc_loss",
+            "proto_local_residual",
         ):
             self.assertNotIn(key, baseline["training"])
 
@@ -90,6 +94,10 @@ class Topic03ReviewConfigurationTests(unittest.TestCase):
                     conformer_striation_branch=flag_val,
                     conformer_contrast_calibration=flag_val,
                     conformer_hybrid_readout=flag_val,
+                    proto_bc_backbone=flag_val,
+                    proto_filter_mix=flag_val,
+                    proto_rnc_loss=flag_val,
+                    proto_local_residual=flag_val,
                 )
                 snapshot = copy.deepcopy(candidate)
                 with self.subTest(lambda_cl=lambda_cl, flag_val=flag_val):
@@ -106,6 +114,10 @@ class Topic03ReviewConfigurationTests(unittest.TestCase):
             "conformer_striation_branch",
             "conformer_contrast_calibration",
             "conformer_hybrid_readout",
+            "proto_bc_backbone",
+            "proto_filter_mix",
+            "proto_rnc_loss",
+            "proto_local_residual",
         ):
             for bad_bool in ("no", "false", "true", 0, 1, 0.0, None, [], {}):
                 candidate = copy.deepcopy(baseline)

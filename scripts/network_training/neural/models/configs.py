@@ -170,3 +170,75 @@ class ScmFreqConformerLdConfig:
     use_striation_branch: bool = True
     use_contrast_calibration: bool = True
     use_hybrid_readout: bool = True
+
+
+@dataclass(frozen=True)
+class RbdAudioFilterMixNetConfig:
+    input_elements: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+
+
+@dataclass(frozen=True)
+class ScmAudioFilterMixNetConfig:
+    input_pairs: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+
+
+@dataclass(frozen=True)
+class RbdAudioBcSubSpecNetConfig:
+    input_elements: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+
+
+@dataclass(frozen=True)
+class ScmAudioBcSubSpecNetConfig:
+    input_pairs: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+
+
+@dataclass(frozen=True)
+class RbdAudioSpecMaeNetConfig:
+    input_elements: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+
+
+@dataclass(frozen=True)
+class ScmAudioSpecMaeNetConfig:
+    input_pairs: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+
+
+@dataclass(frozen=True)
+class RbdAudioProtoKernelNetConfig:
+    input_elements: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+    use_bc_backbone: bool = True
+    use_filter_mix: bool = True
+    use_rnc_loss: bool = True
+    use_local_residual: bool = True
+
+
+@dataclass(frozen=True)
+class ScmAudioProtoKernelNetConfig:
+    input_pairs: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+    use_bc_backbone: bool = True
+    use_filter_mix: bool = True
+    use_rnc_loss: bool = True
+    use_local_residual: bool = True

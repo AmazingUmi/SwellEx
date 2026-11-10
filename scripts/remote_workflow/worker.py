@@ -534,6 +534,14 @@ class Worker:
             argv.append("--no-contrast-calibration")
         if not cfg.get("conformer_hybrid_readout", True):
             argv.append("--no-hybrid-readout")
+        if not cfg.get("proto_bc_backbone", True):
+            argv.append("--no-proto-bc-backbone")
+        if not cfg.get("proto_filter_mix", True):
+            argv.append("--no-proto-filter-mix")
+        if not cfg.get("proto_rnc_loss", True):
+            argv.append("--no-proto-rnc-loss")
+        if not cfg.get("proto_local_residual", True):
+            argv.append("--no-proto-local-residual")
 
     def train_predict(self, method: str, model: str) -> dict:
         cfg, v = self.config["training"], self.config["validation"]

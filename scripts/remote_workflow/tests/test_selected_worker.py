@@ -159,7 +159,7 @@ class SelectedWorkerTests(unittest.TestCase):
 
     def test_independent_filters_execute_the_complete_selected_plan(self):
         for method, network, neural_count, grnn_count, mfp_count in (
-            ("SCM", None, 15, 1, 2),
+            ("SCM", None, 19, 1, 2),
             (None, "GRNN", 0, 2, 0),
             (None, "Bartlett_MFP", 0, 0, 2),
         ):
@@ -635,6 +635,10 @@ class SelectedWorkerTests(unittest.TestCase):
             "--no-striation-branch",
             "--no-contrast-calibration",
             "--no-hybrid-readout",
+            "--no-proto-bc-backbone",
+            "--no-proto-filter-mix",
+            "--no-proto-rnc-loss",
+            "--no-proto-local-residual",
         )
         # 1) Default preset and explicit True booleans emit zero new CLI flags.
         for extra_training in (
@@ -643,6 +647,10 @@ class SelectedWorkerTests(unittest.TestCase):
                 "conformer_striation_branch": True,
                 "conformer_contrast_calibration": True,
                 "conformer_hybrid_readout": True,
+                "proto_bc_backbone": True,
+                "proto_filter_mix": True,
+                "proto_rnc_loss": True,
+                "proto_local_residual": True,
             },
         ):
             self.config["training"].update(extra_training)
@@ -685,6 +693,10 @@ class SelectedWorkerTests(unittest.TestCase):
             conformer_striation_branch=False,
             conformer_contrast_calibration=False,
             conformer_hybrid_readout=False,
+            proto_bc_backbone=False,
+            proto_filter_mix=False,
+            proto_rnc_loss=False,
+            proto_local_residual=False,
         )
         self.select(selection_override={"methods": ["SCM"], "networks": ["mtcl_Net", "complex_FreqConformer_LD"]})
         instance = self.prepare_operation()
@@ -721,6 +733,10 @@ class SelectedWorkerTests(unittest.TestCase):
         self.assertIn("--no-striation-branch", train_argv)
         self.assertIn("--no-contrast-calibration", train_argv)
         self.assertIn("--no-hybrid-readout", train_argv)
+        self.assertIn("--no-proto-bc-backbone", train_argv)
+        self.assertIn("--no-proto-filter-mix", train_argv)
+        self.assertIn("--no-proto-rnc-loss", train_argv)
+        self.assertIn("--no-proto-local-residual", train_argv)
         for flag in ablation_flags:
             self.assertNotIn(flag, predict_argv)
 
@@ -745,6 +761,10 @@ class SelectedWorkerTests(unittest.TestCase):
         self.assertIn("--no-striation-branch", resume_argv)
         self.assertIn("--no-contrast-calibration", resume_argv)
         self.assertIn("--no-hybrid-readout", resume_argv)
+        self.assertIn("--no-proto-bc-backbone", resume_argv)
+        self.assertIn("--no-proto-filter-mix", resume_argv)
+        self.assertIn("--no-proto-rnc-loss", resume_argv)
+        self.assertIn("--no-proto-local-residual", resume_argv)
 
 
 if __name__ == "__main__":

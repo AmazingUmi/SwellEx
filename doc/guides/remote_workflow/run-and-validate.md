@@ -24,9 +24,9 @@
 |---|---|---|
 | `PACK` | 必填 | `base_pack`（当前唯一启用的实验包；历史包见[归档目录](../../../archive/README.md)） |
 | `--preset` | `full` | `full`、`train_before` 或 `train_after`（对应 `scripts/remote_workflow/presets/<preset>.toml`，与 `--config` 互斥） |
-| `--config PATH` | 预设 TOML | 完整的自定义或专题实验 TOML 路径（如 `scripts/remote_workflow/presets/{scm_multisnapshot,complex_freq_resnet,academic_baselines}/...`，或 `scripts/remote_workflow/presets/small_sample_generalization/protocols/` 下覆盖 `Q1/Q5`、`Q2`、`Q3`、`Q4` 与 `sub50`、`sub25`、`sub12p5` × 3 种子 `{2026, 2027, 2028}` 的 36 个协议 TOML（4个SCM协议×3密度×3种子，Q5复用Q1的RBD配置），与 `--preset` 互斥；存在未知或缺失字段时直接报错）；详见[默认配置说明](workflow-config.md) |
+| `--config PATH` | 预设 TOML | 完整的自定义或专题实验 TOML 路径（如 `scripts/remote_workflow/presets/{scm_multisnapshot,complex_freq_resnet,academic_baselines}/...`、`scripts/remote_workflow/presets/small_sample_generalization/protocols/` 下覆盖 `Q1/Q5`、`Q2`、`Q3`、`Q4` 与 `sub50`、`sub25`、`sub12p5` × 3 种子 `{2026, 2027, 2028}` 的 36 个协议 TOML［4个SCM协议×3密度×3种子，Q5复用Q1的RBD配置］，或 `scripts/remote_workflow/presets/small_sample_generalization/topic04_audio_fewshot/` 下覆盖主矩阵、四组件正交消融与 `batch_size=16` 敏感性的 168 份音频小样本 TOML，与 `--preset` 互斥；存在未知或缺失字段时直接报错）；详见[默认配置说明](workflow-config.md) |
 | `--method` | `experiment.methods` | 从 `RBD`、`SCM` 中选择 `1..N` 个不重复项（仅按需生成并校验所选特征方法的数据集） |
-| `--network` | `experiment.networks` | 从 18 种注册架构中选择 `1..N` 个不重复项：10 个神经网络架构（`complex_CNN`、`complex_FreqResNet`、`ResNet18`、`ResNet50`、`niu_Classifier`、`complex_FreqResNet_LD`、`aca_ResConformer`、`mtcl_Net`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`）、`GRNN` 以及 2 个简正波匹配场评估器（`Bartlett_MFP`、`LFDMFP`），以及显式启用的 `NiuFNN`（双路）、`ACA_Paper` / `ACA_Author` / `LD_Paper` / `MTCL_Paper`（仅SCM）；默认预设仍为13架构/26槽，全部注册32槽 |
+| `--network` | `experiment.networks` | 从 22 种注册架构中选择 `1..N` 个不重复项：默认 10 个神经网络架构（`complex_CNN`、`complex_FreqResNet`、`ResNet18`、`ResNet50`、`niu_Classifier`、`complex_FreqResNet_LD`、`aca_ResConformer`、`mtcl_Net`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`）、`GRNN` 以及 2 个简正波匹配场评估器（`Bartlett_MFP`、`LFDMFP`），外加显式启用的论文核心模块（`NiuFNN` 双路，`ACA_Paper` / `ACA_Author` / `LD_Paper` / `MTCL_Paper` 仅 `SCM`）与专题 04 音频小样本模块 `TOPIC04_NEURAL_MODELS`（`audio_FilterMixNet`、`audio_BCSubSpecNet`、`audio_SpecMAENet`、`audio_ProtoKernelNet` 双路）；默认预设仍为 13 架构 / 26 槽，全部注册 22 架构 / 40 槽 |
 | `--no-cache` | 关闭 | 强制重新生成 HDF5 特征数据集，不复用已校验的远程缓存 |
 
 若需快速执行流水线冒烟测试，可复制 `presets/full.toml`，将 `dataset.segment_end_s = 59.0` 且 `training.epochs = 1`，再通过 `--config` 传给 `validate`（注意 `range_overlap` 要求时间段跨越最近通过点 CPA，因此 `0–59 s` 不能用于 `range_overlap`）。
@@ -41,7 +41,7 @@ UTC_timestamp-pack-split-method-network-8hex
 20261013T120000Z-base-after-all-GRNN-a1b2c3d4
 ```
 
-架构清理前记录的历史运行（含 ELM 与 `real_CNN` 的 13/15 模型方案或其他实验包标签）仅作历史留档：普通RBD/SCM运行的 `status`、`fetch` 与可视化流程严格对照 `base_pack` 现行注册目录（默认13架构/26槽，含显式启用项共18架构/32槽）及 `report.json` 中记录的 `selected` 子集进行校验，并拒绝未注册的旧模型。独立 `paper-study` 另校验已登记的study身份；`MAG/Niu2019`不扩展普通模型目录。
+架构清理前记录的历史运行（含 ELM 与 `real_CNN` 的 13/15 模型方案或其他实验包标签）仅作历史留档：普通RBD/SCM运行的 `status`、`fetch` 与可视化流程严格对照 `base_pack` 现行注册目录（默认 13 架构 / 26 槽，含显式启用项共 22 架构 / 40 槽）及 `report.json` 中记录的 `selected` 子集进行校验，并拒绝未注册的旧模型。独立 `paper-study` 另校验已登记的study身份；`MAG/Niu2019`不扩展普通模型目录。
 
 | 状态 | 退出码 | 含义 |
 |---|---:|---|
@@ -62,7 +62,8 @@ UTC_timestamp-pack-split-method-network-8hex
 
 - `output/data/<run_id>/`：包含 `report.json`、`request.json`、`manifest.json`、`logs/`、预测 CSV / 训练历史 JSON 以及 `delivery-verification.json`（已归档专题实验位于 `archive/output/` 下）。
 - `output/figure/<run_id>/`：渲染生成的 PDF 图表（详见[结果可视化](result-visualization.md)）。原始 HDF5 数据集、神经网络检查点、GRNN 参考库与 MFP 拷贝场参考文件均保留在 `haiqin` 上。
-- 无需 SSH 即可在本地离线合并多次普通 `base_pack` 运行的指标汇总：`python3 -B -m scripts.remote_workflow.compare_results [--input-dir output/data] [--output-dir output/data/comparison]`。该工具强制校验现行注册目录（默认13架构/26槽，含显式启用项共18架构/32槽），传入目录仍需排除清理前的13/15模型旧运行 `8574007c` 与 `a7b8f27d`。合法 `paper-study` 报告可与普通报告共存：工具核验其身份后将run_id、分流原因和报告SHA记入 `comparison.json` / `provenance.json` 的 `excluded_runs`，CLI打印数量；其指标由各自专用汇总器处理，不混入普通结果。
+- 无需 SSH 即可在本地离线合并多次普通 `base_pack` 运行的指标汇总：`python3 -B -m scripts.remote_workflow.compare_results [--input-dir output/data] [--output-dir output/data/comparison]`。该工具强制校验现行注册目录（默认 13 架构 / 26 槽，含显式启用项共 22 架构 / 40 槽），传入目录仍需排除清理前的 13/15 模型旧运行 `8574007c` 与 `a7b8f27d`。合法 `paper-study` 报告可与普通报告共存：工具核验其身份后将 run_id、分流原因和报告 SHA 记入 `comparison.json` / `provenance.json` 的 `excluded_runs`，CLI 打印数量；其指标由各自专用汇总器处理，不混入普通结果。
+- 专题 04 小样本音频启发模块的交付汇总、窗口预算与消融开关审计由纯标准库专用脚本执行：`python3 -B scripts/remote_workflow/topic04_audio_summary.py --ledger output/data/topic04-audio-20261110/ledger.json --output-dir output/data/topic04-audio-20261110/summary`（详见[`topic04_audio_fewshot` 预设说明](../../../scripts/remote_workflow/presets/small_sample_generalization/topic04_audio_fewshot/README.md)与[专题04报告](../../report/04-audio-small-sample-methods-report.md)）。
 
 ## 专题02复核配置与门禁
 

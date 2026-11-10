@@ -30,13 +30,22 @@ PAPER_NEURAL_MODELS = {
     "LD_Paper": "ld_paper_range",
     "MTCL_Paper": "mtcl_paper_range",
 }
-ALL_NEURAL_MODELS = {**NEURAL_MODELS, **PAPER_NEURAL_MODELS}
+# Opt-in Topic 04 small-sample audio-adapted neural modules (RBD and SCM);
+# historical default 13-architecture / 26-slot presets remain unchanged.
+TOPIC04_NEURAL_MODELS = {
+    "audio_FilterMixNet": "audio_filter_mix_net_range",
+    "audio_BCSubSpecNet": "audio_bc_subspec_net_range",
+    "audio_SpecMAENet": "audio_spec_mae_net_range",
+    "audio_ProtoKernelNet": "audio_proto_kernel_net_range",
+}
+ALL_NEURAL_MODELS = {**NEURAL_MODELS, **PAPER_NEURAL_MODELS, **TOPIC04_NEURAL_MODELS}
 SCM_ONLY_MODELS = {"ACA_Paper", "ACA_Author", "LD_Paper", "MTCL_Paper"}
 ARCHITECTURES = (
     *NEURAL_MODELS.keys(),
     "GRNN",
     *MFP_MODELS,
     *PAPER_NEURAL_MODELS.keys(),
+    *TOPIC04_NEURAL_MODELS.keys(),
 )
 # Neural registry names: RBD is unprefixed, SCM carries `scm_` (checkpoint/artifact contract).
 MODEL_PREFIX = {"RBD": "", "SCM": "scm_"}

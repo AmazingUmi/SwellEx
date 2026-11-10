@@ -11,6 +11,7 @@
 | [01-scm-multisnapshot-report.md](01-scm-multisnapshot-report.md) | **专题一：多快拍 `SCM` 与复数卷积网络测距实验报告**：汇总 `haiqin` 上 **92 组独立 TOML 配置**（3 随机种子 + `periodic_blocked` 隔离带 `val_gap_s = T_eff`）的正交预处理消融（锁定 `BestPrep`）、窄带导频与宽带 `mel-64` 多快拍物理分岔、跨 CPA 正反偏置镜像翻转规律、网络池化瓶颈诊断及全部 `<run_id>` 索引 | 92 组 PASS 运行 + 4 幅诊断图 |
 | [02-academic-baselines-comparison-report.md](02-academic-baselines-comparison-report.md) | **专题二：方法原文一致性复核与同协议评估**：区分项目借鉴变体、必要适配与完整论文方法；保留旧结果，并独立登记完整网络、物理仿真预训练及迁移流程。协议、材料与门禁见[报告第6节](02-academic-baselines-comparison-report.md#6-完整方法补齐独立运行与结果边界) | 旧修复批次17个run/59有效槽及3条LF替代链保留；完整LD、MTCL、ACA原生流程已PASS；统一Q的24份数据和Niu2019宽带/仿真数据已验收；统一Q的36个100轮正式任务全部PASS并完成独立汇总/图件核验；Niu2019九网正式评测已完成，实测表现很差并如实保留 |
 | [03-small-sample-architecture-report.md](03-small-sample-architecture-report.md) | **专题三：项目架构与小样本评估复核**：保留Conformer与复残差LD/CL系列在同S5录音、Q1–Q5和四档标注密度下的历史结果（修正Q3样本计数，旧`legacy GRNN`原样保留）；`2026-11-10`补充完成同索引 `periodic_blocked GRNN` 四档小样本曲线、等权 `2×2`（`±LD × ±CL@0.20`）因素消融、`ComplexFreqConformerLD` 三组件 LOO 消融及 `is_rbd` 超参分支披露（见[报告第6节](03-small-sample-architecture-report.md#6-2026-11-10-补充消融与同预算-grnn-校准结果)），仍不外推为独立环境泛化 | 75 组历史运行及 4 幅诊断图保留 + `2026-11-10` 冻结门禁 `468d52e2` 下新增 **48 组受控补充运行 / 75 个槽位**（总计 509 槽位经 [`topic03_ablation_summary.py`](../../scripts/remote_workflow/topic03_ablation_summary.py) 校验通过） |
+| [04-audio-small-sample-methods-report.md](04-audio-small-sample-methods-report.md) | **专题四：小样本音频识别机制化用与声源被动测距实验报告**：在 100% 复用 `Q1–Q5` 既有 HDF5 特征与同预算监督边界下，化用四类小样本音频机制（`audio_FilterMixNet`、`audio_BCSubSpecNet`、`audio_SpecMAENet`、`audio_ProtoKernelNet`）；`audio_ProtoKernelNet`（`73.7k` 参数）在 `SCM Q1–Q4` 的 `50%`（`93.21 m`）、`25%`（`92.25 m`）、`12.5%`（`98.63 m`，斜率 `+1.00 m/halving`）全面位列第一，并通过 120 组 LOO 消融与 30 组 `batch_size=16 vs 64` 对照拆解了 `RnCLoss` 的稀疏流形锚定机理及 `complex_FreqConformer_LD` 的步数饥饿占比（`77.7%`） | 冻结源码摘要 `d330b71796f5` 下新增 **210 组 PASS 远端运行 / 450 个模型槽位**（含主矩阵 60 组、LOO 消融 120 组、`bs=16` 敏感性 30 组，联合 509 个锚点槽位共计 **959 槽位** 经 [`topic04_audio_summary.py`](../../scripts/remote_workflow/topic04_audio_summary.py) 审计通过 + 4 幅 300 DPI 诊断图） |
 
 关联文档：
 
@@ -43,6 +44,11 @@
   10. [small-sample-degradation-q1-q5.png](figures/small-sample-degradation-q1-q5.png)：`Q1–Q5` 全五象限在 `100% -> 50% -> 25% -> 12.5%`（`stride = 1, 2, 4, 8`）四档标注密度下的小样本退化曲线对比。
   11. [small-sample-trajectories-q4-q5.png](figures/small-sample-trajectories-q4-q5.png)：`Q4`（宽带反向）、`Q5`（`RBD` 波束域正向）与 `Q2`（`25%` 稀疏窄带反向）跨 CPA 预测轨迹及 `Near / Mid / Far` 三区误差分解。
   12. [small-sample-conformer-diagnostics.png](figures/small-sample-conformer-diagnostics.png)：跨 CPA 模态滤波器组通道对比度衰减与恢复、滞后相干自适应混合读出及参数效率帕累托前沿诊断。
+- **专题四：小样本音频识别机制化用与声源被动测距图件（[04-audio-small-sample-methods-report.md](04-audio-small-sample-methods-report.md)）**：
+  13. [topic04-degradation-q1-q5.png](figures/topic04-degradation-q1-q5.png)：`Q1–Q5` 全五象限及 `SCM Q1–Q4` 四象限均值在 `100% -> 50% -> 25% -> 12.5%` 四档标注密度下的小样本退化曲线对比。
+  14. [topic04-proto-ablation-and-batch.png](figures/topic04-proto-ablation-and-batch.png)：`audio_ProtoKernelNet` 四组件 Leave-One-Out 正交消融（`100%` vs `12.5%`）与 `batch_size = 16 vs 64` 步数饥饿敏感性拆解。
+  15. [topic04-range-zones-and-pareto.png](figures/topic04-range-zones-and-pareto.png)：`12.5%` 稀疏预算下径向运动学三区（Near / Mid / Far）误差分解与 `100%` vs `12.5%` 双预算精度帕累托前沿及参数规模联合对比。
+  16. [topic04-trajectories-q2-q4-q5.png](figures/topic04-trajectories-q2-q4-q5.png)：`12.5%`（`stride = 8`）极小样本下 `Q2`（窄带反向）、`Q4`（宽带反向，`61` 窗）与 `Q5`（`RBD` 波束域正向）跨 CPA 预测距离轨迹与 `15 s` 滑窗残差对比。
 
 ### 2.2 配置与交付结果溯源
 
@@ -52,4 +58,5 @@
   - [`scripts/remote_workflow/presets/academic_baselines/protocols/`](../../scripts/remote_workflow/presets/academic_baselines/protocols/)：`P0–P4` 与模型正交解耦的 13 份纯数据协议预设（`Q1–Q4 × 3 seeds + Q5 seed 2026`）。
   - [`scripts/remote_workflow/presets/small_sample_generalization/protocols/`](../../scripts/remote_workflow/presets/small_sample_generalization/protocols/)：**36 份**小样本抽稀纯协议 `.toml`（`Q1–Q4 × 3 步长 × 3 种子`，覆盖 `50% / 25% / 12.5%` 抽稀步长 `stride = 2, 4, 8`，`Q5` 通过 `--method RBD` 复用 `Q1`）。
   - [`scripts/remote_workflow/presets/small_sample_generalization/review_20261110/`](../../scripts/remote_workflow/presets/small_sample_generalization/review_20261110/)：**48 份**专题 03 补充组件消融与同索引 `periodic_blocked GRNN` 小样本校准预设及[说明文档](../../scripts/remote_workflow/presets/small_sample_generalization/review_20261110/README.md)。
+  - [`scripts/remote_workflow/presets/small_sample_generalization/topic04_audio_fewshot/`](../../scripts/remote_workflow/presets/small_sample_generalization/topic04_audio_fewshot/)：**168 份**专题 04 音频小样本主矩阵、四组件 LOO 消融与 `batch_size = 16` 步数敏感性预设及[说明文档](../../scripts/remote_workflow/presets/small_sample_generalization/topic04_audio_fewshot/README.md)。
 - **本地交付目录**：指标表、预测 CSV 与日志保存在 `output/data/<run_id>/`，远端自动生成的标准评估图保存在 `output/figure/<run_id>/`（按仓库 Git 规则不纳入版本控制，完整 `<run_id>` 对照表见各专题报告附录）。

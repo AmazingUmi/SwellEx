@@ -1,6 +1,6 @@
 # 模型架构与回归契约
 
-`base_pack` 包含三大模型族（默认 13 种架构，`RBD` 与 `SCM` 双路合计 26 个模型槽位）：统一神经网络运行时（`scripts/network_training/neural/`）在每条特征路线（`RBD` 无前缀，`SCM` 带 `scm_` 前缀）下注册 10 种可训练神经架构，接收 `[batch, 2, rows, frequency]` 的 `(real, imag)` 张量；独立核回归 `GRNN`（`scripts/network_training/grnn/`）与基于物理简正波的匹配场评估器 `Bartlett_MFP` / `LFDMFP`（`scripts/network_training/mfp/`）则保持在可训练模型注册表之外，通过 `catalog.py:FAMILY_BY_ARCHITECTURE` 统一编排：
+`base_pack` 包含三大模型族（默认预设保持 13 种架构、`RBD` 与 `SCM` 双路合计 26 个模型槽位不变；连同显式启用的 `PAPER_NEURAL_MODELS` 5 架构 / 6 槽位与 `TOPIC04_NEURAL_MODELS` 4 架构 / 8 槽位，全目录 `ARCHITECTURES` 共注册 22 种架构 / 40 个模型槽位，其中可训练神经网络 19 种架构 / 34 个槽位：`RBD` 15 个、`SCM` 19 个）：统一神经网络运行时（`scripts/network_training/neural/`）在每条特征路线（`RBD` 无前缀，`SCM` 带 `scm_` 前缀）下默认注册 10 种可训练神经架构，接收 `[batch, 2, rows, frequency]` 的 `(real, imag)` 张量；独立核回归 `GRNN`（`scripts/network_training/grnn/`）与基于物理简正波的匹配场评估器 `Bartlett_MFP` / `LFDMFP`（`scripts/network_training/mfp/`）则保持在可训练模型注册表之外，通过 `catalog.py:FAMILY_BY_ARCHITECTURE` 统一编排：
 
 | Shell `--network` | 基础注册名 | `DATASET_INPUT_NORM` 与核心结构 |
 |---|---|---|
@@ -15,7 +15,7 @@
 | `ResNet18` / `ResNet50` | `resnet18_range` / `resnet50_range` | `True`（默认开启单样本实/虚部 z-score）；基于 `torchvision` ResNet（`weights=None`），首层替换为 `Conv2d(2,64,3,stride=(1,2),padding=1)` 且 `maxpool=Identity`，输出头为 `Dropout(0.15) -> Linear(in_features, 1)`（`11.17M` / `23.50M` 参数） |
 
 - **复数算子与静态归一化契约**：复数卷积遵循 $(W_r + jW_i)(x_r + jx_i) = (W_r x_r - W_i x_i) + j(W_r x_i + W_i x_r)$。每个神经模型类显式声明 `DATASET_INPUT_NORM: bool`，由 `neural/model.py` 通过 `ast` 静态解析以决定数据集是否执行单样本归一化。
-- **训练目标与无状态辅助损失**：旧默认模型的训练循环（`neural/training.py`、`neural/training_utils.py`）使用 AdamW、余弦退火学习率与梯度范数裁剪 `clip_grad_norm_(max_norm=5.0)` 最小化主回归 `SmoothL1Loss`；若模型实现了无状态钩子 `forward_with_aux(x) -> (pred_norm, aux)` 与 `auxiliary_loss(aux, y_norm, y_km)`（如基于 Ge et al. `[31]` 的 LD 家族 `complex_FreqResNet_LD`、`niu_Classifier`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD` 以及复用 `heads.py:mtcl_contrastive_loss` 的 `mtcl_Net`），训练器自动累加辅助损失。
+- **训练目标与无状态辅助损失**：旧默认模型的训练循环（`neural/training.py`、`neural/training_utils.py`）使用 AdamW、余弦退火学习率与梯度范数裁剪 `clip_grad_norm_(max_norm=5.0)` 最小化主回归 `SmoothL1Loss`；若模型实现了无状态钩子 `forward_with_aux(x) -> (pred_norm, aux)` 与 `auxiliary_loss(aux, y_norm, y_km)`（如基于 Ge et al. `[31]` 的 LD 家族 `complex_FreqResNet_LD`、`niu_Classifier`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`、复用 `heads.py:mtcl_contrastive_loss` 的 `mtcl_Net`，以及专题 04 的 `audio_FilterMixNet`、`audio_SpecMAENet`），训练器自动累加辅助损失；若实现了 `compute_loss`（如论文核心模块与 `audio_ProtoKernelNet`），则由模型完整定义训练目标而不再叠加外部 `SmoothL1Loss`。
 - **非迭代模型族与退役归档**：`GRNN`（见 [GRNN 方法说明](grnn-method.md)）与基于 `.env` 简正波边值问题求解的物理匹配场 `Bartlett_MFP` / `LFDMFP`（`scripts/network_training/mfp/`）均无梯度优化参数，通过 `build`/`predict` 运行。已退役模型（`ELM`、`real_CNN`、多尺度/MoE 及联合特征包）归档于 [`archive/`](../../../archive/README.md)。
 
 ## 回归输出契约
@@ -31,7 +31,7 @@ pred_range_km = pred_norm * train_std_km + train_mean_km
 
 ## 显式启用的论文核心模块
 
-默认 `NEURAL_MODELS` 的10架构/20神经槽位保留。新增注册放在 `PAPER_NEURAL_MODELS`：`NiuFNN` 双路2槽，另四者仅SCM共4槽；全部目录为18种架构/32槽，其中神经26槽（RBD11、SCM15）。这些模块不覆盖旧注册名或历史结果，所有新模块均禁用普通数据集逐样本z-score。
+默认 `NEURAL_MODELS` 的 10 架构 / 20 神经槽位（配合 `GRNN` 与 `Bartlett_MFP` / `LFDMFP` 共 13 架构 / 26 槽位）保持不变。论文核心模块独立注册于 `PAPER_NEURAL_MODELS`：`NiuFNN` 双路 2 槽，`ACA_Paper`、`ACA_Author`、`LD_Paper`、`MTCL_Paper` 仅 `SCM` 共 4 槽（合计 5 架构 / 6 槽）；连同专题 04 的 `TOPIC04_NEURAL_MODELS`（4 架构双路 8 槽），全目录 `ARCHITECTURES` 共注册 **22 种架构 / 40 个模型槽位**，其中可训练神经网络 **19 种架构 / 34 个模型槽位（`RBD` 15 个、`SCM` 19 个）**。这些模块不覆盖旧注册名或历史结果，所有显式启用模块均禁用普通数据集逐样本 z-score（`DATASET_INPUT_NORM = False`）。
 
 | `--network` / 基础注册名 | 输入、完整目标与适配边界 |
 |---|---|
@@ -52,3 +52,17 @@ Niu2019通过独立 `MAG/Niu2019` study读取单水听器连续宽带幅度谱�
 旧 `mtcl_Net` 及LD+CL/Conformer共用的是本项目连续距离核KL：目标核为 `exp(-abs(Δr)/τr)`，不是论文Siamese margin，也不是高斯核。历史 `mtcl_Net` 默认权重为 `0.25`、LD+CL为 `0.20`；可通过显式配置 `--mtcl-lambda-cl 0.20` 补齐严格等权 `2×2` 损失消融。旧LD固定归一化锚点及辅助回归目标也不等于新 `LD_Paper`；原文审计见[神经方法一致性审计](../../report/02-academic-baselines-comparison-report.md#22-神经方法原文与共享组件逐项核对)。
 
 LFDMFP采用同步原始复声压、Song2024式(3)(5)(11)及独立开放GL8全水柱积分，每快拍/频对独立计算标量成本后等权平均，按距离argmin；不同于旧Hadamard跨频SCM匹配。缺声压旁路、旧Hadamard或压力梯形v1参考库直接拒绝。v2对固定模态场的预积分算子进行两次连续细化门禁，辅助深度步长不控制积分精度；见[积分审计](../../report/02-academic-baselines-comparison-report.md#56-lfdmfp全水柱开放gl8算子与收敛证书)。RBD/SCM只是声压载体，深度辅助读出不构成对真实环境因果的验证。
+
+## 显式启用的专题 04 小样本音频启发模块（TOPIC04_NEURAL_MODELS）
+
+`catalog.py:TOPIC04_NEURAL_MODELS` 显式注册 4 种面向 `12.5%–50%` 稀疏训练体制的小样本音频启发神经架构，**全部同时支持 `RBD` 与 `SCM` 双路（共 8 个模型槽位）**。4 种模型均声明 `DATASET_INPUT_NORM = False`（始终禁用逐样本实/虚部 z-score 归一化，直接消费 `/X` 原始复数特征，无需额外 HDF5 旁路），且模型参数量均与输入频点数 $F$ 无关：
+
+| Shell `--network` | `RBD` / `SCM` 注册名 | 参数量（`SCM` / `RBD`） | 核心结构、训练目标与正则机制 |
+|---|---|---|---|
+| `audio_FilterMixNet` | `audio_filter_mix_net_range` / `scm_audio_filter_mix_net_range` | `108.0k`（`108,033`）/ `107.8k`（`107,793`） | 保持 `complex_FreqResNet` 双流复残差推理主干与参数量不变；训练期引入无参数保相复数 FilterAugment（分段线性正增益包络 $g(f) > 0$，`prob=0.80`）、早期全频分辨率子频带对数幅值 Freq-MixStyle（`min(4, F)` 子频带，有界正缩放）以及通过 `forward_with_aux` / `auxiliary_loss` 施加的距离高斯核流形 C-Mixup（$\sigma_r = 0.18\text{ km}$，邻近门控 $\tau = 0.30\text{ km}$，权重 $\lambda_{\text{cmixup}} = 0.35$）。 |
+| `audio_BCSubSpecNet` | `audio_bc_subspec_net_range` / `scm_audio_bc_subspec_net_range` | `94.0k`（`93,985`）/ `93.8k`（`93,825`） | 纯架构改进：结合无运行统计量的子频带组归一化 `ComplexSubSpectralNorm2d`（`torch.tensor_split(..., min(4, F'), dim=-1)`，兼容任意 $F \ge 1$ 含质数 `F=23`）与 2D 局部复卷积 + 1D 多膨胀率（`k=5, d=1` + `k=3, d=2`）频率条纹门控广播残差块 `BroadcastedComplexBlock`（步幅 `(1,1),(2,2),(2,1),(1,2)`），末端拼接空间均值后的全局频率均值与频率起伏标准差，由主回归 `SmoothL1Loss` 训练。 |
+| `audio_SpecMAENet` | `audio_spec_mae_net_range` / `scm_audio_spec_mae_net_range` | 总计 `122.2k`（`122,237`）/ `122.0k`（`122,009`）；推理路径 `94.0k` / `93.8k` | 在 `audio_BCSubSpecNet` 洁净推理路径基础上，训练期通过 `forward_with_aux` / `auxiliary_loss` 对双流 `[E, F]` 同步施加约 `25%–30%` 频带+孔径块结构化掩码，替换为可学习 `depth_mask_token` / `lag_mask_token`，经共享早期复数编码器与轻量 2 层卷积解码器仅在掩码网格上重构逐样本 RMS 归一化的双流复波场（$\lambda_{\text{mae}} = 0.20$，零未标注样本泄漏）。 |
+| `audio_ProtoKernelNet` | `audio_proto_kernel_net_range` / `scm_audio_proto_kernel_net_range` | 完整版 `73.7k`（`73,698`）/ `73.6k`（`73,634`）；`w/o LocalResidual` `65.1k`；`w/o BCBackbone` `120.8k` / `120.6k` | 融合保相 FilterAugment+MixStyle（`use_filter_mix`）、分式 `(3,1)+(1,3)` 2D+1D 广播子频带复数主干（`use_bc_backbone`，设为 `False` 时回退至 `make_compact_complex_stream`）、无尺度超参的 Rank-N-Contrast 连续序数流形损失（`use_rnc_loss`，$\tau_{\text{rnc}} = 0.20, \lambda_{\text{rnc}} = 0.15$）以及可微 Episodic Leave-One-Out Nadaraya-Watson 支持集原型核注意力 + 有界局部残差读出（`use_local_residual`，残差上界 `0.60`，核插值锚点辅助权重 `0.25`）。 |
+
+- **`audio_ProtoKernelNet` 支持集原型持久化与完整目标契约**：通过 `configure_training` 仅登记实际训练子集 `ids` 与标签，前向传播携带 `sample_id` 执行训练期留一法（LOO）核注意力掩蔽；每轮训练结束在 `on_epoch_end()` 按指数移动平均（EMA，`0.30 * prev + 0.70 * avg`）同步单位超球面 $\mathbb{S}^{63}$ 上的支持集原型，并由 `get_extra_state` / `set_extra_state` 随检查点完整持久化（验证与测试阶段严格只读，零测试集泄漏）。该模型通过 `compute_loss` 定义完整训练目标（主回归 `SmoothL1` + 核锚点辅助项 + 可选 Rank-N-Contrast 项），不再额外叠加外部 `SmoothL1Loss`。
+- **四组件正交消融开关**：`audio_ProtoKernelNet` 支持通过 CLI `--no-proto-{bc-backbone,filter-mix,rnc-loss,local-residual}` 或工作流 TOML `[training].proto_{bc_backbone,filter_mix,rnc_loss,local_residual}`（默认均为 `true`）独立开关四个核心模块；开关状态序列化写入检查点 `model_config` 并在续训与预测时强制核验。完整方法设计、消融矩阵与评测结论详见[专题04报告](../../report/04-audio-small-sample-methods-report.md)。
