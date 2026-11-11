@@ -27,8 +27,9 @@ NEURAL_OUTPUT='outputs/manual_results/rbd-complex-cnn'
 显式启用的注册名另有：
 - **论文核心模块（`PAPER_NEURAL_MODELS`）**：`RBD` 下的 `niu_fnn_range`，以及 `SCM` 下的 `scm_niu_fnn_range`、`scm_aca_paper_range`、`scm_aca_author_range`、`scm_ld_paper_range`、`scm_mtcl_paper_range`（6 个槽位）。
 - **专题 04 小样本音频启发模块（`TOPIC04_NEURAL_MODELS`）**：`RBD` 下的 `audio_filter_mix_net_range`、`audio_bc_subspec_net_range`、`audio_spec_mae_net_range`、`audio_proto_kernel_net_range`，以及 `SCM` 下对应的 `scm_audio_filter_mix_net_range`、`scm_audio_bc_subspec_net_range`、`scm_audio_spec_mae_net_range`、`scm_audio_proto_kernel_net_range`（双路 8 个槽位）。
+- **专题 05 波导条纹-原型核融合模块（`TOPIC05_NEURAL_MODELS`）**：`RBD` 下的 `complex_conformer_proto_net_range` 与 `SCM` 下对应的 `scm_complex_conformer_proto_net_range`（双路 2 个槽位）。
 
-全目录可训练神经模型实例合计 **34 个（`RBD` 15 个、`SCM` 19 个）**。`ACA_Paper` 必须包含原生 `/aca` 旁路，`ACA_Author` 必须包含原生 `/aca_author` 旁路；`LD_Paper` 与 `audio_ProtoKernelNet` 训练自动携带 `sample_id`（`audio_ProtoKernelNet` 在每轮结束通过 `on_epoch_end()` 同步单位超球面支持集原型状态并随检查点持久化），详见[模型指南](neural-models.md#显式启用的论文核心模块)与[专题 04 音频模块说明](neural-models.md#显式启用的专题-04-小样本音频启发模块topic04_neural_models)。
+全目录可训练神经模型实例合计 **36 个（`RBD` 16 个、`SCM` 20 个；连同 `GRNN` 与 2 个 `MFP` 全目录共 23 种架构 / 42 个模型槽位）**。`ACA_Paper` 必须包含原生 `/aca` 旁路，`ACA_Author` 必须包含原生 `/aca_author` 旁路；`LD_Paper`、`audio_ProtoKernelNet` 与 `complex_ConformerProtoNet` 训练自动携带 `sample_id`（后两者在每轮结束通过 `on_epoch_end()` 同步单位超球面支持集原型状态并经 `extra_state` 随检查点持久化），详见[模型指南](neural-models.md#显式启用的论文核心模块)、[专题 04 音频模块说明](neural-models.md#显式启用的专题-04-小样本音频启发模块topic04_neural_models)与[专题 05 融合模块说明](neural-models.md#显式启用的专题-05-波导条纹-原型核融合模块topic05_neural_models)。
 
 公用 CLI 参数：`--method`、`--data DATASET`（`outputs/Datasets/` 下的数据集名或路径，支持单快拍及含 `num_snapshots_per_segment` / `snapshot_overlap_count` 的多快拍数据集；`predict` 默认读取 `*_test.h5`）、`--model MODEL`、`--device`（可用时默认 `cuda`）、`--output-dir`、`--batch-size`（CLI 默认训练 `16` / 预测 `32`；工作流 TOML 默认 `64`）与 `--num-workers`（`0`）。
 
@@ -45,9 +46,10 @@ NEURAL_OUTPUT='outputs/manual_results/rbd-complex-cnn'
 | `--mtcl-lambda-cl` | 模型默认（`0.25`） | 可选非负浮点数，覆盖 `mtcl_Net` 的批内距离核 KL 权重 `lambda_cl`（序列化进 `model_config`，续训强制核对） |
 | `--no-{striation-branch,contrast-calibration,hybrid-readout}` | 关闭（全启用） | 可选正交消融开关，分别关闭 `complex_FreqConformer_LD` 的保频 Conformer 分支、评估期对比度增益校准或相干度混合读出（关闭混合读出时双路统一使用纯 LD 读出与 `kl_weight=0.15, lambda_cl=0.20`） |
 | `--no-proto-{bc-backbone,filter-mix,rnc-loss,local-residual}` | 关闭（全启用） | 可选正交消融开关，分别关闭 `audio_ProtoKernelNet` 的 2D+1D 广播残差 + `ComplexSubSpectralNorm2d` 主干（回退至 `make_compact_complex_stream`）、保相 FilterAugment + Freq-MixStyle、无尺度 Rank-N-Contrast 连续序数流形损失或局部残差斜率修正头（回退至纯 Nadaraya-Watson 核回归读出）；开关写入 `model_config` 并在续训时强制校验 |
+| `--no-cproto-striation-branch` / `--no-cproto-contrast-calibration` / `--no-cproto-memory-rnc` / `--no-cproto-multiscale-tangent` | 关闭（全启用） | 可选正交负向消融开关（仅作用于 `complex_ConformerProtoNet`，分别将配置类的 `use_striation_branch`、`use_contrast_calibration`、`use_memory_rnc`、`use_multiscale_tangent` 设为 `False`；其他模型忽略），依次关闭 Stage-0 保频条纹 Conformer 分支及连续原型探针、相干度门控模态对比度校准、步内动量刷新与全局支持集记忆 `Memory-RnC`（回退至批内 `RnC`），或多尺度原型核注意力与一阶局部切向线性外推（回退至单尺度核注意力与有界残差读出）；开关写入 `model_config` 并在续训时强制校验 |
 | `--base-channels` / `--dropout` | `16` / `0.15` | 复数/卷积主干基础通道宽度 `c`；Dropout 比例（`[0, 1)`） |
-| `--loss-space` / `--huber-beta` | `normalized` / `0.5` | 旧默认模型及专题 04 的 `audio_FilterMixNet`、`audio_BCSubSpecNet`、`audio_SpecMAENet` 在 `normalized` 或 `km` 空间计算主回归 SmoothL1 损失；实现 `compute_loss` 的模块（论文核心模块及 `audio_ProtoKernelNet`）使用各自完整训练目标，不再额外叠加该损失（工作流 TOML 使用 `km`）；验证与测试的 MAE/RMSE 始终以 km 报告 |
-| `--no-input-norm` | 关闭 | 禁用单样本实/虚部 z-score 归一化（声明 `DATASET_INPUT_NORM = False` 的旧默认 7 种物理保留架构——`complex_FreqResNet`、`complex_FreqResNet_LD`、`niu_Classifier`、`aca_ResConformer`、`mtcl_Net`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`——以及 5 种显式启用论文核心模块与 4 种专题 04 小样本音频模块始终强制 `input_normalized_per_sample = False`） |
+| `--loss-space` / `--huber-beta` | `normalized` / `0.5` | 旧默认模型及专题 04 的 `audio_FilterMixNet`、`audio_BCSubSpecNet`、`audio_SpecMAENet` 在 `normalized` 或 `km` 空间计算主回归 SmoothL1 损失；实现 `compute_loss` 的模块（论文核心模块、`audio_ProtoKernelNet` 及 `complex_ConformerProtoNet`）使用各自完整训练目标，不再额外叠加该损失（工作流 TOML 使用 `km`）；验证与测试的 MAE/RMSE 始终以 km 报告 |
+| `--no-input-norm` | 关闭 | 禁用单样本实/虚部 z-score 归一化（声明 `DATASET_INPUT_NORM = False` 的旧默认 7 种物理保留架构——`complex_FreqResNet`、`complex_FreqResNet_LD`、`niu_Classifier`、`aca_ResConformer`、`mtcl_Net`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`——以及 5 种显式启用论文核心模块、4 种专题 04 小样本音频模块与专题 05 的 `complex_ConformerProtoNet` 始终强制 `input_normalized_per_sample = False`） |
 | `--no-resume` / `--resume-checkpoint PATH` | 关闭 / 自动 | 强制从头训练或从指定检查点续训（二者互斥） |
 
 ## 预测选项、断点续训与检查点查找
@@ -88,4 +90,4 @@ LFDMFP另支持以下独立积分参数，均在 `build` 时指定并写入参�
 
 `--depth-{min,max,step}-m` 的 `4..100 m/2 m` 仅定义辅助深度搜索，与完整水柱积分独立。v2固定模态解，开放GL8排除压力释放表面节点；参考库包含 `lfd_quadrature`、逐次矩阵差证据及complex128预积分算子。算法版本为 `song2024_eq3_5_11_pressure_gl8_operators_v2`，旧Hadamard及 `song2024_eq3_5_11_pressure_v1` 均须重建。离散规则差界不等于连续真误差保证，见[积分精度审计](../../report/02-academic-baselines-comparison-report.md#56-lfdmfp全水柱开放gl8算子与收敛证书)。
 
-新神经模型训练先在隔离/抽稀后的有效训练标签与索引上执行 `configure_training`；续训恢复网格、`LD_Paper` 逐样本 epoch 状态及 `audio_ProtoKernelNet` 支持集原型状态，不重新拟合。验证不会修改 LD 标签或支持集原型，所有预测仍输出归一化 `[batch,1]` 再还原为 km。
+新神经模型训练先在隔离/抽稀后的有效训练标签与索引上执行 `configure_training`；续训恢复网格、`LD_Paper` 逐样本 epoch 状态及 `audio_ProtoKernelNet` / `complex_ConformerProtoNet` 支持集原型状态，不重新拟合。验证不会修改 LD 标签或支持集原型，所有预测仍输出归一化 `[batch,1]` 再还原为 km。

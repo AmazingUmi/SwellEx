@@ -1,6 +1,6 @@
 # 模型架构与回归契约
 
-`base_pack` 包含三大模型族（默认预设保持 13 种架构、`RBD` 与 `SCM` 双路合计 26 个模型槽位不变；连同显式启用的 `PAPER_NEURAL_MODELS` 5 架构 / 6 槽位与 `TOPIC04_NEURAL_MODELS` 4 架构 / 8 槽位，全目录 `ARCHITECTURES` 共注册 22 种架构 / 40 个模型槽位，其中可训练神经网络 19 种架构 / 34 个槽位：`RBD` 15 个、`SCM` 19 个）：统一神经网络运行时（`scripts/network_training/neural/`）在每条特征路线（`RBD` 无前缀，`SCM` 带 `scm_` 前缀）下默认注册 10 种可训练神经架构，接收 `[batch, 2, rows, frequency]` 的 `(real, imag)` 张量；独立核回归 `GRNN`（`scripts/network_training/grnn/`）与基于物理简正波的匹配场评估器 `Bartlett_MFP` / `LFDMFP`（`scripts/network_training/mfp/`）则保持在可训练模型注册表之外，通过 `catalog.py:FAMILY_BY_ARCHITECTURE` 统一编排：
+`base_pack` 包含三大模型族（默认预设保持 13 种架构、`RBD` 与 `SCM` 双路合计 26 个模型槽位不变；连同显式启用的 `PAPER_NEURAL_MODELS` 5 架构 / 6 槽位、`TOPIC04_NEURAL_MODELS` 4 架构 / 8 槽位与 `TOPIC05_NEURAL_MODELS` 1 架构 / 2 槽位，全目录 `ARCHITECTURES` 共注册 23 种架构 / 42 个模型槽位，其中可训练神经网络 20 种架构 / 36 个槽位：`RBD` 16 个、`SCM` 20 个）：统一神经网络运行时（`scripts/network_training/neural/`）在每条特征路线（`RBD` 无前缀，`SCM` 带 `scm_` 前缀）下默认注册 10 种可训练神经架构，接收 `[batch, 2, rows, frequency]` 的 `(real, imag)` 张量；独立核回归 `GRNN`（`scripts/network_training/grnn/`）与基于物理简正波的匹配场评估器 `Bartlett_MFP` / `LFDMFP`（`scripts/network_training/mfp/`）则保持在可训练模型注册表之外，通过 `catalog.py:FAMILY_BY_ARCHITECTURE` 统一编排：
 
 | Shell `--network` | 基础注册名 | `DATASET_INPUT_NORM` 与核心结构 |
 |---|---|---|
@@ -15,7 +15,7 @@
 | `ResNet18` / `ResNet50` | `resnet18_range` / `resnet50_range` | `True`（默认开启单样本实/虚部 z-score）；基于 `torchvision` ResNet（`weights=None`），首层替换为 `Conv2d(2,64,3,stride=(1,2),padding=1)` 且 `maxpool=Identity`，输出头为 `Dropout(0.15) -> Linear(in_features, 1)`（`11.17M` / `23.50M` 参数） |
 
 - **复数算子与静态归一化契约**：复数卷积遵循 $(W_r + jW_i)(x_r + jx_i) = (W_r x_r - W_i x_i) + j(W_r x_i + W_i x_r)$。每个神经模型类显式声明 `DATASET_INPUT_NORM: bool`，由 `neural/model.py` 通过 `ast` 静态解析以决定数据集是否执行单样本归一化。
-- **训练目标与无状态辅助损失**：旧默认模型的训练循环（`neural/training.py`、`neural/training_utils.py`）使用 AdamW、余弦退火学习率与梯度范数裁剪 `clip_grad_norm_(max_norm=5.0)` 最小化主回归 `SmoothL1Loss`；若模型实现了无状态钩子 `forward_with_aux(x) -> (pred_norm, aux)` 与 `auxiliary_loss(aux, y_norm, y_km)`（如基于 Ge et al. `[31]` 的 LD 家族 `complex_FreqResNet_LD`、`niu_Classifier`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`、复用 `heads.py:mtcl_contrastive_loss` 的 `mtcl_Net`，以及专题 04 的 `audio_FilterMixNet`、`audio_SpecMAENet`），训练器自动累加辅助损失；若实现了 `compute_loss`（如论文核心模块与 `audio_ProtoKernelNet`），则由模型完整定义训练目标而不再叠加外部 `SmoothL1Loss`。
+- **训练目标与无状态辅助损失**：旧默认模型的训练循环（`neural/training.py`、`neural/training_utils.py`）使用 AdamW、余弦退火学习率与梯度范数裁剪 `clip_grad_norm_(max_norm=5.0)` 最小化主回归 `SmoothL1Loss`；若模型实现了无状态钩子 `forward_with_aux(x) -> (pred_norm, aux)` 与 `auxiliary_loss(aux, y_norm, y_km)`（如基于 Ge et al. `[31]` 的 LD 家族 `complex_FreqResNet_LD`、`niu_Classifier`、`complex_FreqResNet_LD_MTCL`、`complex_FreqConformer_LD`、复用 `heads.py:mtcl_contrastive_loss` 的 `mtcl_Net`，以及专题 04 的 `audio_FilterMixNet`、`audio_SpecMAENet`），训练器自动累加辅助损失；若实现了 `compute_loss`（如论文核心模块、`audio_ProtoKernelNet` 与 `complex_ConformerProtoNet`），则由模型完整定义训练目标而不再叠加外部 `SmoothL1Loss`。
 - **非迭代模型族与退役归档**：`GRNN`（见 [GRNN 方法说明](grnn-method.md)）与基于 `.env` 简正波边值问题求解的物理匹配场 `Bartlett_MFP` / `LFDMFP`（`scripts/network_training/mfp/`）均无梯度优化参数，通过 `build`/`predict` 运行。已退役模型（`ELM`、`real_CNN`、多尺度/MoE 及联合特征包）归档于 [`archive/`](../../../archive/README.md)。
 
 ## 回归输出契约
@@ -31,7 +31,7 @@ pred_range_km = pred_norm * train_std_km + train_mean_km
 
 ## 显式启用的论文核心模块
 
-默认 `NEURAL_MODELS` 的 10 架构 / 20 神经槽位（配合 `GRNN` 与 `Bartlett_MFP` / `LFDMFP` 共 13 架构 / 26 槽位）保持不变。论文核心模块独立注册于 `PAPER_NEURAL_MODELS`：`NiuFNN` 双路 2 槽，`ACA_Paper`、`ACA_Author`、`LD_Paper`、`MTCL_Paper` 仅 `SCM` 共 4 槽（合计 5 架构 / 6 槽）；连同专题 04 的 `TOPIC04_NEURAL_MODELS`（4 架构双路 8 槽），全目录 `ARCHITECTURES` 共注册 **22 种架构 / 40 个模型槽位**，其中可训练神经网络 **19 种架构 / 34 个模型槽位（`RBD` 15 个、`SCM` 19 个）**。这些模块不覆盖旧注册名或历史结果，所有显式启用模块均禁用普通数据集逐样本 z-score（`DATASET_INPUT_NORM = False`）。
+默认 `NEURAL_MODELS` 的 10 架构 / 20 神经槽位（配合 `GRNN` 与 `Bartlett_MFP` / `LFDMFP` 共 13 架构 / 26 槽位）保持不变。论文核心模块独立注册于 `PAPER_NEURAL_MODELS`：`NiuFNN` 双路 2 槽，`ACA_Paper`、`ACA_Author`、`LD_Paper`、`MTCL_Paper` 仅 `SCM` 共 4 槽（合计 5 架构 / 6 槽）；连同专题 04 的 `TOPIC04_NEURAL_MODELS`（4 架构双路 8 槽）与专题 05 的 `TOPIC05_NEURAL_MODELS`（`complex_ConformerProtoNet` 双路 2 槽），全目录 `ARCHITECTURES` 共注册 **23 种架构 / 42 个模型槽位**，其中可训练神经网络 **20 种架构 / 36 个模型槽位（`RBD` 16 个、`SCM` 20 个）**。这些模块不覆盖旧注册名或历史结果，所有显式启用模块均禁用普通数据集逐样本 z-score（`DATASET_INPUT_NORM = False`）。
 
 | `--network` / 基础注册名 | 输入、完整目标与适配边界 |
 |---|---|
@@ -66,3 +66,15 @@ LFDMFP采用同步原始复声压、Song2024式(3)(5)(11)及独立开放GL8全�
 
 - **`audio_ProtoKernelNet` 支持集原型持久化与完整目标契约**：通过 `configure_training` 仅登记实际训练子集 `ids` 与标签，前向传播携带 `sample_id` 执行训练期留一法（LOO）核注意力掩蔽；每轮训练结束在 `on_epoch_end()` 按指数移动平均（EMA，`0.30 * prev + 0.70 * avg`）同步单位超球面 $\mathbb{S}^{63}$ 上的支持集原型，并由 `get_extra_state` / `set_extra_state` 随检查点完整持久化（验证与测试阶段严格只读，零测试集泄漏）。该模型通过 `compute_loss` 定义完整训练目标（主回归 `SmoothL1` + 核锚点辅助项 + 可选 Rank-N-Contrast 项），不再额外叠加外部 `SmoothL1Loss`。
 - **四组件正交消融开关**：`audio_ProtoKernelNet` 支持通过 CLI `--no-proto-{bc-backbone,filter-mix,rnc-loss,local-residual}` 或工作流 TOML `[training].proto_{bc_backbone,filter_mix,rnc_loss,local_residual}`（默认均为 `true`）独立开关四个核心模块；开关状态序列化写入检查点 `model_config` 并在续训与预测时强制核验。完整方法设计、消融矩阵与评测结论详见[专题04报告](../../report/04-audio-small-sample-methods-report.md)。
+
+## 显式启用的专题 05 波导条纹-原型核融合模块（TOPIC05_NEURAL_MODELS）
+
+`catalog.py:TOPIC05_NEURAL_MODELS` 显式注册波导条纹表征与全局支持集原型核回归融合架构 `complex_ConformerProtoNet`（基础注册名 `complex_conformer_proto_net_range`；`RBD` 无前缀为 `complex_conformer_proto_net_range`，`SCM` 带 `scm_` 前缀为 `scm_complex_conformer_proto_net_range`，支持双路共 2 个槽位，对应 `neural/models/complex_conformer_proto_net.py:ComplexConformerProtoNet` 与 `RbdComplexConformerProtoNetConfig` / `ScmComplexConformerProtoNetConfig`）：
+
+| Shell `--network` | `RBD` / `SCM` 注册名 | 参数量（`SCM` / `RBD`） | 核心结构、对称契约与完整目标 |
+|---|---|---|---|
+| `complex_ConformerProtoNet` | `complex_conformer_proto_net_range` / `scm_complex_conformer_proto_net_range` | `Full`：`174,614` / `174,374`（与 `ComplexFreqConformerLD` 的 `174,627` / `174,387` 严格 1:1 等参数，偏差 `-13` 参数 / `-0.0074%`，且与频点数 $F$ 无关） | 除输入物理坐标前端 `_DualStreamStem`（`ScmDualStreamStem` vs. `RbdDualStreamStem`）外，`RBD` 与 `SCM` 双路前向、相干度门控与损失权重 **100% 对称**；共享训练期保相 FilterAugment + Freq-MixStyle、4 阶段 `ComplexBatchNorm2d` 多尺度复数残差流（`make_compact_complex_stream`）与 `Avg+Max` 双池化模长汇聚，并联 Stage-0 全频滞后干涉条纹 1 层 Macaron Conformer 分支（`conv_kernel=7`）与无 `LayerNorm` 相干度阻尼对比度校准，输出端结合相干度门控 4 尺度支持集核注意力（初始逆温度 `[4, 10, 20, 40]`）与一阶局部切向线性外推修正（`0.75 * tanh(<beta, z - z_ctx> / sqrt(d_model) + 0.15 * b0)`）。 |
+
+- **原生数据契约与索引透传**：显式声明 `DATASET_INPUT_NORM = False`（禁用逐样本实/虚部 z-score 归一化，不修改 `/X` 且无需任何额外 HDF5 旁路），在 `neural/native_data.py:dataset_class_for_model` 中绑定 `IndexedRbdDataset` / `IndexedScmDataset`，仅向模型附加稳定全局整数 `sample_id`（`{"features": features, "sample_id": idx}`）以执行训练期留一法（LOO）核注意力屏蔽、样本-标签对齐核验与支持集原型同步。
+- **完整训练目标与持久化契约**：通过 `compute_loss` 在物理距离空间（km，`beta=0.5`）完整定义训练目标 $\mathcal{L} = \operatorname{SmoothL1}(\hat{y}, y) + 0.20\,\operatorname{SmoothL1}(\hat{y}_{\text{NW}}, y) + 0.20\,\mathcal{L}_{\text{RnC/MemRnC}} + \lambda_{\text{aux}}\operatorname{SmoothL1}(\hat{y}_{\text{aux,NW}}, y)$（训练循环不再叠加外部 `SmoothL1Loss`）：其中启用 `use_striation_branch` 时连续原型条纹探针权重 $\lambda_{\text{aux}} = 0.04$（`aux_gamma = 16.0`），启用 `use_memory_rnc` 时结合训练步内已见槽位动量刷新（`0.50` EMA）与轮末确定性同步（`on_epoch_end()` `0.75 * prev + 0.25 * avg`）在当前批次与批外支持集记忆库上计算全局序数对比损失 $\mathcal{L}_{\text{MemRnC}}$（$\tau_{\text{rnc}} = 0.25$；关闭时回退至批内 $\mathcal{L}_{\text{RnC}}$）。`configure_training` 严格仅由实际训练子集标签与唯一 `train_indices` 初始化支持集缓冲，随 `state_dict` 与 `get_extra_state` / `set_extra_state`（`extra_state`）完整持久化恢复；验证与测试阶段严格只读冻结，实例上绝不留存任何 `_last*` 缓存张量。
+- **四组件正交布尔开关与 `Bridge A` 退化对齐**：配置类提供 4 个默认全为 `True` 的正交布尔开关 `use_striation_branch`、`use_contrast_calibration`、`use_memory_rnc`、`use_multiscale_tangent`（对应 CLI `--no-cproto-{striation-branch,contrast-calibration,memory-rnc,multiscale-tangent}` 与工作流 `[training].cproto_*`，序列化写入检查点 `model_config` 并在续训/预测时强制核验）。当 4 个开关全部设为 `False` 时，模型退化对齐专题 04/05 诊断桥 `Bridge A`（紧凑复数残差主干 + 单尺度支持集核注意力有界局部残差 + 批内 `RnC`）；完整理论推导、四组件 LOO 消融、`2×2` 记忆析因与实测结论详见[专题05报告](../../report/05-waveguide-prototype-fusion-report.md)。
