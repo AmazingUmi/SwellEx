@@ -183,7 +183,8 @@ def model_check(method, name, device):
     torch.manual_seed(2026)
     if name in {"niu_fnn_range", "scm_niu_fnn_range", "scm_aca_paper_range",
                 "scm_aca_author_range", "scm_ld_paper_range", "scm_mtcl_paper_range",
-                "audio_proto_kernel_net_range", "scm_audio_proto_kernel_net_range"}:
+                "audio_proto_kernel_net_range", "scm_audio_proto_kernel_net_range",
+                "complex_conformer_proto_net_range", "scm_complex_conformer_proto_net_range"}:
         return complete_objective_model_check(method, name, device, shape)
     config = module.build_model_config(name, shape, dropout=0.0)
     model = module.build_model(name, config).to(device)
@@ -272,6 +273,8 @@ def complete_objective_model_check(method, name, device, shape):
             "scm_ld_paper_range",
             "audio_proto_kernel_net_range",
             "scm_audio_proto_kernel_net_range",
+            "complex_conformer_proto_net_range",
+            "scm_complex_conformer_proto_net_range",
         }
         x = {"features": features, "sample_id": sample_ids} if name in indexed_names else features
     prediction, aux = model.forward_with_aux(x)
@@ -580,7 +583,7 @@ def quick(report, device):
         report.check(f"loader.{method}", lambda m=method: loader_check(m))
         try:
             names = model_module().models_for(method)
-            expected_count = {"RBD": 15, "SCM": 19}[method]
+            expected_count = {"RBD": 16, "SCM": 20}[method]
             require(len(names) == expected_count, f"{method} registry must contain {expected_count} supported models")
         except Exception as exc:
             report.check(f"models.{method}.registry", lambda: (_ for _ in ()).throw(exc))

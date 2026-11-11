@@ -542,6 +542,14 @@ class Worker:
             argv.append("--no-proto-rnc-loss")
         if not cfg.get("proto_local_residual", True):
             argv.append("--no-proto-local-residual")
+        if not cfg.get("cproto_striation_branch", True):
+            argv.append("--no-cproto-striation-branch")
+        if not cfg.get("cproto_contrast_calibration", True):
+            argv.append("--no-cproto-contrast-calibration")
+        if not cfg.get("cproto_memory_rnc", True):
+            argv.append("--no-cproto-memory-rnc")
+        if not cfg.get("cproto_multiscale_tangent", True):
+            argv.append("--no-cproto-multiscale-tangent")
 
     def train_predict(self, method: str, model: str) -> dict:
         cfg, v = self.config["training"], self.config["validation"]
