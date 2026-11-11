@@ -18,6 +18,7 @@
 
 - **项目整体进展与科学解释边界**：[../project-progress.md](../project-progress.md)
 - **下一阶段研发任务书（Phase R2+）**：[../next-stage-task-spec.md](../next-stage-task-spec.md)
+- **专题 06 预注册研发任务书（待执行）**：[../topic06-task-spec.md](../topic06-task-spec.md)
 - **SWellEx-96 参考文献汇编（35 篇）**：[../papers_reference/README.md](../papers_reference/README.md)（同步汇总表见 [../papers_reference/papers.xlsx](../papers_reference/papers.xlsx)）
 - **完整论文方法补齐与关键材料**：[02-academic-baselines-comparison-report.md#63-完整方法材料s59时间通道审计与仿真迁移门禁](02-academic-baselines-comparison-report.md#63-完整方法材料s59时间通道审计与仿真迁移门禁)
 - **模块实现指南**：[HDF5 数据集与划分](../guides/data_processing/hdf5-datasets-and-splits.md)、[神经网络扩展规范](../guides/network_training/extension-guide.md)、[远端 `haiqin` 执行与验证](../guides/remote_workflow/run-and-validate.md)
