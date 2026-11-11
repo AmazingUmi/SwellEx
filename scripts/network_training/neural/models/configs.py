@@ -242,3 +242,27 @@ class ScmAudioProtoKernelNetConfig:
     use_filter_mix: bool = True
     use_rnc_loss: bool = True
     use_local_residual: bool = True
+
+
+@dataclass(frozen=True)
+class RbdComplexConformerProtoNetConfig:
+    input_elements: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+    use_striation_branch: bool = True
+    use_contrast_calibration: bool = True
+    use_memory_rnc: bool = True
+    use_multiscale_tangent: bool = True
+
+
+@dataclass(frozen=True)
+class ScmComplexConformerProtoNetConfig:
+    input_pairs: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+    use_striation_branch: bool = True
+    use_contrast_calibration: bool = True
+    use_memory_rnc: bool = True
+    use_multiscale_tangent: bool = True

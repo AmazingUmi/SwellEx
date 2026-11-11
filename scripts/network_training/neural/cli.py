@@ -205,6 +205,26 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Disable local feature-residual slope correction in audio_ProtoKernelNet (pure Nadaraya-Watson readout).",
     )
+    train_parser.add_argument(
+        "--no-cproto-striation-branch",
+        action="store_true",
+        help="Disable Stage-0 striation Conformer branch and continuous prototype probe in complex_ConformerProtoNet.",
+    )
+    train_parser.add_argument(
+        "--no-cproto-contrast-calibration",
+        action="store_true",
+        help="Disable coherence-gated modal contrast calibration in complex_ConformerProtoNet.",
+    )
+    train_parser.add_argument(
+        "--no-cproto-memory-rnc",
+        action="store_true",
+        help="Disable intra-step momentum refresh and global support-memory RnC loss in complex_ConformerProtoNet (fallback to in-batch RnC).",
+    )
+    train_parser.add_argument(
+        "--no-cproto-multiscale-tangent",
+        action="store_true",
+        help="Disable multi-scale prototype kernel attention and local-linear tangent extrapolation in complex_ConformerProtoNet.",
+    )
     train_parser.set_defaults(func=run_train)
 
     predict_parser = subparsers.add_parser(

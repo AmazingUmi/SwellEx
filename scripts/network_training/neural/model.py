@@ -24,6 +24,7 @@ from .models.configs import (
     RbdAudioProtoKernelNetConfig,
     RbdAudioSpecMaeNetConfig,
     RbdCnnConfig,
+    RbdComplexConformerProtoNetConfig,
     RbdFreqConformerLdConfig,
     RbdFreqResNetConfig,
     RbdFreqResNetLdConfig,
@@ -37,6 +38,7 @@ from .models.configs import (
     ScmAudioProtoKernelNetConfig,
     ScmAudioSpecMaeNetConfig,
     ScmCnnConfig,
+    ScmComplexConformerProtoNetConfig,
     ScmFreqConformerLdConfig,
     ScmFreqResNetConfig,
     ScmFreqResNetLdConfig,
@@ -101,6 +103,11 @@ _MODEL_SPECS: dict[str, _ModelSpec] = {
         "AudioProtoKernelNet",
         False,
     ),
+    "complex_ConformerProtoNet": _ModelSpec(
+        ".models.complex_conformer_proto_net",
+        "ComplexConformerProtoNet",
+        False,
+    ),
 }
 _CONFIG_CLASSES: dict[str, dict[str, type]] = {
     "RBD": {
@@ -119,6 +126,7 @@ _CONFIG_CLASSES: dict[str, dict[str, type]] = {
         "audio_BCSubSpecNet": RbdAudioBcSubSpecNetConfig,
         "audio_SpecMAENet": RbdAudioSpecMaeNetConfig,
         "audio_ProtoKernelNet": RbdAudioProtoKernelNetConfig,
+        "complex_ConformerProtoNet": RbdComplexConformerProtoNetConfig,
     },
     "SCM": {
         "NiuFNN": ScmNiuFnnConfig,
@@ -140,6 +148,7 @@ _CONFIG_CLASSES: dict[str, dict[str, type]] = {
         "audio_BCSubSpecNet": ScmAudioBcSubSpecNetConfig,
         "audio_SpecMAENet": ScmAudioSpecMaeNetConfig,
         "audio_ProtoKernelNet": ScmAudioProtoKernelNetConfig,
+        "complex_ConformerProtoNet": ScmComplexConformerProtoNetConfig,
     },
 }
 

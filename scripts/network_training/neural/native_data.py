@@ -88,9 +88,16 @@ def dataset_class_for_model(model_name, default_class):
         return AcaNativeDataset
     if model_name == "scm_aca_author_range":
         return AcaAuthorNativeDataset
-    if model_name in {"scm_ld_paper_range", "scm_audio_proto_kernel_net_range"}:
+    if model_name in {
+        "scm_ld_paper_range",
+        "scm_audio_proto_kernel_net_range",
+        "scm_complex_conformer_proto_net_range",
+    }:
         return IndexedScmDataset
-    if model_name == "audio_proto_kernel_net_range":
+    if model_name in {
+        "audio_proto_kernel_net_range",
+        "complex_conformer_proto_net_range",
+    }:
         return IndexedRbdDataset
     return default_class
 

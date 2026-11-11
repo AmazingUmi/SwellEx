@@ -38,7 +38,17 @@ TOPIC04_NEURAL_MODELS = {
     "audio_SpecMAENet": "audio_spec_mae_net_range",
     "audio_ProtoKernelNet": "audio_proto_kernel_net_range",
 }
-ALL_NEURAL_MODELS = {**NEURAL_MODELS, **PAPER_NEURAL_MODELS, **TOPIC04_NEURAL_MODELS}
+# Opt-in Topic 05 waveguide-striation + prototype-kernel fusion module (RBD and SCM);
+# historical default 13-architecture / 26-slot presets remain unchanged.
+TOPIC05_NEURAL_MODELS: dict[str, str] = {
+    "complex_ConformerProtoNet": "complex_conformer_proto_net_range",
+}
+ALL_NEURAL_MODELS = {
+    **NEURAL_MODELS,
+    **PAPER_NEURAL_MODELS,
+    **TOPIC04_NEURAL_MODELS,
+    **TOPIC05_NEURAL_MODELS,
+}
 SCM_ONLY_MODELS = {"ACA_Paper", "ACA_Author", "LD_Paper", "MTCL_Paper"}
 ARCHITECTURES = (
     *NEURAL_MODELS.keys(),
@@ -46,6 +56,7 @@ ARCHITECTURES = (
     *MFP_MODELS,
     *PAPER_NEURAL_MODELS.keys(),
     *TOPIC04_NEURAL_MODELS.keys(),
+    *TOPIC05_NEURAL_MODELS.keys(),
 )
 # Neural registry names: RBD is unprefixed, SCM carries `scm_` (checkpoint/artifact contract).
 MODEL_PREFIX = {"RBD": "", "SCM": "scm_"}
