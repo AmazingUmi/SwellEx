@@ -1,6 +1,6 @@
 # 专题 06 研发任务书：以 Bridge A 为基座的全密度与全象限 SOTA 被动测距方法
 
-> **文档状态声明（待执行预注册规约）**：本任务书在专题 03（`509` 槽位）、专题 04（`450` 槽位）与专题 05（`285` 槽位，累计 `1,244` 个已核验槽位）实证结论的基础上，定义专题 06 新一代波导桥接原型融合架构 **`complex_BridgeProtoNet`**（`TOPIC06_NEURAL_MODELS`）的数学规范、四组件正交消融契约、仅基于验证集的先导校准门禁（Phase 0.5）以及单源码摘要冻结下的 **270 组正式实验矩阵（216 份 TOML）**。留出测试文件严格在全部架构定型、门禁通过与 `source_sha256` 冻结后方可用于最终评价；实验完成后须如实披露全部正向、中性或负向结果。
+> **文档状态声明（2026-11-12 已完成并归档）**：本任务书所定义的 **`complex_BridgeProtoNet`**（`TOPIC06_NEURAL_MODELS`）架构、Phase 0.5 纯验证集先导门禁以及冻结源码摘要 `source_sha256 = f36d84402612f02c3f5679e255dd2a78e53d697400d7ba1eb695382bb7c59b7d`（Quick `bb29928f` / Smoke `3f7af96d`）下的 **270 组远端 `haiqin` 正式实验（216 份 TOML）** 已全部执行完毕，并与专题 03（`509` 槽位）、专题 04（`450` 槽位）、专题 05（`285` 槽位）合计 **1,514 个模型槽位** 通过 [`topic06_bridge_sota_summary.py`](../scripts/remote_workflow/topic06_bridge_sota_summary.py) 闭环校验。以下保留预注册设计规约供溯源对照（注：预注册草案中按双倍通道记法书写的 `128-D` 池化 / `32` 早期复通道，在冻结源码与 `Bridge A` 共享的 `base_channels = 16` 紧凑复残差流 `h1=8, h2=16, h3=32` 中精确对应 `feat_dim = 64`、`c_early = 16` 与 `d_str = 48`）；完整实测结果、假设 H1–H4 逐项裁决、负向/中性效应披露及 `<run_id>` 台账请以正式报告 [`doc/report/06-bridge-proto-sota-report.md`](report/06-bridge-proto-sota-report.md) 与汇总交付目录 [`output/data/topic06-bridge-sota-summary/`](../output/data/topic06-bridge-sota-summary/) 为准。
 
 ---
 
@@ -20,7 +20,7 @@
 | **单科 `Q2`**（`SCM` 22f 反向，最难） | [`ComplexConformerProtoNet`](../scripts/network_training/neural/models/complex_conformer_proto_net.py) (`Full`) | `100%`: **`100.10 ± 2.49`**<br>`12.5%`: **`110.05 ± 13.35`** | `100%`: `110.36 ± 4.98`<br>`12.5%`: `110.78 ± 14.01` | 缺少跨频共轭相位差波导条纹分支与跨时段对比度校准，`Bias` 达 `+88.38 m` |
 | **单科 `Q3`**（`SCM` 64f 正向宽带） | `100%`: `ConformerLD` / **Bridge A**<br>`25%/12.5%`: `FreqResNet` / **Bridge A** | `100%`: **`76.69`** (`77.30`)<br>`25%`: **`75.74`** (`76.08 bs16`) | `100%`: `77.30`<br>`25% bs16`: **`76.08`** | Bridge A 凭借 `AvgPool(1,1)` 平移不变性已居第一梯队（专题 05 `Full` 因 `Memory-RnC` 与 `(4,2)` 展平恶化至 `133.94 m`） |
 | **单科 `Q4`**（`SCM` 64f 反向宽带） | `100%`: `ConformerLD`<br>`50%–12.5%`: **Bridge A** | `100%`: **`62.42 ± 5.66`**<br>`12.5%`: **`77.87 ± 16.39`** | `100%`: `78.47 ± 12.67`<br>`12.5%`: **`77.87 ± 16.39` (#1)** | `100%` 落后 `+16.05 m`：缺少 Stage-1 全频双流条纹编码与密集区细粒度 `LD` 读出 |
-| **单科 `Q5`**（`RBD` 22f 正向波束） | `100%–25%`: `ConformerLD`<br>`12.5%`: `FreqResNet (bs=16)` | `100%`: **`83.22 ± 6.53`**<br>`12.5%`: **`93.32 ± 6.43`** | `100%`: `98.38 ± 4.80`<br>`12.5%`: `105.17 ± 10.99` | `LayerNorm` 抹杀 `RBD` 波束域最纯净的 $|p| \propto 1/\sqrt{r}$ 能量范数，单科白丢 `11.9–15.2 m` |
+| **单科 `Q5`**（`RBD` 22f 正向波束） | `100%–25%`: `ConformerLD`<br>`12.5%`: `FreqResNet (bs=16)` | `100%`: **`83.22 ± 6.53`**<br>`12.5%`: **`93.32 ± 6.43`** | `100%`: `98.38 ± 4.80`<br>`12.5%`: `105.17 ± 10.99` | `LayerNorm` 抹杀 `RBD` 波束域最纯净的 $\lvert p \rvert \propto 1/\sqrt{r}$ 能量范数，单科白丢 `11.9–15.2 m` |
 
 ### 1.2 专题 05 经验教训与 Bridge A 四大源码级病灶拆解
 
@@ -218,4 +218,4 @@ flowchart TD
    - `topic06-bproto-loo-and-renorm-factorial.png`（四组件 LOO 因果效应 + `BatchRenorm × BatchSize` `2×2` 析因交互图）；
    - `topic06-bias-variance-and-pareto.png`（正交偏置–方差分解对比 + 参数量–全量精度–`12.5%` 精度 Pareto 前沿）；
    - `topic06-trajectories-all-quadrants.png`（代表性象限测试集连续测距轨迹对比）。
-2. 撰写正式报告 `doc/report/06-bridge-prototype-sota-report.md`，更新本任务书顶部归档状态，并同步更新 `AGENTS.md`、`README.md`、`doc/README.md`、`doc/project-progress.md`、`doc/report/README.md`、`doc/guides/network_training/{neural-models,neural-cli,extension-guide}.md`、`doc/guides/remote_workflow/{workflow-config,run-and-validate}.md` 与 `output/data/README.md`，通过全量相对链接检查与 `git status` 白名单审计。
+2. 撰写正式报告 [`doc/report/06-bridge-proto-sota-report.md`](report/06-bridge-proto-sota-report.md)，更新本任务书顶部归档状态，并同步更新 `AGENTS.md`、`README.md`、`doc/README.md`、`doc/project-progress.md`、`doc/report/README.md`、`doc/guides/network_training/{neural-models,neural-cli,extension-guide}.md`、`doc/guides/remote_workflow/{workflow-config,run-and-validate}.md` 与 `output/data/README.md`，通过全量相对链接检查与 `git status` 白名单审计。
