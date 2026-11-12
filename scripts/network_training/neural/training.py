@@ -115,6 +115,10 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
     no_cproto_contrast_calibration = bool(getattr(args, "no_cproto_contrast_calibration", False))
     no_cproto_memory_rnc = bool(getattr(args, "no_cproto_memory_rnc", False))
     no_cproto_multiscale_tangent = bool(getattr(args, "no_cproto_multiscale_tangent", False))
+    no_bproto_radial_clean = bool(getattr(args, "no_bproto_radial_clean", False))
+    no_bproto_striation_product = bool(getattr(args, "no_bproto_striation_product", False))
+    no_bproto_hybrid_ld_readout = bool(getattr(args, "no_bproto_hybrid_ld_readout", False))
+    no_bproto_batch_renorm = bool(getattr(args, "no_bproto_batch_renorm", False))
     is_cproto_model = args.model in {
         "complex_conformer_proto_net_range",
         "scm_complex_conformer_proto_net_range",
@@ -138,6 +142,10 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
         "use_local_residual": False if no_proto_local_residual else None,
         "use_memory_rnc": False if no_cproto_memory_rnc else None,
         "use_multiscale_tangent": False if no_cproto_multiscale_tangent else None,
+        "use_radial_clean": False if no_bproto_radial_clean else None,
+        "use_striation_product": False if no_bproto_striation_product else None,
+        "use_hybrid_ld_readout": False if no_bproto_hybrid_ld_readout else None,
+        "use_batch_renorm": False if no_bproto_batch_renorm else None,
     }
     seed_everything(args.seed)
     resume_path = resolve_resume_checkpoint(args)
@@ -314,6 +322,10 @@ def train(args: argparse.Namespace, bindings: MethodBindings) -> dict[str, objec
             "use_local_residual",
             "use_memory_rnc",
             "use_multiscale_tangent",
+            "use_radial_clean",
+            "use_striation_product",
+            "use_hybrid_ld_readout",
+            "use_batch_renorm",
         ):
             if hasattr(config, k) and getattr(config, k) != getattr(expected_cfg, k):
                 raise ValueError("Resume model ablation configuration differs from checkpoint.")

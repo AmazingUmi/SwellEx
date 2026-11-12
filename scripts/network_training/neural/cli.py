@@ -225,6 +225,26 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Disable multi-scale prototype kernel attention and local-linear tangent extrapolation in complex_ConformerProtoNet.",
     )
+    train_parser.add_argument(
+        "--no-bproto-radial-clean",
+        action="store_true",
+        help="Disable clean-support prototype refresh and radial log-pressure kernel in complex_BridgeProtoNet.",
+    )
+    train_parser.add_argument(
+        "--no-bproto-striation-product",
+        action="store_true",
+        help="Disable power-law contrast calibration and Stage-1 striation product kernel in complex_BridgeProtoNet.",
+    )
+    train_parser.add_argument(
+        "--no-bproto-hybrid-ld-readout",
+        action="store_true",
+        help="Disable support-density and kernel-confidence gated hybrid Proto+LD readout in complex_BridgeProtoNet.",
+    )
+    train_parser.add_argument(
+        "--no-bproto-batch-renorm",
+        action="store_true",
+        help="Disable ComplexBatchRenorm2d in complex_BridgeProtoNet (fallback to standard ComplexBatchNorm2d).",
+    )
     train_parser.set_defaults(func=run_train)
 
     predict_parser = subparsers.add_parser(

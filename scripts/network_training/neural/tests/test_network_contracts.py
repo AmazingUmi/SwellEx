@@ -464,6 +464,7 @@ expected = [
     "audio_filter_mix_net_range",
     "audio_proto_kernel_net_range",
     "audio_spec_mae_net_range",
+    "complex_bridge_proto_net_range",
     "complex_cnn_range",
     "complex_conformer_proto_net_range",
     "complex_freq_conformer_ld_range",
@@ -482,6 +483,7 @@ expected = [
     "scm_audio_filter_mix_net_range",
     "scm_audio_proto_kernel_net_range",
     "scm_audio_spec_mae_net_range",
+    "scm_complex_bridge_proto_net_range",
     "scm_complex_cnn_range",
     "scm_complex_conformer_proto_net_range",
     "scm_complex_freq_conformer_ld_range",
@@ -497,7 +499,7 @@ expected = [
     "scm_resnet50_range",
 ]
 assert sorted(MODEL_REGISTRY) == expected
-assert len(MODEL_REGISTRY) == 36
+assert len(MODEL_REGISTRY) == 38
 assert "resnet18_range" in MODEL_REGISTRY
 assert "complex_freq_resnet_range" in MODEL_REGISTRY
 assert "scm_mtcl_net_range" in MODEL_REGISTRY
@@ -507,9 +509,11 @@ assert "scm_audio_proto_kernel_net_range" in MODEL_REGISTRY
 assert "audio_proto_kernel_net_range" in MODEL_REGISTRY
 assert "scm_complex_conformer_proto_net_range" in MODEL_REGISTRY
 assert "complex_conformer_proto_net_range" in MODEL_REGISTRY
+assert "scm_complex_bridge_proto_net_range" in MODEL_REGISTRY
+assert "complex_bridge_proto_net_range" in MODEL_REGISTRY
 assert "unknown_model" not in MODEL_REGISTRY
 assert list(MODEL_REGISTRY.keys()) == list(MODEL_REGISTRY)
-assert len(models_for("RBD")) == 16 and len(models_for("SCM")) == 20
+assert len(models_for("RBD")) == 17 and len(models_for("SCM")) == 21
 assert not any(name in MODEL_REGISTRY for name in ("aca_author_range", "aca_paper_range", "ld_paper_range", "mtcl_paper_range"))
 for norm_true in ("complex_cnn_range", "scm_complex_cnn_range", "resnet18_range", "scm_resnet50_range"):
     assert model_uses_dataset_input_norm(norm_true) is True
@@ -544,6 +548,8 @@ for norm_false in (
     "scm_audio_proto_kernel_net_range",
     "complex_conformer_proto_net_range",
     "scm_complex_conformer_proto_net_range",
+    "complex_bridge_proto_net_range",
+    "scm_complex_bridge_proto_net_range",
 ):
     assert model_uses_dataset_input_norm(norm_false) is False
 build_model_config("resnet18_range", (2, 21, 23))
@@ -555,6 +561,7 @@ build_model_config("scm_complex_freq_resnet_ld_mtcl_range", (2, 231, 64), base_c
 build_model_config("scm_complex_freq_conformer_ld_range", (2, 231, 64), base_channels=16)
 build_model_config("scm_audio_proto_kernel_net_range", (2, 231, 64), base_channels=16)
 build_model_config("scm_complex_conformer_proto_net_range", (2, 231, 64), base_channels=16)
+build_model_config("scm_complex_bridge_proto_net_range", (2, 231, 64), base_channels=16)
 build_parser()
 for deferred in (
     "resnet",
@@ -572,6 +579,7 @@ for deferred in (
     "audio_spec_mae_net",
     "audio_proto_kernel_net",
     "complex_conformer_proto_net",
+    "complex_bridge_proto_net",
 ):
     assert f"scripts.network_training.neural.models.{deferred}" not in sys.modules
 for deferred in ("aca", "ld", "mtcl"):
@@ -1196,6 +1204,26 @@ assert "scripts.network_training.neural.models.resnet" in sys.modules
             self.assertIs(cfg.use_contrast_calibration, True)
             self.assertIs(cfg.use_hybrid_readout, True)
 
+        for model_name, count_key, count_val in (
+            ("complex_bridge_proto_net_range", "input_elements", 21),
+            ("scm_complex_bridge_proto_net_range", "input_pairs", 231),
+        ):
+            _, cfg = model_config_from_checkpoint(
+                {
+                    "model_name": model_name,
+                    "model_config": {
+                        count_key: count_val,
+                        "input_freq_bins": 23,
+                        "base_channels": 16,
+                        "dropout": 0.15,
+                    },
+                }
+            )
+            self.assertIs(cfg.use_radial_clean, True)
+            self.assertIs(cfg.use_striation_product, True)
+            self.assertIs(cfg.use_hybrid_ld_readout, True)
+            self.assertIs(cfg.use_batch_renorm, True)
+
         # 2. CLI parsing and rejection on train vs predict subcommands.
         parser = build_parser()
         default_cli = parser.parse_args(
@@ -1248,6 +1276,10 @@ assert "scripts.network_training.neural.models.resnet" in sys.modules
             ["--no-striation-branch"],
             ["--no-contrast-calibration"],
             ["--no-hybrid-readout"],
+            ["--no-bproto-radial-clean"],
+            ["--no-bproto-striation-product"],
+            ["--no-bproto-hybrid-ld-readout"],
+            ["--no-bproto-batch-renorm"],
         ):
             with self.subTest(disallowed_predict_flag=disallowed_predict_flag), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
                 parser.parse_args(
@@ -1408,6 +1440,64 @@ assert "scripts.network_training.neural.models.resnet" in sys.modules
             with patch("scripts.network_training.neural.training.time_suffix", return_value="0101_000051"), patch("sys.stdout", io.StringIO()):
                 resumed_conf = train(match_conf_args, bindings)
             self.assertEqual(resumed_conf["end_epoch"], 2)
+
+            out_bproto = root / "out_bproto"
+            args_bproto = argparse.Namespace(
+                **base_train_kwargs,
+                model="complex_bridge_proto_net_range",
+                base_channels=4,
+                output_dir=out_bproto,
+                no_bproto_radial_clean=True,
+                no_bproto_striation_product=False,
+                no_bproto_hybrid_ld_readout=True,
+                no_bproto_batch_renorm=False,
+            )
+            with patch("scripts.network_training.neural.training.time_suffix", return_value="0101_000060"), patch("sys.stdout", io.StringIO()):
+                summary_bproto = train(args_bproto, bindings)
+            self.assertEqual(
+                summary_bproto["model_config"],
+                {
+                    "input_elements": 3,
+                    "input_freq_bins": 8,
+                    "base_channels": 4,
+                    "dropout": 0.0,
+                    "use_radial_clean": False,
+                    "use_striation_product": True,
+                    "use_hybrid_ld_readout": False,
+                    "use_batch_renorm": True,
+                },
+            )
+            bproto_last = out_bproto / "complex_bridge_proto_net_range/train_outputs/abl6_last_0101_000060.pt"
+
+            for bad_bproto_flags in (
+                {"no_bproto_radial_clean": False},
+                {"no_bproto_striation_product": True},
+                {"no_bproto_hybrid_ld_readout": False},
+                {"no_bproto_batch_renorm": True},
+            ):
+                mismatch_bproto_args = argparse.Namespace(
+                    **{
+                        **vars(args_bproto),
+                        "no_resume": False,
+                        "resume_checkpoint": bproto_last,
+                        **bad_bproto_flags,
+                    }
+                )
+                with self.subTest(bad_bproto_flags=bad_bproto_flags), self.assertRaisesRegex(
+                    ValueError, "Resume model ablation configuration differs from checkpoint"
+                ):
+                    train(mismatch_bproto_args, bindings)
+
+            match_bproto_args = argparse.Namespace(
+                **{
+                    **vars(args_bproto),
+                    "no_resume": False,
+                    "resume_checkpoint": bproto_last,
+                }
+            )
+            with patch("scripts.network_training.neural.training.time_suffix", return_value="0101_000061"), patch("sys.stdout", io.StringIO()):
+                resumed_bproto = train(match_bproto_args, bindings)
+            self.assertEqual(resumed_bproto["end_epoch"], 2)
 
 
 if __name__ == "__main__":

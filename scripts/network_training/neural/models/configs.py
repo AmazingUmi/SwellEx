@@ -266,3 +266,27 @@ class ScmComplexConformerProtoNetConfig:
     use_contrast_calibration: bool = True
     use_memory_rnc: bool = True
     use_multiscale_tangent: bool = True
+
+
+@dataclass(frozen=True)
+class RbdComplexBridgeProtoNetConfig:
+    input_elements: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+    use_radial_clean: bool = True
+    use_striation_product: bool = True
+    use_hybrid_ld_readout: bool = True
+    use_batch_renorm: bool = True
+
+
+@dataclass(frozen=True)
+class ScmComplexBridgeProtoNetConfig:
+    input_pairs: int
+    input_freq_bins: int
+    base_channels: int = 16
+    dropout: float = 0.15
+    use_radial_clean: bool = True
+    use_striation_product: bool = True
+    use_hybrid_ld_readout: bool = True
+    use_batch_renorm: bool = True

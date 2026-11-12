@@ -43,11 +43,17 @@ TOPIC04_NEURAL_MODELS = {
 TOPIC05_NEURAL_MODELS: dict[str, str] = {
     "complex_ConformerProtoNet": "complex_conformer_proto_net_range",
 }
+# Opt-in Topic 06 Bridge-A-anchored full-density and all-quadrant SOTA fusion module (RBD and SCM);
+# historical default 13-architecture / 26-slot presets remain unchanged.
+TOPIC06_NEURAL_MODELS: dict[str, str] = {
+    "complex_BridgeProtoNet": "complex_bridge_proto_net_range",
+}
 ALL_NEURAL_MODELS = {
     **NEURAL_MODELS,
     **PAPER_NEURAL_MODELS,
     **TOPIC04_NEURAL_MODELS,
     **TOPIC05_NEURAL_MODELS,
+    **TOPIC06_NEURAL_MODELS,
 }
 SCM_ONLY_MODELS = {"ACA_Paper", "ACA_Author", "LD_Paper", "MTCL_Paper"}
 ARCHITECTURES = (
@@ -57,6 +63,7 @@ ARCHITECTURES = (
     *PAPER_NEURAL_MODELS.keys(),
     *TOPIC04_NEURAL_MODELS.keys(),
     *TOPIC05_NEURAL_MODELS.keys(),
+    *TOPIC06_NEURAL_MODELS.keys(),
 )
 # Neural registry names: RBD is unprefixed, SCM carries `scm_` (checkpoint/artifact contract).
 MODEL_PREFIX = {"RBD": "", "SCM": "scm_"}

@@ -92,11 +92,13 @@ def dataset_class_for_model(model_name, default_class):
         "scm_ld_paper_range",
         "scm_audio_proto_kernel_net_range",
         "scm_complex_conformer_proto_net_range",
+        "scm_complex_bridge_proto_net_range",
     }:
         return IndexedScmDataset
     if model_name in {
         "audio_proto_kernel_net_range",
         "complex_conformer_proto_net_range",
+        "complex_bridge_proto_net_range",
     }:
         return IndexedRbdDataset
     return default_class
