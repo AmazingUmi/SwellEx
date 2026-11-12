@@ -19,6 +19,7 @@ from scripts.network_training.catalog import (
     SCM_ONLY_MODELS,
     TOPIC04_NEURAL_MODELS,
     TOPIC05_NEURAL_MODELS,
+    TOPIC06_NEURAL_MODELS,
 )
 from scripts.remote_workflow.packs import PACKS
 from scripts.remote_workflow.run import PROJECT, main
@@ -56,8 +57,9 @@ class PackRoutingTests(unittest.TestCase):
             self.assertFalse(set(config['experiment']['networks']) & set(PAPER_NEURAL_MODELS))
             self.assertFalse(set(config['experiment']['networks']) & set(TOPIC04_NEURAL_MODELS))
             self.assertFalse(set(config['experiment']['networks']) & set(TOPIC05_NEURAL_MODELS))
+            self.assertFalse(set(config['experiment']['networks']) & set(TOPIC06_NEURAL_MODELS))
             self.assertEqual(len(remote.model_plan('experiment')), 26)
-            for architecture in (*TOPIC04_NEURAL_MODELS, *TOPIC05_NEURAL_MODELS):
+            for architecture in (*TOPIC04_NEURAL_MODELS, *TOPIC05_NEURAL_MODELS, *TOPIC06_NEURAL_MODELS):
                 for method in ('RBD', 'SCM'):
                     with self.subTest(architecture=architecture, method=method), patch.object(remote, 'dispatch', return_value=0) as dispatch:
                         self.assertEqual(main([pack.name, '--method', method, '--network', architecture]), 0)

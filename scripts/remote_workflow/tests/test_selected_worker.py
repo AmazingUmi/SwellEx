@@ -159,7 +159,7 @@ class SelectedWorkerTests(unittest.TestCase):
 
     def test_independent_filters_execute_the_complete_selected_plan(self):
         for method, network, neural_count, grnn_count, mfp_count in (
-            ("SCM", None, 20, 1, 2),
+            ("SCM", None, 21, 1, 2),
             (None, "GRNN", 0, 2, 0),
             (None, "Bartlett_MFP", 0, 0, 2),
         ):
@@ -643,6 +643,10 @@ class SelectedWorkerTests(unittest.TestCase):
             "--no-cproto-contrast-calibration",
             "--no-cproto-memory-rnc",
             "--no-cproto-multiscale-tangent",
+            "--no-bproto-radial-clean",
+            "--no-bproto-striation-product",
+            "--no-bproto-hybrid-ld-readout",
+            "--no-bproto-batch-renorm",
         )
         # 1) Default preset and explicit True booleans emit zero new CLI flags.
         for extra_training in (
@@ -659,6 +663,10 @@ class SelectedWorkerTests(unittest.TestCase):
                 "cproto_contrast_calibration": True,
                 "cproto_memory_rnc": True,
                 "cproto_multiscale_tangent": True,
+                "bproto_radial_clean": True,
+                "bproto_striation_product": True,
+                "bproto_hybrid_ld_readout": True,
+                "bproto_batch_renorm": True,
             },
         ):
             self.config["training"].update(extra_training)
@@ -709,6 +717,10 @@ class SelectedWorkerTests(unittest.TestCase):
             cproto_contrast_calibration=False,
             cproto_memory_rnc=False,
             cproto_multiscale_tangent=False,
+            bproto_radial_clean=False,
+            bproto_striation_product=False,
+            bproto_hybrid_ld_readout=False,
+            bproto_batch_renorm=False,
         )
         self.select(selection_override={"methods": ["SCM"], "networks": ["mtcl_Net", "complex_FreqConformer_LD"]})
         instance = self.prepare_operation()
@@ -753,6 +765,10 @@ class SelectedWorkerTests(unittest.TestCase):
         self.assertIn("--no-cproto-contrast-calibration", train_argv)
         self.assertIn("--no-cproto-memory-rnc", train_argv)
         self.assertIn("--no-cproto-multiscale-tangent", train_argv)
+        self.assertIn("--no-bproto-radial-clean", train_argv)
+        self.assertIn("--no-bproto-striation-product", train_argv)
+        self.assertIn("--no-bproto-hybrid-ld-readout", train_argv)
+        self.assertIn("--no-bproto-batch-renorm", train_argv)
         for flag in ablation_flags:
             self.assertNotIn(flag, predict_argv)
 
@@ -785,6 +801,10 @@ class SelectedWorkerTests(unittest.TestCase):
         self.assertIn("--no-cproto-contrast-calibration", resume_argv)
         self.assertIn("--no-cproto-memory-rnc", resume_argv)
         self.assertIn("--no-cproto-multiscale-tangent", resume_argv)
+        self.assertIn("--no-bproto-radial-clean", resume_argv)
+        self.assertIn("--no-bproto-striation-product", resume_argv)
+        self.assertIn("--no-bproto-hybrid-ld-readout", resume_argv)
+        self.assertIn("--no-bproto-batch-renorm", resume_argv)
 
 
 if __name__ == "__main__":

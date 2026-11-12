@@ -111,6 +111,10 @@ OPTIONAL_FIELDS = {
         "cproto_contrast_calibration",
         "cproto_memory_rnc",
         "cproto_multiscale_tangent",
+        "bproto_radial_clean",
+        "bproto_striation_product",
+        "bproto_hybrid_ld_readout",
+        "bproto_batch_renorm",
     },
     "grnn": {"reference_subsample_stride", "val_split_mode", "val_fraction", "val_gap_s"},
 }
@@ -275,6 +279,10 @@ def validate_config(config: dict) -> dict:
         "cproto_contrast_calibration",
         "cproto_memory_rnc",
         "cproto_multiscale_tangent",
+        "bproto_radial_clean",
+        "bproto_striation_product",
+        "bproto_hybrid_ld_readout",
+        "bproto_batch_renorm",
     ):
         if key in t and not isinstance(t[key], bool):
             raise ValueError(f"training.{key} must be boolean")

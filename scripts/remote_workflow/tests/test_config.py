@@ -42,8 +42,8 @@ class LfdIntegrationConfigurationTests(unittest.TestCase):
         registered = [resolve_selection(method, architecture)
                       for method in METHODS for architecture in ARCHITECTURES
                       if method == "SCM" or architecture not in SCM_ONLY_MODELS]
-        self.assertEqual(len(registered), 42)
-        self.assertEqual(len({(item["method"], item["model"]) for item in registered}), 42)
+        self.assertEqual(len(registered), 44)
+        self.assertEqual(len({(item["method"], item["model"]) for item in registered}), 44)
 
     def test_invalid_integration_limits_and_boolean_values_are_rejected(self):
         invalid = {
@@ -87,6 +87,10 @@ class Topic03ReviewConfigurationTests(unittest.TestCase):
             "cproto_contrast_calibration",
             "cproto_memory_rnc",
             "cproto_multiscale_tangent",
+            "bproto_radial_clean",
+            "bproto_striation_product",
+            "bproto_hybrid_ld_readout",
+            "bproto_batch_renorm",
         ):
             self.assertNotIn(key, baseline["training"])
 
@@ -106,6 +110,10 @@ class Topic03ReviewConfigurationTests(unittest.TestCase):
                     cproto_contrast_calibration=flag_val,
                     cproto_memory_rnc=flag_val,
                     cproto_multiscale_tangent=flag_val,
+                    bproto_radial_clean=flag_val,
+                    bproto_striation_product=flag_val,
+                    bproto_hybrid_ld_readout=flag_val,
+                    bproto_batch_renorm=flag_val,
                 )
                 snapshot = copy.deepcopy(candidate)
                 with self.subTest(lambda_cl=lambda_cl, flag_val=flag_val):
@@ -130,6 +138,10 @@ class Topic03ReviewConfigurationTests(unittest.TestCase):
             "cproto_contrast_calibration",
             "cproto_memory_rnc",
             "cproto_multiscale_tangent",
+            "bproto_radial_clean",
+            "bproto_striation_product",
+            "bproto_hybrid_ld_readout",
+            "bproto_batch_renorm",
         ):
             for bad_bool in ("no", "false", "true", 0, 1, 0.0, None, [], {}):
                 candidate = copy.deepcopy(baseline)

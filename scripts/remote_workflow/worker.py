@@ -550,6 +550,14 @@ class Worker:
             argv.append("--no-cproto-memory-rnc")
         if not cfg.get("cproto_multiscale_tangent", True):
             argv.append("--no-cproto-multiscale-tangent")
+        if not cfg.get("bproto_radial_clean", True):
+            argv.append("--no-bproto-radial-clean")
+        if not cfg.get("bproto_striation_product", True):
+            argv.append("--no-bproto-striation-product")
+        if not cfg.get("bproto_hybrid_ld_readout", True):
+            argv.append("--no-bproto-hybrid-ld-readout")
+        if not cfg.get("bproto_batch_renorm", True):
+            argv.append("--no-bproto-batch-renorm")
 
     def train_predict(self, method: str, model: str) -> dict:
         cfg, v = self.config["training"], self.config["validation"]
