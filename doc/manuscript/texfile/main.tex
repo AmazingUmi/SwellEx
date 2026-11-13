@@ -1,0 +1,112 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%% JASA Manuscript Entry Point
+%% Based on JASA.cls Version 1.2 (April 14, 2021)
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+%% Submission format (12pt, one-column, double-spaced; default Author-Year citations):
+\documentclass[preprint]{JASA}
+
+%% Alternative JASA class options:
+%%   \documentclass[preprint,NumberedRefs]{JASA}       % Preprint with numbered citations
+%%   \documentclass[preprint,trackchanges]{JASA}       % Preprint with revision tracking
+%%   \documentclass[reprint]{JASA}                     % Two-column print-length preview
+%%   \documentclass[reprint,NumberedRefs]{JASA}        % Reprint with numbered citations
+%%   \documentclass[reprint,TurnOnLineNumbers]{JASA}   % Reprint with line numbers
+
+%% Note: JASA.cls already loads graphicx, dcolumn, bm, amsmath, amssymb,
+%% amsfonts, array, adjustbox, lineno, ulem, xcolor, hyperref, longtable,
+%% rotating, makecell, algorithm2e, algorithmicx, and algcompatible.
+\usepackage{booktabs}
+
+\graphicspath{{figures/}}
+
+\begin{document}
+
+%% Running head (preprint) / running foot (reprint) in square brackets
+\title[Short Running Title]{Manuscript Title Less Than 17 Words Without Acronyms}
+
+\author{Author One}
+\email{author.one@institution.edu}
+\affiliation{Department, Institution, City, State ZipCode, Country}
+
+%% Additional authors / affiliations:
+%% \author{Author Two}
+%% \altaffiliation{Also at: Department, Institution, City, State ZipCode, Country.}
+%% \affiliation{Department, Institution, City, State ZipCode, Country}
+
+%% Optional upper-right header note in preprint mode:
+%% \preprint{Author, JASA}
+
+\date{\today}
+
+\begin{abstract}
+%% Abstracts are limited to 200 words for regular articles (100 words for Letters).
+%% Avoid personal pronouns and words such as "new" or "novel".
+Passive acoustic source range estimation in shallow-water waveguides remains challenging under limited labeled observations and environmental mismatch. This manuscript template is initialized for preparing a submission to \textit{The Journal of the Acoustical Society of America} (JASA).
+\end{abstract}
+
+%% pacs numbers are not used by JASA
+\maketitle
+
+%----------------------------------------------------------------------%
+\section{\label{sec:intro}Introduction}
+%----------------------------------------------------------------------%
+
+%% Use \citep{key} / \citet{key} in Author-Year mode (default),
+%% or \cite{key} when NumberedRefs is enabled.
+Passive source localization in shallow-water ocean waveguides has been extensively studied using both matched-field physics and data-driven machine learning approaches~\citep{Musil1999,Niu2017}.
+
+%% Example multi-section outline (customize for your manuscript):
+%----------------------------------------------------------------------%
+\section{\label{sec:theory}Data Representation and Problem Formulation}
+%----------------------------------------------------------------------%
+
+%----------------------------------------------------------------------%
+\section{\label{sec:method}Methodology}
+%----------------------------------------------------------------------%
+
+%% Example figure placement (JASA requires Figure#.pdf/eps/jpg naming for final submission):
+%% \begin{figure}[ht]
+%%   \centering
+%%   \includegraphics[width=\reprintcolumnwidth]{Figure1}
+%%   \caption{\label{fig:overall}Architecture overview.}
+%% \end{figure}
+
+%----------------------------------------------------------------------%
+\section{\label{sec:results}Experimental Setup and Results}
+%----------------------------------------------------------------------%
+
+%% Example JASA ruledtabular table:
+%% \begin{table}[ht]
+%%   \caption{\label{tab:summary}Performance summary.}
+%%   \begin{ruledtabular}
+%%     \begin{tabular}{lcc}
+%%       Method & Metric A & Metric B \\
+%%       \hline
+%%       Baseline & -- & -- \\
+%%     \end{tabular}
+%%   \end{ruledtabular}
+%% \end{table}
+
+%----------------------------------------------------------------------%
+\section{\label{sec:discussion}Discussion}
+%----------------------------------------------------------------------%
+
+%----------------------------------------------------------------------%
+\section{\label{sec:conclusion}Conclusion}
+%----------------------------------------------------------------------%
+
+\begin{acknowledgments}
+% This research was supported by ...
+\end{acknowledgments}
+
+%----------------------------------------------------------------------%
+%% Optional Appendix
+%% \appendix
+%% \section{Appendix Title}
+%% Use \appendix* if there is only a single appendix.
+
+%----------------------------------------------------------------------%
+\bibliography{references}
+
+\end{document}
