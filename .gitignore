@@ -24,8 +24,9 @@
 archive/output/*
 !archive/output/README.md
 
-# Local paper originals are indexed in doc/papers_reference/README.md only.
+# Local paper originals are indexed in doc/papers_reference/README.md and architecture_papers/README.md only.
 /doc/papers_reference/selected_papers/
+/doc/papers_reference/architecture_papers/*.pdf
 
 # Python cache and local environments.
 __pycache__/
