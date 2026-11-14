@@ -78,20 +78,3 @@ source/
 
 # The raw-input ignore rules above also match archive/source; keep the snapshots tracked.
 !archive/source/
-
-# LaTeX build artifacts and reference template package in manuscript directory.
-doc/manuscript/texfile/reference/
-doc/manuscript/texfile/*.aux
-doc/manuscript/texfile/*.bbl
-doc/manuscript/texfile/*.blg
-doc/manuscript/texfile/*.fdb_latexmk
-doc/manuscript/texfile/*.fls
-doc/manuscript/texfile/*.log
-doc/manuscript/texfile/*.out
-doc/manuscript/texfile/*.spl
-doc/manuscript/texfile/*.synctex.gz
-doc/manuscript/texfile/*.toc
-doc/manuscript/texfile/*.lof
-doc/manuscript/texfile/*.lot
-doc/manuscript/texfile/*Notes.bib
-doc/manuscript/texfile/main.pdf
