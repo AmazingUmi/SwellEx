@@ -207,4 +207,4 @@ flowchart TD
 
 旧 `complex_FreqResNet_LD_MTCL` 的CL权重为0.20，与 `mtcl_Net` 的0.25不同，撤回严格2×2正交损失消融解释。旧LD或Conformer的局部误差改善不能证明均值坍缩、波导不变量、池化损失或海底斜坡是已识别原因；最优浅深度网格也不证明锁定拖船声源。三种子标准差仅描述该训练随机性，不能代替独立海试重复。
 
-[Phase R2+任务书](../next-stage-task-spec.md)已改为历史设计与执行结果对照，原始计划逐字节归档。新论文核心模块、积分门禁、当前重跑的实际状态和最终指标只引用专题02及各自交付报告，不在本汇编预填未完成结果。
+[归档 Phase R2+ 完整计划](../../archive/source/topic02-pre-audit/doc/next-stage-task-spec.md)为历史原始设计归档，实际执行结果与修正详见[专题03复核报告](../report/03-small-sample-architecture-report.md)。新论文核心模块、积分门禁、当前重跑的实际状态和最终指标只引用专题02及各自交付报告，不在本汇编预填未完成结果。
