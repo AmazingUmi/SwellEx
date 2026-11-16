@@ -21,6 +21,7 @@ PROJECT = Path(__file__).resolve().parents[2]
 if str(PROJECT) not in sys.path:
     sys.path.insert(0, str(PROJECT))
 from scripts.network_training.mfp.bindings import processor_from_architecture
+from scripts.data_processing.generation_config import CORE_GENERATION_SOURCE_PATHS
 from scripts.remote_workflow.config import (
     generation_methods,
     generation_payload,
@@ -29,6 +30,8 @@ from scripts.remote_workflow.config import (
     train_subsample_stride,
     validate_config,
 )
+
+CORE_GENERATION_SOURCE_SET = frozenset(CORE_GENERATION_SOURCE_PATHS)
 from scripts.remote_workflow.metrics_contract import (
     compute_prediction_metrics,
     parse_prediction_file,
@@ -293,16 +296,7 @@ class Worker:
 
         generation_sources = [
             item for item in self.manifest["files"]
-            if item["path"].endswith(".py")
-            and "tests" not in PurePosixPath(item["path"]).parts
-            and item["path"].startswith("scripts/data_processing/")
-        ]
-        shared_validators = {"scripts/network_training/common/h5_utils.py"}
-        validator = [
-            item for item in self.manifest["files"]
-            if item["path"].endswith(".py")
-            and "tests" not in PurePosixPath(item["path"]).parts
-            and (item["path"].startswith("scripts/remote_workflow/validation/") or item["path"] in shared_validators)
+            if item["path"] in CORE_GENERATION_SOURCE_SET
         ]
         normalized = generation_payload(self.config, methods=self.required_methods)
         num_deps = {name: importlib.metadata.version(name) for name in ("numpy", "scipy", "h5py")}
@@ -326,7 +320,6 @@ class Worker:
                 **m_estimator,
                 "inputs": m_inputs,
                 "generator_sources": generation_sources,
-                "validator_sources": validator,
                 "uv_lock_sha256": self.lock_hash,
                 "numerical_dependencies": num_deps,
             }
@@ -352,7 +345,6 @@ class Worker:
                 "inputs": all_inputs,
                 "method_identities": method_identities,
                 "generator_sources": generation_sources,
-                "validator_sources": validator,
                 "uv_lock_sha256": self.lock_hash,
                 "numerical_dependencies": num_deps,
             },

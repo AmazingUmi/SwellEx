@@ -138,7 +138,8 @@ class PaperStudyWorker(Worker):
         environment = repository / "simulation/kraken/input_kraken.env"
         allowed = (repository / "Origindata",
                    Path(self.config["remote"]["workspace"]) / "studies",
-                   Path(self.config["remote"]["workspace"]) / "audits")
+                   Path(self.config["remote"]["workspace"]) / "audits",
+                   Path(self.config["remote"]["workspace"]) / "datasets/paper_studies")
         records = {}
         for item in self.plan["data"]["inputs"]:
             path = Path(item["path"])

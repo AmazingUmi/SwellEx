@@ -10,6 +10,20 @@ from pathlib import Path
 from scripts.data_processing.input_contract import METHODS
 
 ROOT = Path(__file__).resolve().parents[2]
+CORE_GENERATION_SOURCE_PATHS = (
+    "scripts/data_processing/aca_author_contract.py",
+    "scripts/data_processing/aca_author_features.py",
+    "scripts/data_processing/aca_features.py",
+    "scripts/data_processing/dataset_validation.py",
+    "scripts/data_processing/feature_math.py",
+    "scripts/data_processing/generate.py",
+    "scripts/data_processing/generation_config.py",
+    "scripts/data_processing/generation_core.py",
+    "scripts/data_processing/input_contract.py",
+    "scripts/data_processing/pressure_features.py",
+    "scripts/data_processing/reporting.py",
+    "scripts/network_training/common/h5_utils.py",
+)
 SIGNAL_CENTERING_MODES = ("full_record", "per_window", "none")
 FFT_WINDOW_MODES = ("boxcar", "hann")
 FREQUENCY_KEYS = {

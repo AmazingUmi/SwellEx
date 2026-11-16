@@ -825,7 +825,10 @@ class UvRuntimeTests(unittest.TestCase):
                                             {"path": "scripts/remote_workflow/validation/quick.py", "sha256": "1" * 64},
                                             {"path": "scripts/data_processing/input_contract.py", "sha256": "2" * 64},
                                             {"path": "scripts/network_training/common/h5_utils.py", "sha256": "3" * 64},
-                                            {"path": "scripts/remote_workflow/validation/tests/test_fixture.py", "sha256": "4" * 64}]}
+                                            {"path": "scripts/remote_workflow/validation/tests/test_fixture.py", "sha256": "4" * 64},
+                                            {"path": "scripts/remote_workflow/validation/review_parity.py", "sha256": "6" * 64},
+                                            {"path": "scripts/data_processing/niu2019_source.py", "sha256": "7" * 64},
+                                            {"path": "scripts/data_processing/ld2022_study.py", "sha256": "8" * 64}]}
             with mock.patch.object(worker.importlib.metadata, "version", return_value="pinned-fixture"):
                 first = instance.data_identity()["cache_key"]
                 self.assertEqual(instance.data_identity()["cache_key"], first)
@@ -838,7 +841,11 @@ class UvRuntimeTests(unittest.TestCase):
                 instance.manifest["files"][0]["sha256"] = "f" * 64
                 changed_code = instance.data_identity()["cache_key"]
                 self.assertNotEqual(changed_code, changed_lock)
-                for index in (2, 3, 4):
+                for index in (2, 6, 7, 8):
+                    previous = instance.data_identity()["cache_key"]
+                    instance.manifest["files"][index]["sha256"] = "5" * 64
+                    self.assertEqual(instance.data_identity()["cache_key"], previous)
+                for index in (3, 4):
                     previous = instance.data_identity()["cache_key"]
                     instance.manifest["files"][index]["sha256"] = "5" * 64
                     self.assertNotEqual(instance.data_identity()["cache_key"], previous)

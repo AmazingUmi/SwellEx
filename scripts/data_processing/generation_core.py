@@ -20,7 +20,7 @@ from scripts.data_processing.feature_math import (
     scm_feature, round_positive,
 )
 from scripts.data_processing.generation_config import (
-    ROOT, SIGNAL_CENTERING_MODES, normalize_config, normalize_methods, output_path,
+    CORE_GENERATION_SOURCE_PATHS, ROOT, SIGNAL_CENTERING_MODES, normalize_config, normalize_methods, output_path,
 )
 from scripts.data_processing.input_contract import FEATURE_AXIS, METHODS
 from scripts.data_processing.pressure_features import create_pressure_datasets, pressure_snapshots
@@ -51,10 +51,11 @@ def write_json(path, value, root=ROOT):
 
 
 def source_manifest():
-    """Hash every generator source module (`scripts/data_processing/*.py`)."""
-    files = {path.resolve() for path in Path(__file__).resolve().parent.glob("*.py")}
-    return [{"path": path.relative_to(ROOT).as_posix(), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
-            for path in sorted(files, key=lambda p: p.relative_to(ROOT).as_posix())]
+    """Hash core generator source modules defined in `CORE_GENERATION_SOURCE_PATHS`."""
+    return [
+        {"path": rel, "sha256": hashlib.sha256((ROOT / rel).read_bytes()).hexdigest()}
+        for rel in sorted(CORE_GENERATION_SOURCE_PATHS)
+    ]
 
 
 def _real_numeric_vector(value, name):

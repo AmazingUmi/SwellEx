@@ -28,6 +28,8 @@ def _verified_bytes(record, expected: Path) -> bytes:
 
 
 def _scoped_preparation(path: Path, workspace: Path) -> bool:
+    if path.is_relative_to(workspace / "datasets/paper_studies/niu2019"):
+        return True
     study = workspace / "studies/topic02-full-methods-20261109/niu2019"
     if path.is_relative_to(study):
         return True
