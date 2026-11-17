@@ -61,7 +61,7 @@
 
 ## 4. 远端调度说明（严禁附加 `--no-cache`）
 
-全部 `108` 份预设必须在完成 [专题 07 任务书](../../../../../doc/topic07-task-spec.md) Phase 1 缓存键收紧与 `quick`/`smoke` 双门禁后，在同一冻结 `source_sha256` 下按组派发；同一数据集下的 12 份运行（4 密度 × 3 种子）首次生成后其余 11 次全部命中 `haiqin` 唯一 HDF5 缓存：
+全部 `108` 份预设必须在完成 [专题 07](../../../../../doc/report/07-full-matrix-bridge-proto-report.md) Phase 1 缓存键收紧与 `quick`/`smoke` 双门禁后，在同一冻结 `source_sha256` 下按组派发；同一数据集下的 12 份运行（4 密度 × 3 种子）首次生成后其余 11 次全部命中 `haiqin` 唯一 HDF5 缓存：
 
 ```bash
 # 示例：双路 f64_s1 与单路 s9 补测

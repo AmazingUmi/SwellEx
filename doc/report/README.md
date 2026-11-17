@@ -19,8 +19,8 @@
 关联文档：
 
 - **项目整体进展与科学解释边界**：[../project-progress.md](../project-progress.md)
-- **专题 07 数据集重构、缓存清理与 SOTA 全矩阵补测任务书（已完成含复审修复）**：[../topic07-task-spec.md](../topic07-task-spec.md)
-- **专题 08 补充实验与投稿强化任务书（专题 07 底座及复审修复已就绪，待重设与执行）**：[../topic08-task-spec.md](../topic08-task-spec.md)
+- **远端数据集路径结构、三分组清单与 `8` 文件缓存键**：[../guides/data_processing/remote-dataset-layout.md](../guides/data_processing/remote-dataset-layout.md)
+- **专题 08 补充实验与投稿强化任务书（已完成基于专题 07 底座重设与手稿同步审计，待执行）**：[../topic08-task-spec.md](../topic08-task-spec.md)
 - **SWellEx-96 参考文献汇编（35 篇）**：[../papers_reference/README.md](../papers_reference/README.md)（同步汇总表见 [../papers_reference/papers.xlsx](../papers_reference/papers.xlsx)）
 - **完整论文方法补齐与关键材料**：[02-academic-baselines-comparison-report.md#63-完整方法材料s59时间通道审计与仿真迁移门禁](02-academic-baselines-comparison-report.md#63-完整方法材料s59时间通道审计与仿真迁移门禁)
 - **模块实现指南**：[HDF5 数据集与划分](../guides/data_processing/hdf5-datasets-and-splits.md)、[神经网络扩展规范](../guides/network_training/extension-guide.md)、[远端 `haiqin` 执行与验证](../guides/remote_workflow/run-and-validate.md)
