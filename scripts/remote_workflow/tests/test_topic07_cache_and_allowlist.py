@@ -1,6 +1,7 @@
 """Unit tests for Topic 07 cache key tightening and Group 3 dataset allowlists."""
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import tempfile
@@ -18,25 +19,26 @@ from scripts.remote_workflow.tests.test_remote import valid_config
 
 
 EXPECTED_CORE_PATHS = (
-    "scripts/data_processing/aca_author_contract.py",
     "scripts/data_processing/aca_author_features.py",
     "scripts/data_processing/aca_features.py",
-    "scripts/data_processing/dataset_validation.py",
     "scripts/data_processing/feature_math.py",
     "scripts/data_processing/generate.py",
     "scripts/data_processing/generation_config.py",
     "scripts/data_processing/generation_core.py",
     "scripts/data_processing/input_contract.py",
     "scripts/data_processing/pressure_features.py",
-    "scripts/data_processing/reporting.py",
-    "scripts/network_training/common/h5_utils.py",
 )
 
 NON_CORE_PATHS = (
     "scripts/remote_workflow/validation/quick.py",
     "scripts/remote_workflow/validation/review_parity.py",
     "scripts/remote_workflow/validation/validate.py",
+    "scripts/data_processing/aca_author_contract.py",
+    "scripts/data_processing/dataset_validation.py",
+    "scripts/data_processing/fixtures.py",
     "scripts/data_processing/numerical_validation.py",
+    "scripts/data_processing/reporting.py",
+    "scripts/network_training/common/h5_utils.py",
     "scripts/data_processing/kraken.py",
     "scripts/data_processing/simulation_bank.py",
     "scripts/data_processing/niu2019_source.py",
@@ -49,11 +51,53 @@ NON_CORE_PATHS = (
 )
 
 
+def _local_import_closure(entry_rel: str) -> tuple[str, ...]:
+    """Compute sorted transitive `scripts.*` module closure via AST."""
+
+    def resolve_module(module_name: str, out: set[str]) -> bool:
+        mod_rel = module_name.replace(".", "/") + ".py"
+        if (ROOT / mod_rel).is_file():
+            out.add(mod_rel)
+            return True
+        return False
+
+    visited: set[str] = set()
+    queue = [entry_rel]
+    while queue:
+        rel = queue.pop(0)
+        if rel in visited:
+            continue
+        visited.add(rel)
+        tree = ast.parse((ROOT / rel).read_text(encoding="utf-8"))
+        deps: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.startswith("scripts."):
+                        resolve_module(alias.name, deps)
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    raise AssertionError(f"Relative import not expected in {rel}")
+                if node.module and node.module.startswith("scripts."):
+                    resolve_module(node.module, deps)
+                    for alias in node.names:
+                        if alias.name != "*":
+                            resolve_module(f"{node.module}.{alias.name}", deps)
+        for dep in sorted(deps):
+            if dep not in visited:
+                queue.append(dep)
+    return tuple(sorted(visited))
+
+
 class Topic07CacheAndAllowlistTests(unittest.TestCase):
     def test_core_generation_allowlist_matches_spec_and_exists(self):
         self.assertEqual(CORE_GENERATION_SOURCE_PATHS, EXPECTED_CORE_PATHS)
         for rel in CORE_GENERATION_SOURCE_PATHS:
             self.assertTrue((ROOT / rel).is_file(), f"Missing core generation file: {rel}")
+
+    def test_core_generation_allowlist_matches_generate_ast_closure(self):
+        closure = _local_import_closure("scripts/data_processing/generate.py")
+        self.assertEqual(CORE_GENERATION_SOURCE_PATHS, closure)
 
     def test_worker_cache_identity_excludes_validator_and_study_sources(self):
         with tempfile.TemporaryDirectory(prefix="swellex-topic07-cache-") as directory:

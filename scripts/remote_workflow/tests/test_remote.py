@@ -799,7 +799,7 @@ class UvRuntimeTests(unittest.TestCase):
                 self.assertEqual(instance.setup()["source_sha256"], manifest["source_sha256"])
             self.assertEqual(instance.lock_hash, lock_hash)
 
-    def test_cache_identity_tracks_lock_inputs_generators_and_validator_implementations(self):
+    def test_cache_identity_tracks_lock_inputs_and_core_generators(self):
         with tempfile.TemporaryDirectory(prefix="swellex-uv-cache-test-") as directory:
             run = Path(directory)
             instance = worker.Worker(run)
@@ -841,14 +841,13 @@ class UvRuntimeTests(unittest.TestCase):
                 instance.manifest["files"][0]["sha256"] = "f" * 64
                 changed_code = instance.data_identity()["cache_key"]
                 self.assertNotEqual(changed_code, changed_lock)
-                for index in (2, 6, 7, 8):
+                for index in (2, 4, 6, 7, 8):
                     previous = instance.data_identity()["cache_key"]
                     instance.manifest["files"][index]["sha256"] = "5" * 64
                     self.assertEqual(instance.data_identity()["cache_key"], previous)
-                for index in (3, 4):
-                    previous = instance.data_identity()["cache_key"]
-                    instance.manifest["files"][index]["sha256"] = "5" * 64
-                    self.assertNotEqual(instance.data_identity()["cache_key"], previous)
+                previous = instance.data_identity()["cache_key"]
+                instance.manifest["files"][3]["sha256"] = "5" * 64
+                self.assertNotEqual(instance.data_identity()["cache_key"], previous)
                 previous = instance.data_identity()["cache_key"]
                 instance.manifest["files"][5]["sha256"] = "6" * 64
                 self.assertEqual(instance.data_identity()["cache_key"], previous)

@@ -13,6 +13,7 @@ import tempfile
 import unittest
 
 from scripts.network_training.catalog import resolve_selection
+from scripts.remote_workflow import topic07_full_matrix_plots as t07_plots
 from scripts.remote_workflow import topic07_full_matrix_summary as t07
 from scripts.remote_workflow.config import subsampled_endpoint_count
 from scripts.remote_workflow.metrics_contract import (
@@ -1138,6 +1139,94 @@ assert rc == 0
         self._write_json(dup_p, dup_ledger)
         with self.assertRaisesRegex(ValueError, "Duplicate|cannot be reused"):
             t07.summarize_topic07(dup_p, self.root / "fail_dup", roots=[self.data_root])
+
+    def test_strict_cache_audit_rejects_out_of_ledger_producer(self) -> None:
+        ledger_p, _, _ = self._build_full_192_fixture()
+        ledger_obj = json.loads(ledger_p.read_text(encoding="utf-8"))
+        reused_t07 = next(
+            s
+            for s in ledger_obj["slots"]
+            if s["cohort"] == "topic07_completion" and s["expected_dataset_reused"] is True
+        )
+        rep_path = self.data_root / reused_t07["run_id"] / "report.json"
+        rep_doc = json.loads(rep_path.read_text(encoding="utf-8"))
+        rep_doc["dataset_cache"]["reused_methods"][reused_t07["method"]] = "external-unlisted-producer-run"
+        self._write_json(rep_path, rep_doc)
+        with self.assertRaisesRegex(ValueError, "producer mismatch"):
+            t07.summarize_topic07(
+                ledger_p,
+                self.root / "fail_ext_prod",
+                roots=[self.data_root],
+                strict_source_sha=True,
+                strict_cache_audit=True,
+            )
+
+    def test_plot_data_preparation_mse_and_error_bar_math_without_matplotlib(self) -> None:
+        # Verify help / import stays pure stdlib without importing matplotlib
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                (
+                    "import importlib.abc, sys\n"
+                    "class BlockPlot(importlib.abc.MetaPathFinder):\n"
+                    "    def find_spec(self, fullname, path=None, target=None):\n"
+                    "        if fullname.split('.')[0] == 'matplotlib':\n"
+                    "            raise AssertionError('matplotlib imported during --help')\n"
+                    "sys.meta_path.insert(0, BlockPlot())\n"
+                    "from scripts.remote_workflow.topic07_full_matrix_plots import main\n"
+                    "try:\n"
+                    "    main(['--help'])\n"
+                    "except SystemExit as exc:\n"
+                    "    assert exc.code == 0\n"
+                ),
+            ],
+            cwd=t07.PROJECT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+        # Verify Figure 1-4 data prep on synthetic 192-slot output
+        ledger_p, _, _ = self._build_full_192_fixture(add_seed_noise=True)
+        out_dir = self.root / "plot_prep_out"
+        t07.summarize_topic07(
+            ledger_p,
+            out_dir,
+            roots=[self.data_root],
+            strict_source_sha=True,
+            strict_cache_audit=True,
+        )
+        summary, _diag, slot_rows = t07_plots.load_summary_inputs(out_dir)
+        f1 = t07_plots.prepare_figure1_data(summary)
+        self.assertEqual(len(f1["bar_rows"]), 13)
+        self.assertEqual(len(f1["heatmap_row_labels"]), 15)
+        f2 = t07_plots.prepare_figure2_data(slot_rows)
+        self.assertEqual(len(f2["panels"]), 8)
+        f3 = t07_plots.prepare_figure3_data(slot_rows, summary)
+        self.assertEqual(len(f3["panel_a"]), 4)
+        self.assertEqual(len(f3["panel_b"]), 8)
+        f4 = t07_plots.prepare_figure4_data(slot_rows)
+        self.assertEqual(len(f4["rows"]), 16)
+        for row in f4["rows"]:
+            self.assertAlmostEqual(row["debiased_sq_1e3"] + row["bias_sq_1e3"], row["mse_1e3"], places=9)
+            self.assertAlmostEqual(math.sqrt(row["mse_1e3"] * 1000.0), row["rms_m"], places=9)
+            self.assertAlmostEqual(100.0 * row["bias_sq_1e3"] / row["mse_1e3"], row["bias2_share_pct"], places=9)
+
+        # Also cross-check real Topic 07 summary directory if present on disk
+        real_t07_dir = t07.PROJECT / "output/data/topic07-full-matrix-summary"
+        if (real_t07_dir / "summary.json").is_file() and (real_t07_dir / "slot_metrics.csv").is_file():
+            r_summary, _r_diag, r_slots = t07_plots.load_summary_inputs(real_t07_dir)
+            r_f3 = t07_plots.prepare_figure3_data(r_slots, r_summary)
+            rbd_f64 = next(s for s in r_f3["panel_a"] if s["method"] == "RBD" and s["bandwidth"] == "f64")
+            self.assertAlmostEqual(rbd_f64["means"][1], 138.0248, places=2)
+            self.assertAlmostEqual(rbd_f64["sds_8cells"][1], 30.0882, places=2)
+            r_f4 = t07_plots.prepare_figure4_data(r_slots)
+            bef_rbd = next(r for r in r_f4["rows"] if r["label"] == "f64_s9_bef_RBD")
+            self.assertAlmostEqual(bef_rbd["debiased_sq_1e3"] + bef_rbd["bias_sq_1e3"], bef_rbd["mse_1e3"], places=9)
+            self.assertAlmostEqual(bef_rbd["rms_m"], 250.84, places=1)
+            self.assertAlmostEqual(bef_rbd["bias2_share_pct"], 21.74, places=1)
 
 
 if __name__ == "__main__":

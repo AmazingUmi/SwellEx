@@ -32,6 +32,6 @@ cd "$SWELLEX_RUN/project"
 |---|---|
 | `runs/<run_id>/project/` | 冻结的源码快照、指向 `Origindata` 的符号链接，以及中间产物目录 `outputs/` |
 | `runs/<run_id>/{logs,reports,export}/` | 命令执行日志、各阶段验证报告，以及待回传的暂存目录 `export/{data,figure}/` |
-| `datasets/<METHOD>/<cache_key>/` | 按特征方法隔离且经哈希校验的 HDF5 缓存（`Datasets/<name>_<12hex_fingerprint>/`）与溯源文件 `provenance.json` |
+| `datasets/<METHOD>/<cache_key>/` | 按特征方法隔离且经哈希校验的活体 HDF5 缓存（`Datasets/<name>_<12hex_fingerprint>/`）与 `provenance.json`；历史归档位于 `datasets/archive/`，独立论文方法数据位于 `datasets/paper_studies/`，完整清单见[远端数据集路径结构与分组](../data_processing/remote-dataset-layout.md) |
 
 按特征方法（`RBD` / `SCM`）复用数据集缓存时，必须严格匹配数据生成与验证源码、方法专属配置（`[rbd]` 与 `ctd_file` 不污染 `SCM` 缓存键，`[scm]` 不污染 `RBD` 缓存键，`[mfp]` 不污染任何 HDF5 缓存键）、`uv.lock`、依赖包版本以及原始数据文件 SHA256 哈希（仅在启用 `RBD` 时要求并校验 CTD 文件哈希）。验证流水线依次覆盖 `Quick`（运行时环境、模型前向/反向传播、数据加载器、GRNN、MFP 及工作流/绘图测试）、`Numerical`（特征提取数学基准校验）、`HDF5`（有限数值、物理坐标轴、阵元对顺序、训练/测试划分隔离）以及单方法/跨方法一致性检查。

@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 from scripts.data_processing.input_contract import METHODS
 from scripts.network_training.catalog import ARCHITECTURES
 from scripts.remote_workflow.paper_study import (
-    required_delivery, study_fit_policy, study_selection, validate_frozen_plan_input, validate_plan,
+    required_delivery, sha256_file, study_fit_policy, study_selection, validate_frozen_plan_input, validate_plan,
 )
 from scripts.remote_workflow.paper_study_identity import (
     make_study_run_id, parse_study_run_id, validate_study_run_id, verify_study_report_route,
@@ -175,6 +175,190 @@ class NiuPaperStudyTests(unittest.TestCase):
                         worker.measured_result()
                 else:
                     self.assertEqual(worker.measured_result(), result_path.read_bytes())
+
+    def test_migrated_paper_studies_niu2019_and_audit_compat(self):
+        with TemporaryDirectory() as directory:
+            workspace = Path(directory).resolve()
+            run = workspace / "runs" / RUN
+            (run / "reports").mkdir(parents=True)
+            (run / "manifest.json").write_text("{}", encoding="utf-8")
+            project = run / "project"
+            producers = project / "scripts/data_processing"
+            producers.mkdir(parents=True)
+            for name in sorted(set(MEASURED_FILES) | {"niu2019_source.py", "kraken.py"}):
+                (producers / name).write_text(name, encoding="utf-8")
+
+            worker = NiuStudyWorker(run)
+            worker.config = {"remote": {"workspace": str(workspace)}}
+            worker.data_plan = project / PHYSICAL_PLAN
+            worker.data_plan.parent.mkdir(parents=True)
+            worker.data_plan.write_text("{}", encoding="utf-8")
+            ev = project / EVENT_MANIFEST
+            ev.write_text("{}", encoding="utf-8")
+
+            v2_dir = workspace / "datasets/paper_studies/niu2019/v2"
+            (v2_dir / "source").mkdir(parents=True)
+            (v2_dir / "heldout").mkdir(parents=True)
+            source_h5 = v2_dir / "source/source.h5"
+            heldout_h5 = v2_dir / "heldout/heldout.h5"
+            source_h5.write_bytes(b"sim-mag")
+            heldout_h5.write_bytes(b"meas-mag")
+
+            audit_dir = workspace / "audits/topic02-niu2019-source-v2-20261109T0400Z"
+            old_source_h5 = audit_dir / "source/source.h5"
+            old_heldout_h5 = audit_dir / "heldout/heldout.h5"
+
+            all_rows = list(range(69120))
+            source_report = {
+                "schema": "swellex-niu2019-source-result-v1", "status": "PASS", "profile": "formal",
+                "physical_plan_sha256": PHYSICAL_SHA256, "all_measured_inputs_unread": True,
+                "sample_counts": {"train": 46080, "val": 11520, "test": 11520, "gate": 0},
+                "total_samples": 69120, "solver_calls": 4824,
+                "implementation_sha256": worker.producer_hashes(
+                    ("niu2019_source.py", "niu2019_frontend.py", "niu2019_contract.py", "kraken.py")
+                ),
+                "source": {
+                    "path": str(old_source_h5), "sha256": sha256_file(source_h5),
+                    "train_rows": all_rows[:46080], "validation_rows": all_rows[46080:57600],
+                    "simulation_test_rows": all_rows[57600:],
+                },
+            }
+            source_res_path = v2_dir / "source/data-result.json"
+            source_res_path.write_text(json.dumps(source_report), encoding="utf-8")
+
+            heldout_report = {
+                "schema": "swellex-niu2019-measured-result-v1", "status": "PASS",
+                "physical_plan_sha256": PHYSICAL_SHA256, "event_manifest_sha256": EVENT_SHA256,
+                "sample_counts": {"heldout": 36, "groups": 6},
+                "implementation_sha256": worker.producer_hashes(MEASURED_FILES),
+                "heldout": {"path": str(old_heldout_h5), "sha256": sha256_file(heldout_h5), "rows": list(range(36))},
+            }
+            heldout_res_path = v2_dir / "heldout/data-result.json"
+            heldout_res_path.write_text(json.dumps(heldout_report), encoding="utf-8")
+
+            # Case 1: Plan directly references datasets/paper_studies/niu2019/v2/... while JSONs retain audit paths.
+            plan_migrated = {
+                "schema_version": 1, "study": "niu2019", "profile": "formal", "purpose": "migrated",
+                "gate": {"run_id": RUN, "report_sha256": "0" * 64},
+                "training": {"recipe": RECIPE},
+                "data": {
+                    "physical_plan": {"path": PHYSICAL_PLAN, "sha256": PHYSICAL_SHA256},
+                    "event_manifest": {"path": EVENT_MANIFEST, "sha256": EVENT_SHA256},
+                    "source": {
+                        "result": artifact_identity(source_res_path),
+                        "bank": artifact_identity(source_h5),
+                    },
+                    "measured": {
+                        "result": artifact_identity(heldout_res_path),
+                        "holdout": artifact_identity(heldout_h5),
+                    },
+                },
+            }
+            worker.plan = plan_migrated
+            prep = worker.prerequisites()
+            self.assertFalse(prep["measured_hdf5_opened"])
+            self.assertEqual(prep["source"]["bank"]["path"], str(source_h5))
+            self.assertEqual(prep["measured"]["holdout"]["path"], str(heldout_h5))
+
+            # Case 2: Historical plan references audits/topic02-niu2019-source-v2-.../ while .h5 moved to v2/.
+            (audit_dir / "source").mkdir(parents=True)
+            (audit_dir / "heldout").mkdir(parents=True)
+            audit_source_res = audit_dir / "source/data-result.json"
+            audit_heldout_res = audit_dir / "heldout/data-result.json"
+            audit_source_res.write_bytes(source_res_path.read_bytes())
+            audit_heldout_res.write_bytes(heldout_res_path.read_bytes())
+
+            worker.plan = {
+                **plan_migrated,
+                "data": {
+                    **plan_migrated["data"],
+                    "source": {
+                        "result": artifact_identity(audit_source_res),
+                        "bank": {"path": str(old_source_h5), "sha256": sha256_file(source_h5)},
+                    },
+                    "measured": {
+                        "result": artifact_identity(audit_heldout_res),
+                        "holdout": {"path": str(old_heldout_h5), "sha256": sha256_file(heldout_h5)},
+                    },
+                },
+            }
+            prep_compat = worker.prerequisites()
+            self.assertEqual(prep_compat["source"]["bank"]["path"], str(source_h5))
+            self.assertEqual(prep_compat["measured"]["holdout"]["path"], str(heldout_h5))
+
+            # Verify fit() forwards resolved migrated paths and matches expected_identity.
+            @dataclass
+            class Artifact:
+                path: Path
+                sha256: str
+
+            seen = {}
+
+            def runner(*, source_bank, measured_holdout, code_manifest, output_dir, profile, run_id, device_index):
+                seen["source_bank"] = {"path": str(source_bank.path), "sha256": source_bank.sha256}
+                seen["measured_holdout"] = {"path": str(measured_holdout.path), "sha256": measured_holdout.sha256}
+                stages = {}
+                for role in STAGE_ROLES:
+                    directory = output_dir / role
+                    directory.mkdir(parents=True)
+                    checkpoint = directory / "best.pt"
+                    checkpoint.write_text(role, encoding="utf-8")
+                    manifest = directory / "manifest.json"
+                    manifest.write_text(json.dumps({
+                        "status": "PASS", "identity": {"role": role}, "target_optimizer_updates": 1,
+                        "completed_optimizer_updates": 1, "selected_update": 1,
+                        "checkpoint": artifact_identity(checkpoint),
+                    }), encoding="utf-8")
+                    stages[role] = artifact_identity(manifest)
+                summary = output_dir / "summary.json"
+                summary.write_text(json.dumps({
+                    "status": "PASS", "stages": stages, "measured_finetune": False,
+                    "selected_checkpoints_reloaded": True,
+                    "identity": {
+                        "run_id": run_id, "profile": profile, "method": "MAG",
+                        "physical_plan_sha256": PHYSICAL_SHA256,
+                        "source_bank": seen["source_bank"],
+                        "declared_measured_holdout": seen["measured_holdout"],
+                        "code_manifest": artifact_identity(code_manifest.path),
+                    },
+                }), encoding="utf-8")
+                return {"status": "PASS", "summary": artifact_identity(summary), "stages": stages,
+                        "simulation": None, "measured": None}
+
+            prefix = "scripts.network_training.neural.transfer"
+            modules = {prefix + ".contracts": SimpleNamespace(Artifact=Artifact),
+                       prefix + ".niu2019_runner": SimpleNamespace(run_niu2019=runner)}
+            worker.device_index = 0
+            worker.plan = {**worker.plan, "profile": "gate", "gate": None}
+            with patch.dict(sys.modules, modules):
+                worker.fit()
+            self.assertEqual(seen["source_bank"]["path"], str(source_h5))
+            self.assertEqual(seen["measured_holdout"]["path"], str(heldout_h5))
+
+            # Reject version mismatch and symlinked migrated HDF5.
+            worker.plan = {
+                **plan_migrated,
+                "data": {
+                    **plan_migrated["data"],
+                    "source": {
+                        "result": artifact_identity(audit_source_res),
+                        "bank": {
+                            "path": str(workspace / "audits/topic02-niu2019-source-v1-20261109T0000Z/source/source.h5"),
+                            "sha256": sha256_file(source_h5),
+                        },
+                    },
+                },
+            }
+            with self.assertRaisesRegex(ValueError, "complete passed pure-simulation bank"):
+                worker.prerequisites()
+
+            escape_src = workspace / "outside_source.h5"
+            escape_src.write_bytes(source_h5.read_bytes())
+            source_h5.unlink()
+            source_h5.symlink_to(escape_src)
+            worker.plan = plan_migrated
+            with self.assertRaisesRegex(ValueError, "Unsafe Niu2019"):
+                worker.prerequisites()
 
 
 if __name__ == "__main__":

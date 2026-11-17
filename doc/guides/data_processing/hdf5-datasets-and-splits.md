@@ -5,7 +5,7 @@
 纯 CPU 生成入口为 `scripts/data_processing/generate.py --config PATH [--method {RBD,SCM} ...]`（`generation_config.py` 提供基于标准库的 `[dataset]`、`[rbd]` 与 `[scm]` 模式校验；`generation_core.py` 负责时间窗、划分与 HDF5 写入；`feature_math.py` 计算声学特征；`validate.py` 执行数值基准校验，`validate.py datasets --root PATH --report PATH [--methods ...]` 校验 HDF5 结构与物理不变量）。原始输入包括 VLA 通道 MAT 文件（阵元数 `E` 由 `positions_vla.txt` 动态读取）、距离/位置文本轨迹以及声速剖面 CTD 文件（`Origindata/environments/ctds/<ctd_file>`，仅在请求 `RBD` 时加载）。`scripts/data_processing/matlab_reference/` 下的静态 MATLAB 参考代码仅用于公式对照，严禁执行。
 
 - **去均值与 FFT 加窗**：`dataset.signal_centering` 支持 `"full_record"`（预设默认值，按整段加载录音逐阵元减去均值）、`"per_window"`（加窗前按单快拍/时间窗逐阵元去均值）与 `"none"`。`dataset.fft_window` 支持 `"boxcar"`（预设默认矩形窗）与 `"hann"`（`np.hanning`）。自适应频点选择（`adapt`）严格仅在有效训练时间窗上拟合（`adapt_max_num_segments = 0` 表示使用全部有效训练窗）。
-- **原子化输出**：通过临时文件原子写入 `outputs/Datasets/<name>_<12hex_fingerprint>/`（按特征路线独立计算哈希指纹，因此修改 `[rbd]` 或 `ctd_file` 不会使 `SCM` 缓存失效，修改 `[scm]` 也不会使 `RBD` 失效），同时写入 JSON 溯源清单与原始输入 SHA256 校验和。
+- **原子化输出**：通过临时文件原子写入 `outputs/Datasets/<name>_<12hex_fingerprint>/`（按特征路线独立计算哈希指纹，因此修改 `[rbd]` 或 `ctd_file` 不会使 `SCM` 缓存失效，修改 `[scm]` 也不会使 `RBD` 失效），同时写入 JSON 溯源清单与原始输入 SHA256 校验和。远端 `haiqin` 工作区的三大分组（活体主线 `datasets/{RBD,SCM}/`、历史归档 `datasets/archive/` 与独立论文方法 `datasets/paper_studies/`）完整目录结构与清单见 [远端数据集路径结构与分组](remote-dataset-layout.md)。
 
 ## HDF5 存储契约
 
@@ -35,7 +35,7 @@
 ## 时间窗、多快拍、频点选择与数据集划分
 
 - **时间窗与多快拍参数**：`segment_duration_s` 与 `segment_step_s` 必须在闭区间起点范围 `[segment_start_s, segment_end_s]` 内对齐整数采样点（`-1.0` 或 `null` 表示自动取录音边界）。在 `[scm]` 下，每个样本组合 `num_snapshots_per_segment`（`Ns >= 1`）个基础快拍，相邻样本按 `Ns - snapshot_overlap_count`（`0 <= overlap < Ns`）个快拍步进，单快拍按范数下限 `norm_floor`（默认 `1e-12`）做 $\ell_2$ 归一化。`full_interleaved` 要求相邻样本时间窗无重叠以防止训练/测试原始采样点泄漏；`range_overlap` 支持重叠基础时间窗与多快拍重叠 `SCM` 窗口（`gap_s` 必须保证最近会遇点两侧训练/测试采样点完全不相交）。
-- **跨路线一致性校验**：当 `RBD` 与 `SCM` 共享完全相同的时间窗网格（`Ns=1`、`overlap=0` 且频点模式一致）时，验证器自动强制校验两路线样本数、时间戳与距离标签逐一对齐；多快拍或单路线运行时则按各自配置独立校验。
+- **跨路线一致性校验**：当 `RBD` 与 `SCM` 共享完全相同的时间窗网格（`Ns=1`、`overlap=0` 且频点模式一致）时，验证器自动强制校验两路线样本数、时间戳与距离标签逐一对齐；多快拍或单路线运行时则按各自配置独立校验（注意不同基础窗长下的 `mel64` 吸附网格不同，例如 `RBD 9s`［$\Delta f=1/9\text{ Hz}$］与 `SCM 17×1s`［$\Delta f=1\text{ Hz}$］仅共享 `11/64` 个完全一致频点，其余 `53/64` 频点偏差最高达 `0.444444 Hz`，且 Hann 等效噪声带宽相差 `9×`）。
 - **频点选择模式**：支持从 `full`（单独使用）、`mel`（64 个 Mel 等距频点）、`deep`（`[49,64,79,94,112,130,148,166,201,235,283,338,388]` Hz）、`shallow`（`[109,127,145,163,198,232,280,335,385]` Hz）与 `adapt`（在有效训练窗上拟合的 16 个自适应频点）中选取并吸附到去重升序的单边 FFT 频点（不做子带积分）。启用 `RBD` 时，`frequency_selection_modes = ["full"]` 要求同时设置 `rbd.frequency_estimation = "full"`，此时 `RBD` 输出完整单边 FFT 频率轴（`0..fs/2`）。
 
 ### 训练/测试集划分与训练期验证集切分
@@ -69,7 +69,7 @@ ACA 直接从对应原始音频片段生成，Hann 40样本、hop20，不补帧�
 
 LFDMFP 必须消费同步声压旁路，缺失时拒绝，不能用旧平均SCM或波束响应静默替代。同一时间/频率协议下，RBD与SCM载体的同声压评估不构成两个独立物理方法。
 
-周期验证切分共享 `common/h5_utils.py:periodic_blocked_split_indices`：使用真实 `[window_start_s,window_stop_s)` 支持拒绝训练/验证原始采样点重叠，不能仅以中心间隔代替窗口支持。GRNN 的显式 `periodic_blocked` 模式与神经网络复用该函数；验证切分后再分别进行训练/参考库抽稀。当前Q协议 `val_gap_s=T_eff` 的索引是否保持，须以远端契约测试与对应报告核实，不把测试文件存在写成通过。
+周期验证切分共享 `common/h5_utils.py:periodic_blocked_split_indices`：使用真实 `[window_start_s,window_stop_s)` 支持拒绝训练/验证原始采样点重叠，不能仅以中心间隔代替窗口支持；增大 `val_gap_s`（如 `9s` 窗设 `val_gap_s=9.0`）会在各固定验证块两侧剔除更多邻接训练窗（如 Event S5 `before`/`after` 各自减少 `80` 窗），因此跨尺度对比时须同步披露训练样本数、每轮步数与密度自适应门控先验的伴随变化。GRNN 的显式 `periodic_blocked` 模式与神经网络复用该函数；验证切分后再分别进行训练/参考库抽稀。当前Q协议 `val_gap_s=T_eff` 的索引是否保持，须以远端契约测试与对应报告核实，不把测试文件存在写成通过。
 
 声压旁路的数值定义不受LFDMFP v2求积修复影响：开放GL8节点、预积分算子与收敛证据属于MFP参考库，不属于HDF5特征。求积精度在固定模态场上预先判定，不用海试压力或标签调参；见[积分精度审计](../../report/02-academic-baselines-comparison-report.md#56-lfdmfp全水柱开放gl8算子与收敛证书)。
 

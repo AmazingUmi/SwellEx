@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import shutil
 
 from scripts.remote_workflow.paper_study import sha256_file
@@ -38,6 +39,59 @@ def _scoped_preparation(path: Path, workspace: Path) -> bool:
             and path.relative_to(audits).parts[0].startswith("topic02-niu2019-"))
 
 
+def _resolve_migrated_niu_path(path: Path, workspace: Path) -> Path:
+    """Resolve migrated Niu2019 artifacts when historical audit HDF5s moved to paper_studies."""
+    if path.exists() or not path.is_relative_to(workspace / "audits"):
+        return path
+    parts = path.relative_to(workspace / "audits").parts
+    if len(parts) < 2 or not parts[0].startswith("topic02-niu2019-"):
+        return path
+    match = re.search(r"-(v[0-9]+)(?:-|$)", parts[0])
+    if match is None:
+        return path
+    candidate = workspace / "datasets/paper_studies/niu2019" / match.group(1) / Path(*parts[1:])
+    if candidate.is_file() and candidate.resolve() == candidate:
+        return candidate
+    return path
+
+
+def _artifact_ref(path: Path, workspace: Path | None) -> tuple[str, tuple[str, ...]] | None:
+    if workspace is None:
+        return None
+    migrated = workspace / "datasets/paper_studies/niu2019"
+    if path.is_relative_to(migrated):
+        rel = path.relative_to(migrated).parts
+        if len(rel) >= 3 and re.fullmatch(r"v[0-9]+", rel[0]):
+            return rel[0], rel[1:]
+        return None
+    audits = workspace / "audits"
+    if path.is_relative_to(audits):
+        rel = path.relative_to(audits).parts
+        if len(rel) >= 3 and rel[0].startswith("topic02-niu2019-"):
+            match = re.search(r"-(v[0-9]+)(?:-|$)", rel[0])
+            if match is not None:
+                return match.group(1), rel[1:]
+    return None
+
+
+def _matches_niu_artifact(recorded: dict | None, planned: dict, *, workspace: Path | None) -> bool:
+    if not isinstance(recorded, dict):
+        return False
+    if any(recorded.get(key) != value for key, value in planned.items() if key != "path"):
+        return False
+    if recorded.get("path") == planned["path"]:
+        return True
+    if workspace is None or not isinstance(recorded.get("path"), str):
+        return False
+    rec_path = Path(recorded["path"])
+    plan_path = Path(planned["path"])
+    if not (_scoped_preparation(rec_path, workspace) and _scoped_preparation(plan_path, workspace)):
+        return False
+    rec_ref = _artifact_ref(rec_path, workspace)
+    plan_ref = _artifact_ref(plan_path, workspace)
+    return rec_ref is not None and rec_ref == plan_ref
+
+
 class NiuStudyWorker(PaperStudyWorker):
     study = "niu2019"
 
@@ -51,21 +105,38 @@ class NiuStudyWorker(PaperStudyWorker):
     def prerequisites(self):
         data = self.plan["data"]
         workspace = Path(self.config["remote"]["workspace"])
+        resolved_paths: dict[tuple[str, str], Path] = {}
         for role, key in (("source", "bank"), ("measured", "holdout")):
-            for record in (data[role]["result"], data[role][key]):
-                path = Path(record["path"])
-                if not _scoped_preparation(path, workspace) or path.resolve() != path:
+            for field in ("result", key):
+                raw_path = Path(data[role][field]["path"])
+                if not _scoped_preparation(raw_path, workspace) or raw_path.resolve() != raw_path:
                     raise ValueError(f"Unsafe Niu2019 {role} preparation identity")
+                resolved = _resolve_migrated_niu_path(raw_path, workspace)
+                if not _scoped_preparation(resolved, workspace) or resolved.resolve() != resolved:
+                    raise ValueError(f"Unsafe Niu2019 {role} preparation identity")
+                resolved_paths[(role, field)] = resolved
         source = data["source"]
-        path = Path(source["result"]["path"])
-        raw = _verified_bytes(source["result"], path.with_name("data-result.json"))
+        source_result_path = resolved_paths[("source", "result")]
+        source_result_record = {"path": str(source_result_path), "sha256": source["result"]["sha256"]}
+        raw = _verified_bytes(source_result_record, source_result_path.with_name("data-result.json"))
         report = json.loads(raw)
+        resolved_source_bank = {"path": str(resolved_paths[("source", "bank")]), "sha256": source["bank"]["sha256"]}
+        resolved_measured_holdout = {
+            "path": str(resolved_paths[("measured", "holdout")]),
+            "sha256": data["measured"]["holdout"]["sha256"],
+        }
+        self._resolved_artifacts = {
+            **resolved_paths,
+            "source_bank": resolved_source_bank,
+            "measured_holdout": resolved_measured_holdout,
+        }
         expected = {"schema": "swellex-niu2019-source-result-v1", "status": "PASS", "profile": "formal",
                     "physical_plan_sha256": PHYSICAL_SHA256, "all_measured_inputs_unread": True,
                     "sample_counts": SOURCE_COUNTS, "total_samples": 69120, "solver_calls": 4824}
         if (any(report.get(key) != value for key, value in expected.items())
                 or report.get("implementation_sha256") != self.producer_hashes(SOURCE_FILES)
-                or any(report.get("source", {}).get(key) != value for key, value in source["bank"].items())):
+                or not _matches_niu_artifact(report.get("source"), resolved_source_bank, workspace=workspace)
+                or not resolved_paths[("source", "bank")].is_file()):
             raise ValueError("Niu2019 needs the complete passed pure-simulation bank and its matching executable producer")
         rows = report["source"]
         groups = [rows[key] for key in ("train_rows", "validation_rows", "simulation_test_rows")]
@@ -76,14 +147,24 @@ class NiuStudyWorker(PaperStudyWorker):
         (self.run / "reports/source-result.json").write_bytes(raw)
         shutil.copyfile(self.data_plan, self.run / "reports/physical-plan.json")
         shutil.copyfile(self.project / data["event_manifest"]["path"], self.run / "reports/measured-events-v3.json")
-        return {"source": source, "measured": data["measured"], "sample_counts": SOURCE_COUNTS,
-                "measured_hdf5_opened": False}
+        return {
+            "source": {"result": source_result_record, "bank": resolved_source_bank},
+            "measured": {
+                "result": {"path": str(resolved_paths[("measured", "result")]), "sha256": data["measured"]["result"]["sha256"]},
+                "holdout": resolved_measured_holdout,
+            },
+            "sample_counts": SOURCE_COUNTS,
+            "measured_hdf5_opened": False,
+        }
 
     def fit(self):
         from scripts.network_training.neural.transfer.contracts import Artifact
         from scripts.network_training.neural.transfer.niu2019_runner import run_niu2019
 
         data = self.plan["data"]
+        resolved_artifacts = getattr(self, "_resolved_artifacts", None)
+        source_bank_record = resolved_artifacts["source_bank"] if resolved_artifacts else data["source"]["bank"]
+        measured_holdout_record = resolved_artifacts["measured_holdout"] if resolved_artifacts else data["measured"]["holdout"]
         output = self.study_dir / "fit"
         code = artifact_identity(self.run / "manifest.json")
 
@@ -91,7 +172,7 @@ class NiuStudyWorker(PaperStudyWorker):
             return Artifact(Path(record["path"]), record["sha256"])
 
         self.result = run_niu2019(
-            source_bank=artifact(data["source"]["bank"]), measured_holdout=artifact(data["measured"]["holdout"]),
+            source_bank=artifact(source_bank_record), measured_holdout=artifact(measured_holdout_record),
             code_manifest=artifact(code), output_dir=output, profile=self.plan["profile"], run_id=self.run.name,
             device_index=self.device_index,
         )
@@ -119,8 +200,8 @@ class NiuStudyWorker(PaperStudyWorker):
         summary = json.loads(raw)
         identity = summary["identity"]
         expected_identity = {"run_id": self.run.name, "profile": self.plan["profile"], "method": "MAG",
-                             "physical_plan_sha256": PHYSICAL_SHA256, "source_bank": data["source"]["bank"],
-                             "declared_measured_holdout": data["measured"]["holdout"], "code_manifest": code}
+                             "physical_plan_sha256": PHYSICAL_SHA256, "source_bank": source_bank_record,
+                             "declared_measured_holdout": measured_holdout_record, "code_manifest": code}
         if (summary.get("status") != "PASS" or summary.get("stages") != result["stages"]
                 or summary.get("selected_checkpoints_reloaded") is not True
                 or summary.get("measured_finetune") is not False
@@ -131,15 +212,20 @@ class NiuStudyWorker(PaperStudyWorker):
 
     def measured_result(self):
         data = self.plan["data"]["measured"]
-        path = Path(data["result"]["path"])
-        raw = _verified_bytes(data["result"], path)
+        resolved_artifacts = getattr(self, "_resolved_artifacts", None)
+        path = resolved_artifacts[("measured", "result")] if resolved_artifacts else Path(data["result"]["path"])
+        result_record = {"path": str(path), "sha256": data["result"]["sha256"]}
+        holdout_record = resolved_artifacts["measured_holdout"] if resolved_artifacts else data["holdout"]
+        workspace_raw = (getattr(self, "config", None) or {}).get("remote", {}).get("workspace")
+        workspace = Path(workspace_raw) if workspace_raw else None
+        raw = _verified_bytes(result_record, path)
         record = json.loads(raw)
         expected = {"schema": "swellex-niu2019-measured-result-v1", "status": "PASS",
                     "physical_plan_sha256": PHYSICAL_SHA256,
                     "implementation_sha256": self.producer_hashes(MEASURED_FILES),
                     "event_manifest_sha256": EVENT_SHA256, "sample_counts": {"heldout": 36, "groups": 6}}
         if (any(record.get(key) != value for key, value in expected.items())
-                or any(record["heldout"].get(key) != value for key, value in data["holdout"].items())
+                or not _matches_niu_artifact(record.get("heldout"), holdout_record, workspace=workspace)
                 or record["heldout"].get("rows") != list(range(36))):
             raise ValueError("Niu2019 measured preparation differs from the frozen producer, plan or HDF5 identities")
         return raw

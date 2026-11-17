@@ -1,14 +1,16 @@
 """Run one native Q target case using its pinned data and source lineage."""
 from __future__ import annotations
 
+import copy
 import hashlib
 import math
 from pathlib import Path
+import re
 import shutil
 
 from scripts.data_processing.native_q_contract import DATA_SCHEMA, Q_CONTRACTS, STUDY
 from scripts.remote_workflow.paper_study import (
-    _LD2022_MODEL, _MTCL2026_MODEL, artifact_record,
+    _LD2022_MODEL, _MTCL2026_MODEL, artifact_record, sha256_file,
 )
 from scripts.remote_workflow.paper_study_q_data import phase_evidence, prior_run, verified_json
 from scripts.remote_workflow.paper_study_q_plan import q_stage_settings
@@ -51,6 +53,52 @@ def _source(record):
     return DataSource(_artifact(record), record["input_signature"], record["native_input_signature"])
 
 
+def _resolve_prepared_manifest(
+    data_record: dict,
+    expected_manifest: dict,
+    run_data_root: Path,
+    migrated_base: Path,
+) -> tuple[Path, dict]:
+    """Resolve the verified prepared manifest under study/data or migrated paper_studies."""
+    if data_record["sha256"] != expected_manifest["sha256"]:
+        raise ValueError("Native-Q prepared pin differs from the public preparation report")
+    run_manifest = run_data_root / "manifest.json"
+    if data_record == expected_manifest:
+        if run_manifest.is_file():
+            return run_data_root, data_record
+        if not migrated_base.is_dir() or migrated_base.resolve() != migrated_base:
+            raise ValueError("Native-Q prepared manifest is absent from study/data and migrated paper_studies")
+        matches = [
+            candidate
+            for child in sorted(migrated_base.iterdir())
+            if re.fullmatch(r"v[0-9]+", child.name)
+            and child.is_dir()
+            and child.resolve() == child
+            for candidate in (child / "manifest.json",)
+            if candidate.is_file()
+            and candidate.resolve() == candidate
+            and sha256_file(candidate) == data_record["sha256"]
+        ]
+        if len(matches) != 1:
+            raise ValueError("Native-Q migrated prepared manifest is missing or ambiguous")
+        resolved_manifest = matches[0]
+        return resolved_manifest.parent, {"path": str(resolved_manifest), "sha256": data_record["sha256"]}
+
+    declared = Path(data_record["path"])
+    if expected_manifest["path"] not in {str(run_manifest), data_record["path"]}:
+        raise ValueError("Native-Q prepared pin differs from the public preparation report")
+    if (
+        not migrated_base.is_dir()
+        or migrated_base.resolve() != migrated_base
+        or declared.parent.parent != migrated_base
+        or not re.fullmatch(r"v[0-9]+", declared.parent.name)
+        or declared.name != "manifest.json"
+        or declared.parent.resolve() != declared.parent
+    ):
+        raise ValueError("Native-Q prepared pin differs from the public preparation report")
+    return declared.parent, data_record
+
+
 class NativeQTargetWorker(PaperStudyWorker):
     study = "nativeq-target"
 
@@ -65,10 +113,15 @@ class NativeQTargetWorker(PaperStudyWorker):
         run = self.run.parent / prepared["run_id"]
         data_report = prior_run(run, study="nativeq-prepare")
         data_record = prepared["manifest"]
-        if phase_evidence(data_report, "data_generation")["manifest"] != data_record:
-            raise ValueError("Native-Q prepared pin differs from the public preparation report")
-        data_root = run / "study/data"
-        info = verified_json(data_record, data_root / "manifest.json")
+        expected_manifest = phase_evidence(data_report, "data_generation")["manifest"]
+        run_data_root = run / "study/data"
+        workspace = Path(self.config["remote"]["workspace"])
+        migrated_base = workspace / "datasets/paper_studies/native_q"
+        data_root, manifest_record = _resolve_prepared_manifest(
+            data_record, expected_manifest, run_data_root, migrated_base,
+        )
+        manifest_path = data_root / "manifest.json"
+        info = verified_json(manifest_record, manifest_path)
         expected = {"schema": DATA_SCHEMA, "study": STUDY, "pack": PACK, "profile": "formal", "status": "PASS"}
         if any(info.get(key) != value for key, value in expected.items()):
             raise ValueError("Native-Q targets require the shared formal data preparation")
@@ -79,12 +132,25 @@ class NativeQTargetWorker(PaperStudyWorker):
         if selected["full_counts"] != counts or selected["emitted_counts"] != counts:
             raise ValueError("Native-Q data must retain the complete historical protocol counts")
         records = selected["models"][model]
-        self.fit, self.heldout = records["target"], records["heldout"]
-        self.proofs = selected["partitions"]
+        allowed_roots = {data_root} | ({run_data_root} if data_root != run_data_root else set())
+        resolved_records = {}
+        needs_aca_manifest_remap = manifest_record["path"] != data_record["path"]
         for role, record in records.items():
             path = artifact_record({key: record[key] for key in ("path", "sha256")}, role, absolute=True)
-            if path != data_root / protocol / model / f"{role}.h5":
+            if Path(path) not in {root / protocol / model / f"{role}.h5" for root in allowed_roots}:
                 raise ValueError("Native-Q feature artifact escaped the model and protocol namespace")
+            actual_path = data_root / protocol / model / f"{role}.h5"
+            if actual_path.resolve() != actual_path or not actual_path.is_file():
+                raise ValueError(f"Native-Q {role} HDF5 must be a regular file in the prepared study")
+            if str(actual_path) != str(path):
+                needs_aca_manifest_remap = True
+            resolved_records[role] = {**record, "path": str(actual_path)}
+        self.fit, self.heldout = resolved_records["target"], resolved_records["heldout"]
+        self.proofs = selected["partitions"]
+        self._manifest_path = manifest_path
+        self._manifest_sha256 = manifest_record["sha256"]
+        self._manifest_info = info
+        self._needs_aca_manifest_remap = needs_aca_manifest_remap
         if (self.fit["sha256"] == self.heldout["sha256"] or self.fit["samples"] != train - purged + val
                 or len(self.fit["train_rows"]) != train - purged or len(self.fit["validation_rows"]) != val
                 or self.heldout["samples"] != test or self.heldout["rows"] != list(range(test))
@@ -98,9 +164,9 @@ class NativeQTargetWorker(PaperStudyWorker):
             _verified_rows(fit_path, {"train": self.fit["train_rows"], "validation": self.fit["validation_rows"]},
                            self.proofs)
             self.warm = self.load_source()
-        shutil.copyfile(data_root / "manifest.json", self.run / "reports/native-q-data-manifest.json")
-        return {"prepared": prepared, "warm_start": self.plan["data"]["warm_start"], "counts": counts,
-                "heldout_opened": False}
+        shutil.copyfile(manifest_path, self.run / "reports/native-q-data-manifest.json")
+        return {"prepared": prepared, "data_root": str(data_root), "warm_start": self.plan["data"]["warm_start"],
+                "counts": counts, "heldout_opened": False}
 
     def load_source(self):
         from scripts.network_training.neural.transfer import WarmStart
@@ -175,10 +241,24 @@ class NativeQTargetWorker(PaperStudyWorker):
     def fit_aca(self):
         from scripts.network_training.neural.transfer.aca_q_runner import run_aca_q
 
-        prepared = self.plan["data"]["prepared"]["manifest"]
+        if hasattr(self, "_manifest_info") and getattr(self, "_needs_aca_manifest_remap", False):
+            staged_info = copy.deepcopy(self._manifest_info)
+            models = staged_info["protocols"][self.case["protocol"]]["models"]
+            models["ACA_Author"]["target"]["path"] = self.fit["path"]
+            models["ACA_Author"]["heldout"]["path"] = self.heldout["path"]
+            manifest_path = self.study_dir / "resolved-data-manifest.json"
+            write_json(manifest_path, staged_info)
+            manifest_sha256 = sha256_file(manifest_path)
+        elif hasattr(self, "_manifest_path"):
+            manifest_path = self._manifest_path
+            manifest_sha256 = self._manifest_sha256
+        else:
+            prepared = self.plan["data"]["prepared"]["manifest"]
+            manifest_path = Path(prepared["path"])
+            manifest_sha256 = prepared["sha256"]
         output = self.study_dir / "target"
         result = run_aca_q(
-            manifest_path=Path(prepared["path"]), manifest_sha256=prepared["sha256"],
+            manifest_path=manifest_path, manifest_sha256=manifest_sha256,
             protocol=self.case["protocol"], output_dir=output, device_index=self.device_index,
             seed=self.case["seed"], epochs=self.case["epochs"], run_id=self.run.name + "-target",
             evaluate_heldout=self.formal,

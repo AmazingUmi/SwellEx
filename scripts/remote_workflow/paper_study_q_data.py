@@ -79,7 +79,9 @@ class NativeQPrepareWorker(PaperStudyWorker):
         resolved = path.resolve()
         if relative[3] == "Datasets":
             return path.suffix == ".h5" and (
-                resolved.is_relative_to(workspace / "datasets" / "SCM") or resolved == path
+                resolved.is_relative_to(workspace / "datasets" / "SCM")
+                or resolved.is_relative_to(workspace / "datasets" / "archive" / "SCM")
+                or resolved == path
             )
         return (len(relative) == 8
                 and relative[3:7] == ("networks_results", "SCM", "scm_niu_fnn_range", "train_outputs")

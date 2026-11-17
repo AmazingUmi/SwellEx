@@ -1752,7 +1752,6 @@ def audit_source_sha_and_cache(
                 f"observed generated={t07_gen_events} ({t07_gen_rbd} RBD + {t07_gen_scm} SCM), "
                 f"reused={t07_reused_events}"
             )
-        t07_run_id_set = {str(r["run_id"]) for r in t07_slots}
         for cr in t07_cache_rows:
             if cr["method_generated_count"] != 1 or cr["method_reused_count"] != 11:
                 raise ValueError(
@@ -1760,7 +1759,7 @@ def audit_source_sha_and_cache(
                     f"got {cr['method_generated_count']} generated + {cr['method_reused_count']} reused"
                 )
             gen_rid = cr["generator_run_ids"][0]
-            if any(p != gen_rid for p in cr["producer_run_ids"] if p in t07_run_id_set):
+            if any(p != gen_rid for p in cr["producer_run_ids"]):
                 raise ValueError(
                     f"--strict-cache-audit producer mismatch in cell {cr['cell']}: "
                     f"producers={cr['producer_run_ids']} vs generator={gen_rid}"

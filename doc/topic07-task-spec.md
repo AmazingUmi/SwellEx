@@ -1,6 +1,6 @@
 # 专题 07 研发任务书：三大组数据集体系重构、缓存去重清理与 SOTA 模型（`complex_BridgeProtoNet`）`4×2×4×2` 全矩阵补测
 
-> **文档状态**：**待执行（优先实施的基础建设任务：先完成工程与数据底座重构及门禁核验，再执行 `132` 槽位补测）**
+> **文档状态**：**已完成（含复审修复：已收敛为 `8` 文件 AST 闭包的生成缓存白名单、完成 `haiqin` 数据归位与 `50/50` `8`-file 重键、`132` 槽位补测、`paper_study` 迁移路径兼容修复与 4 幅诊断图重绘；实测结论见[专题 07 报告](report/07-full-matrix-bridge-proto-report.md)）**
 > **承接基线**：专题 06 确立的全密度综合 SOTA 模型 [`complex_BridgeProtoNet`](../scripts/network_training/neural/models/complex_bridge_proto_net.py)（`Full` 四开关全开，`168,084` `SCM` / `167,844` `RBD` 参数，推荐配置 `batch_size = 16`, `epochs = 100`, `lr = 3e-4`, `val_split_mode = "periodic_blocked"`），以及对 `haiqin`（`/mnt/SDD/project/SwellEx_validation`）的只读盘点现状。
 > **核心原则**：**历史 1,514 槽位冻结账本、归档配置与专题 06 已训检查点只读保留不删除**（为后续[专题 08 证据补做与重新设计](topic08-task-spec.md)留存检查点与 `Q1–Q5` 缓存底座）；先完成三大组数据集划分、命名、路径与缓存键重构，再补齐第一组 `4×2×4×2` 缺失的 `11` 个数据集并仅对缺失条件补测 `complex_BridgeProtoNet`。
 
@@ -12,7 +12,7 @@
 
 1. **数据集缓存重复严重（`datasets/` 共 `25.22 GiB`，100 个目录）**：
    - 包含 `12` 个早期顶层哈希目录（`2.41 GiB`，10 月 9–16 日遗留）以及 `RBD/` 4 组、`SCM/` 15 组同名数据集的多副本（共 `57` 个目录、占 `20.65 GiB`，其中**多余副本浪费 `11.57 GiB`**）。
-   - **直接根因**（见 [worker.py](../scripts/remote_workflow/worker.py#L294-L335)）：`method_identities` 将 `scripts/remote_workflow/validation/*.py`（含 `quick.py`、`review_parity.py`）和 `scripts/data_processing/*.py`（含无关的 `*_study.py`）全部纳入数据集缓存键哈希。每当新增模型或调整校验单测，即使数据生成配置与特征公式零改动，缓存键也会全量失效并重生成一模一样的数据集（抽检 `3.62 GiB` 副本，数组维度与采样字节均完全一致）。
+   - **直接根因**（见重构前 [worker.py](../scripts/remote_workflow/worker.py#L297-L328)）：`method_identities` 曾将 `scripts/remote_workflow/validation/*.py`（含 `quick.py`、`review_parity.py`）和通配 `scripts/data_processing/*.py`（含无关的 `*_study.py`）全部纳入数据集缓存键哈希（`generation_core.py:source_manifest()` 亦对 `scripts/data_processing/*.py` 采样）。每当新增模型或调整校验单测，即使数据生成配置与特征公式零改动，缓存键也会全量失效并重生成一模一样的数据集（抽检 `3.62 GiB` 副本，数组维度与采样字节均完全一致）。
 2. **第一组正交因子尚不完备**：
    - 现有 `Q1–Q5` 仅覆盖 `SCM` 的 `(22频点单帧 正/反)`、` (64频点多帧 正/反)` 与 `RBD` 的 `(22频点单帧 正)`，**把“频点数（22 vs 64）”与“时间窗/快拍（单帧 vs 9s 多帧）”耦合在了一起**，且 `RBD` 缺少反向与其余 3 种尺度对照。
 3. **第三组独立论文方法数据散乱**：
@@ -61,10 +61,11 @@
 | 15 | `f64_s9`（`mel64` 64频, 长窗） | `before` | `RBD` | `dur=9.0s, step=1.0s`（长窗 FFT） | `9.0s` | `800 / 700`（实训 `560/281/141/71`） | `[800, 21, 64, 2]` | **新增生成** |
 | 16 | `f64_s9`（`mel64` 64频, 长窗） | `after` | `RBD` | `dur=9.0s, step=1.0s`（长窗 FFT） | `9.0s` | `700 / 800`（实训 `480/241/121/61`） | `[700, 21, 64, 2]` | **新增生成** |
 
-> **关于 `RBD` 9s 长窗 FFT 的精确工程与物理约定**：
+> **关于 `RBD` 9s 长窗 FFT 与验证隔离带边界的精确工程与物理约定**：
 > 1. 当 `RBD` 使用 `segment_duration_s = 9.0, segment_step_s = 1.0` 时（见 [`feature_math.py`](../scripts/data_processing/feature_math.py#L28-L48) 与 [`generation_core.py`](../scripts/data_processing/generation_core.py#L294-L307)），每个窗口采样点数为 $9.0 \times 1500 = 13500$，单侧 FFT 频率步长为 $\Delta f = 1/9\text{ Hz}$；`select_frequency_bins` 自动匹配最接近 `deep+shallow`（22 个）或 `mel64`（64 个）中心频率的唯一 FFT bin，输出张量仍严格保持 `[N, 21, 22, 2]` / `[N, 21, 64, 2]`。
-> 2. **时间对齐与边界检查**：`RBD` `9s` 窗起止 `[0, 9], [1, 10], ...` 中心时刻为 `4.5s, 5.5s, ...`，与 `SCM`（`dur=1s, step=0.5s, ns=17, ov=15`）合成后的 `9s` 窗中心时刻与有效步长（`1.0s`）**逐窗完全对齐**。由于单个 TOML 只能声明一组 `[dataset]` `segment_duration_s`/`segment_step_s`，**`f22_s9` 与 `f64_s9` 的 `RBD` 与 `SCM` 拆分为各自独立的 TOML 预设**（`s1` 仍可在同份 TOML 中双路合跑）。
-> 3. **物理语义披露**：`SCM` 的 `9s` 多帧是对 17 个 `1s` 快拍做外积非相干平均（抑制快拍方差，保持 $1\text{ Hz}$ 频宽），而 `RBD` 的 `9s` 长窗是相干长时 FFT（提高频率分辨率至 $1/9\text{ Hz}$），两者的物理增益机制差异须在专题 07 最终报告中显式披露。
+> 2. **时间对齐、`f64_s9` 跨路线频格差异与边界检查**：`RBD` `9s` 窗起止 `[0, 9], [1, 10], ...` 中心时刻为 `4.5s, 5.5s, ...`，与 `SCM`（`dur=1s, step=0.5s, ns=17, ov=15`）合成后的 `9s` 窗中心时刻与有效步长（`1.0s`）**逐窗完全对齐**。但需显式披露：在 `f64_s9`（`mel64`）下，`SCM s9`（`1s` 快拍，$\Delta f = 1\text{ Hz}$）吸附至整数 Hz 频格（最大频偏 `0.493868 Hz`、均值 `0.219992 Hz`，Hann 等效噪声带宽 `1.5 Hz`），而 `RBD s9`（`9s` 长窗，$\Delta f = 1/9\text{ Hz}$）吸附至 `1/9 Hz` 频格（最大频偏 `0.055443 Hz`、均值 `0.026067 Hz`，Hann ENBW `~0.167 Hz`，窄 `9×`），两者仅 `11/64` 频点完全重合（`53/64` 频点偏差最高达 `0.444444 Hz`，均值 `0.220486 Hz`；`dataset_validation.py` 在 `Ns != 1` 或单路线模式下跳过 `crossroute_check`）。此外，由于单个 TOML 只能声明一组 `[dataset]` `segment_duration_s`/`segment_step_s`，**`f22_s9` 与 `f64_s9` 的 `RBD` 与 `SCM` 拆分为各自独立的 TOML 预设**（`s1` 仍可在同份 TOML 中双路合跑）。
+> 3. **`val_gap_s = 9.0` 引发的跨尺度样本预算与 `rho_sup` 伴随差异**：在 `periodic_blocked`（[`h5_utils.py`](../scripts/network_training/common/h5_utils.py#L132-L230)）中将 `val_gap_s` 由 `1.0s`（`s1`）增至 `9.0s`（`s9`）以维持 `[window_start_s, window_stop_s)` 无重叠支持，会在 `5` 个固定验证块两侧各额外剔除 `8` 个训练窗（共 `80` 窗），导致 `s9` 实际训练样本数较 `s1` 减少 `-12.5%`（`before`: `640->560`, `321->281`, `161->141`, `81->71`）与 `-14.3%`（`after`: `560->480`, `281->241`, `141->121`, `71->61`），`bs=16` 下每轮步数随之下降（`before`: `40/20/10/5 -> 35/18/9/5`；`after`: `35/18/9/5 -> 30/15/8/4`），同时 `ComplexBridgeProtoNet._compute_rho_sup` 在 `50%`/`25%` 密度发生偏移（`before`: `0.7676->0.6907` / `0.3690->0.2924`；`after`: `0.6907->0.6020` / `0.2924->0.2039`；`100%` 保持 `1.0`、`12.5%` 保持 `0.0`）。报告分析 `s9` vs `s1` 时须同步披露该样本量/步数/`rho_sup` 伴随变化。
+> 4. **物理语义披露**：`SCM` 的 `9s` 多帧是对 17 个 `1s` 快拍做外积非相干平均（抑制快拍方差，保持 $1\text{ Hz}$ 频宽），而 `RBD` 的 `9s` 长窗是相干长时 FFT（提高频率分辨率至 $1/9\text{ Hz}$），两者的物理增益机制差异须在专题 07 最终报告中显式披露。
 
 ---
 
@@ -82,35 +83,42 @@
 
 ```text
 /mnt/SDD/project/SwellEx_validation/datasets/paper_studies/
-├── ld2022/v1/
-│   ├── source_kraken_9freq.h5          # 原 .../source/bank.h5
-│   ├── s5_target.h5                    # 原 .../target.h5
-│   └── manifest.json                   # 记录原 run_id、SHA256 与迁移映射
-├── mtcl2026/v1/
-│   ├── source_standard.h5              # 原 .../simulation/standard/bank.h5
-│   ├── source_perturbed.h5             # 原 .../simulation/perturbed/bank.h5
-│   ├── s5_target.h5                    # 原 .../target.h5
+├── manifest.json                       # 顶层 SHA256 迁移台账（77 条迁移文件记录）
+├── ld2022/v1/                          # 4 文件 / 3 .h5 (992.98 MiB)
+│   ├── source/bank.h5                  # 原 .../source/bank.h5
+│   ├── target.h5                       # 原 .../target.h5
+│   ├── heldout.h5                      # 原 .../heldout.h5
+│   └── data-result.json                # 迁移自原 study/data/
+├── mtcl2026/v1/                        # 37 文件 / 36 .h5 (2.561 GiB)
+│   ├── simulation/standard/bank.h5     # 原 .../simulation/standard/bank.h5
+│   ├── simulation/perturbed/bank.h5    # 原 .../simulation/perturbed/bank.h5
+│   ├── simulation/environment-000..031/bank.h5   # 32 份多环境库
+│   ├── target.h5
+│   ├── heldout.h5
+│   └── data-result.json
+├── aca2025/v1/                         # 5 文件 / 4 .h5 (24.061 GiB)
+│   ├── S5-fit.h5                       # 14,684.15 MiB
+│   ├── S5-heldout.h5                   # 2,936.86 MiB
+│   ├── S59-fit.h5                      # 4,511.33 MiB
+│   ├── S59-heldout.h5                  # 2,506.37 MiB
 │   └── manifest.json
-├── aca2025/v1/
-│   ├── s5_fit.h5                       # 原 S5-fit.h5 (14.68 GiB)
-│   ├── s5_heldout.h5                   # 原 S5-heldout.h5 (2.94 GiB)
-│   ├── s59_fit.h5                      # 原 S59-fit.h5 (4.51 GiB)
-│   ├── s59_heldout.h5                  # 原 S59-heldout.h5 (2.51 GiB)
-│   └── manifest.json
-├── native_q/v1/
-│   ├── ld_source_kraken.h5             # 统一 Q 纯仿真源
-│   ├── Q1/{ACA_Author,LD_Paper,MTCL_Paper}/{fit,heldout}.h5
-│   ├── Q2/{ACA_Author,LD_Paper,MTCL_Paper}/{fit,heldout}.h5
-│   ├── Q3/{ACA_Author,LD_Paper,MTCL_Paper}/{fit,heldout}.h5
-│   └── Q4/{ACA_Author,LD_Paper,MTCL_Paper}/{fit,heldout}.h5
-└── niu2019/v2/
-    ├── source_sim_mag.h5               # 原 audits/topic02-niu2019-source-v2-.../source/source.h5
-    ├── measured_events_mag.h5          # 原 audits/topic02-niu2019-source-v2-.../heldout/heldout.h5
-    └── manifest.json
+├── native_q/v1/                        # 27 文件 / 25 .h5 (23.388 GiB)
+│   ├── ld_source/{source/bank.h5, data-result.json}
+│   ├── manifest.json
+│   ├── Q1/{ACA_Author,LD_Paper,MTCL_Paper}/{target,heldout}.h5
+│   ├── Q2/{ACA_Author,LD_Paper,MTCL_Paper}/{target,heldout}.h5
+│   ├── Q3/{ACA_Author,LD_Paper,MTCL_Paper}/{target,heldout}.h5
+│   └── Q4/{ACA_Author,LD_Paper,MTCL_Paper}/{target,heldout}.h5
+└── niu2019/v2/                         # 4 文件 / 2 .h5 (201.01 MiB)
+    ├── source/{source.h5, data-result.json}     # 原 audits/topic02-niu2019-source-v2-.../source/
+    └── heldout/{heldout.h5, data-result.json}   # 原 audits/topic02-niu2019-source-v2-.../heldout/
 ```
 
-配套工程清理要点：
-1. **更新白名单路径校验**：同步修改 [`paper_study_runtime.py`](../scripts/remote_workflow/paper_study_runtime.py#L139-L141) 与 [`paper_study_niu.py`](../scripts/remote_workflow/paper_study_niu.py#L31-L36)，将 `datasets/paper_studies/` 纳入允许的只读输入根目录，并更新 [`presets/academic_baselines/full_methods_20261109/`](../scripts/remote_workflow/presets/academic_baselines/full_methods_20261109/) 中的引用路径或保留兼容映射（历史 `report.json` 原样保留不改写）。
+配套工程清理与兼容要点：
+1. **更新白名单与迁移路径兼容校验**：扩展 [`paper_study_runtime.py`](../scripts/remote_workflow/paper_study_runtime.py#L139-L142) 与 [`paper_study_niu.py`](../scripts/remote_workflow/paper_study_niu.py#L30-L120)，将 `datasets/paper_studies/` 纳入允许的只读输入根目录；并在复审修复中补齐三项迁移兼容契约（历史冻结 `presets/academic_baselines/full_methods_20261109/` 与 `report.json` 保持只读不改写）：
+   - [`paper_study_q_data.py`](../scripts/remote_workflow/paper_study_q_data.py#L80-L85)：允许指向 `datasets/archive/SCM/` 的 `review_20261109` 历史符号链接输入；
+   - [`paper_study_q_target.py`](../scripts/remote_workflow/paper_study_q_target.py#L56-L169)：支持在 `runs/<prepared_run_id>/study/data/` 清理后回退至 `datasets/paper_studies/native_q/v<N>/` 读取 `{target,heldout}.h5`（并严格校验 SHA256、签名、分区与非符号链接，且为 `ACA_Author` 在当前运行目录生成映射后清单）；
+   - [`paper_study_niu.py`](../scripts/remote_workflow/paper_study_niu.py#L42-L246)：支持将已迁出的 `audits/topic02-niu2019-*-v<N>-*/` 路径严格映射至 `datasets/paper_studies/niu2019/v<N>/` 下同名目录（对齐 `validate_niu_plan()` 对 `source/source.h5` 与同目录 `data-result.json` 的校验，保留全文件 SHA256 校验与盲测隔离）。
 2. **数据迁移与同源去重核查**：
    - 使用 `mv` / 硬链接核验 + **全文件 SHA256 一致性校验**迁入 `datasets/paper_studies/`；
    - 核查 `native_q` 中 `Q1` 与 `Q3`、`Q2` 与 `Q4` 的 `ACA_Author/heldout.h5`（同为 `2743.2 MiB` 与 `3134.6 MiB`）及 `ld2022`、`aca2025` 多轮 `smoke` 产生的重复大文件，确认哈希一致的保留唯一 1 份（或硬链接），清除失败/重复 `study/data/` 冗余副本。
@@ -122,13 +130,13 @@
 
 ### 3.1 收紧 `worker.py` 数据集缓存键（根治重复生成）
 
-修改 [`scripts/remote_workflow/worker.py`](../scripts/remote_workflow/worker.py#L294-L335) 与 [`scripts/data_processing/generation_core.py`](../scripts/data_processing/generation_core.py#L53-L57)：
-1. **精简 `generation_sources`**：将 `source_manifest()` 从通配 `scripts/data_processing/*.py` 收紧为**普通 RBD/SCM 数据集生成核心白名单**：
-   - 保留：`generate.py`、`generation_config.py`、`generation_core.py`、`feature_math.py`、`input_contract.py`、`pressure_features.py`、`aca_features.py`、`aca_author_features.py`、`aca_author_contract.py`、`dataset_validation.py`、`reporting.py`、`scripts/network_training/common/h5_utils.py`；
-   - 剔除：`ld2022_study.py`、`aca2025_study.py`、`aca2025_contract.py`、`mtcl2026_*.py`、`native_q_*.py`、`niu2019_*.py`、`kraken.py`、`simulation_bank.py`、`sio.py`、`fixtures.py`、`numerical_validation.py`、`validate.py`。
-2. **剥离 `validator_sources`**：数据集缓存键仅取决于**数据输入、生成配置与特征生成源码**；`scripts/remote_workflow/validation/quick.py` 与 `review_parity.py` 等框架/模型校验脚本**不再参与数据集缓存键哈希**（校验脚本仍在执行期照常运行并门禁拒错，只是不再导致健康数据集反复重生成）。
-3. **对齐既有 `Q1–Q5` 与归档缓存键**：缓存键收紧后会生成新一版确定性 `method_cache_keys`；在 Phase 2 清理时，通过核验后的迁移/重建把既有 `Q1–Q5` 5 份与 `full.toml` 门禁缓存一次性对齐到新键，确保此后专题 07 补测与后续专题 08 **100% 命中缓存、零重生成**。
-4. **单测同步**：更新 `scripts/remote_workflow/tests/` 中对应缓存键构造单测，验证修改 `quick.py` 或 `niu2019_*.py` 后 `method_cache_keys` 保持不变，而修改 `feature_math.py` 或 `generation_core.py` 时缓存键仍能正确失效重算。
+修改 [`scripts/remote_workflow/worker.py`](../scripts/remote_workflow/worker.py#L297-L328) 与 [`scripts/data_processing/generation_core.py`](../scripts/data_processing/generation_core.py#L53-L58)：
+1. **精简 `CORE_GENERATION_SOURCE_PATHS`**：将 `source_manifest()` 与 `Worker.data_identity()` 从通配 `scripts/data_processing/*.py` 收紧为 `scripts/data_processing/generate.py` 的**精确 `8` 文件 AST 传递运行时依赖闭包**：
+   - 保留（`8` 项）：`generate.py`、`generation_config.py`、`generation_core.py`、`feature_math.py`、`input_contract.py`、`pressure_features.py`、`aca_features.py`、`aca_author_features.py`（注：初期版本曾暂留 `aca_author_contract.py`、`dataset_validation.py`、`reporting.py` 与 `h5_utils.py` 共 `12` 项；经复审 AST 闭包核验后已全部剥离）；
+   - 剔除：`aca_author_contract.py`、`dataset_validation.py`、`reporting.py`、`fixtures.py`、`scripts/network_training/common/h5_utils.py`、`ld2022_study.py`、`aca2025_study.py`、`aca2025_contract.py`、`mtcl2026_*.py`、`native_q_*.py`、`niu2019_*.py`、`kraken.py`、`simulation_bank.py`、`sio.py`、`numerical_validation.py`、`validate.py`。
+2. **剥离 `validator_sources`**：数据集缓存键仅取决于**数据输入、生成配置与特征生成源码**；`scripts/remote_workflow/validation/quick.py`、`review_parity.py` 及 `dataset_validation.py` / `fixtures.py` 等验证与下游合约脚本**不再参与数据集缓存键哈希**（`dataset_validation.py` + `fixtures.py` 仍在每次运行期通过 `Worker.datasets()` / `dataset_contract` 照常执行并门禁拒错，只是不再导致健康数据集反复重生成）。
+3. **对齐既有 `Q1–Q5` 与归档缓存键**：缓存键收紧后会生成新一版确定性 `method_cache_keys`；Phase 2 先将既有 `Q1–Q5` 与归档重键，并在复审收敛至 `8` 文件后将 `haiqin` 全部 `50` 个目录（`18` 活体 + `32` 归档）原子重键至最终 `8` 文件键（`maintenance/topic07-rekey-20261117/`，`3,864` 条软链接全量重指、`0` 断链），确保后续专题 08 **100% 命中缓存、零重生成**。
+4. **单测同步**：更新 `scripts/remote_workflow/tests/` 中对应缓存键构造单测（`test_topic07_cache_and_allowlist.py` 新增 `generate.py` AST 闭包自动断言、`test_remote.py` 更新 `h5_utils.py` 缓存键不变性测试），验证修改 `quick.py`、`h5_utils.py`、`dataset_validation.py`、`fixtures.py` 或 `niu2019_*.py` 后 `method_cache_keys` 保持不变，而修改 `8` 个核心生成文件任一源码时缓存键仍能正确失效重算。
 
 ### 3.2 远端 `haiqin` 分步安全清理清单
 
@@ -160,7 +168,7 @@
 | `f22_s1` (`after`, 原 `Q2`) | `SCM` | `after` | `4 × 3` | `12` | **已由专题 06 `main_bs16/q2_*` 完成（直接复用）** |
 | `f64_s9` (`before`/`after`, 原 `Q3`/`Q4`) | `SCM` | `before` / `after` | `4 × 3` × 2向 | `24` | **已由专题 06 `main_bs16/q3_*`,`q4_*` 完成（直接复用）** |
 | **`f22_s1` (`after`, 新增补测)** | `RBD` | `after` | `4 × 3` | **`12`** | `12` 份 `RBD` 单路 TOML |
-| **`f64_s1` (`before`/`after`, 新增补测)** | `SCM` + `RBD` | `before` / `after` | `4 × 3` × 2向 × 2路 | **`48`** | `24` 份 `["RBD", "SCM"]` 双路 TOML |
+| **`f64_s1` (`before`/`after`, 新增补测)** | `SCM` + `RBD` | `before` / `after` | `4 × 3` × 2向 × 2路 | **`48`** | `24` 份 `["RBD", "SCM"]` 双路 TOML（Phase 3 按 `--method RBD` / `SCM` 拆成 `48` 个单路运行以保持可追溯性） |
 | **`f22_s9` (`before`/`after`, 新增补测)** | `SCM` | `before` / `after` | `4 × 3` × 2向 | **`24`** | `24` 份 `SCM` 单路 TOML（`dur=1s, step=0.5s, ns=17, ov=15`） |
 | **`f22_s9` (`before`/`after`, 新增补测)** | `RBD` | `before` / `after` | `4 × 3` × 2向 | **`24`** | `24` 份 `RBD` 单路 TOML（长窗 FFT `dur=9.0s, step=1.0s`） |
 | **`f64_s9` (`before`/`after`, 新增补测)** | `RBD` | `before` / `after` | `4 × 3` × 2向 | **`24`** | `24` 份 `RBD` 单路 TOML（长窗 FFT `dur=9.0s, step=1.0s`） |
@@ -174,7 +182,7 @@
 
 | 阶段 | 工作内容 | 验收标准 |
 |---|---|---|
-| **Phase 1：源码与缓存键改造** | 收紧 `worker.py` / `generation_core.py` 缓存键；统一 `group3_paper_studies` 路径白名单；编写第一组 `108` 份冻结补测 TOML 与全矩阵汇总脚本 | 本地全部单测 `PASS`；`haiqin` 上执行 `./scripts/run.sh base_pack validate --suite quick` 与 `smoke` 双门禁 `PASS` 并冻结唯一 `source_sha256` |
-| **Phase 2：远端去重清理与数据归位** | 清理 `datasets/` 旧顶层及多副本冗余并将既有 `Q1–Q5` 对齐新键；将第三组数据资产校验迁移至 `datasets/paper_studies/` 并清理 `runs/*/study/data/` 冗余（**保护专题 06 检查点**）；生成第一组缺失的 `11` 份数据集 | 第一组 `16` 个核心数据集各仅存唯一 1 份；第二组留存归档；第三组全量 SHA256 迁移核验一致；`haiqin` 空闲空间显著释放 |
-| **Phase 3：SOTA 补测执行（`132` 槽位）** | 按方向/尺度分批在 `haiqin` CUDA 环境派发 `108` 份 TOML（`132` 槽位），全程开启缓存复用（严禁 `--no-cache`） | `132` 个运行全部 `PASS`；`report.json` 中 11 个新数据集仅在首次生成，其余 `121` 次运行均 `SKIP` 命中缓存；同一 `source_sha256` 校验通过 |
-| **Phase 4：全矩阵分析与报告交付** | 联合专题 06 既有 `60` 槽位构建完整 `192` 槽位（`4×2×4×2×3`）账本，输出专题 07 报告与多因子方差/增益分解图 | 定量解耦 **频点带宽（22 vs 64）**、**时间窗/快拍（1s vs 9s）**、**路线（SCM vs RBD）**、**方向（before vs after）** 与 **密度（100%–12.5%）** 五维效应 |
+| **Phase 1：源码与缓存键改造** | 收紧 `worker.py` / `generation_core.py` 缓存键至 `8` 文件 AST 闭包；统一 `group3_paper_studies` 路径白名单与迁移兼容；编写第一组 `108` 份冻结补测 TOML 与全矩阵汇总/绘图脚本 | **已完成 (`PASS`)**：本地及 `haiqin` 全套单测 `PASS`（`88/88` data_processing、`219` remote_workflow `OK` + `27/27` 本地 ledger 单测）；`quick`/`smoke` 双门禁 `PASS` |
+| **Phase 2：远端去重清理与数据归位** | 清理 `datasets/` 旧顶层及多副本冗余并将 `18` 活体 + `32` 归档目录重键（经 `12` 文件版平滑重键至最终 `8` 文件版）；将第三组 `77` 份正式资产校验迁移至 `datasets/paper_studies/` 并清理 `runs/*/study/data/` 与 `audits/*.h5`（**保护全部 `.pt` 检查点**）；生成缺失的 `11` 份核心数据集 | **已完成 (`PASS`)**：`16` 核心数据集（加 `full` 共 `18` 活体目录）各存唯一 `1` 份；`32` 归档留存；`3,864 -> 3,870` 软链接 `0` 断链；第三组 `77` 文件 SHA256 核验迁入；留存 `4,120` 个 `.pt`、`780 GiB` 空闲 |
+| **Phase 3：SOTA 补测执行（`132` 槽位）** | 按方向/尺度分批在 `haiqin` CUDA 环境派发 `108` 份 TOML（`132` 个单路运行，含 `f64_s1` 拆路派发），全程开启缓存复用（严禁 `--no-cache`） | **已完成 (`PASS`)**：`132` 个运行全部 `PASS`；`report.json` 中 `11` 个新数据集仅在 Wave 1 首次生成，其余 `121` 次 Wave 2 运行均 `SKIP` 命中缓存；单一 `source_sha256` 校验通过 |
+| **Phase 4：全矩阵分析与报告交付** | 联合专题 06 既有 `60` 槽位构建完整 `192` 槽位（`4×2×4×2×3`）账本，输出专题 07 报告、[`topic07_full_matrix_plots.py`](../scripts/remote_workflow/topic07_full_matrix_plots.py) 4 图与五因子方差/增益分解 | **已完成 (`PASS`)**：定量解耦 `bandwidth`、`window`、`direction`、`method`、`stride` 五维效应（`--strict-source-sha --strict-cache-audit` `PASS`），复审修复全部图形/披露与 `paper_study` 边界项 |
