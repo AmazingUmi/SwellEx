@@ -141,4 +141,4 @@
    （全部 `192` 槽位完整 `run_id`、种子、参数量、各分区指标及缓存键明细载于 [`output/data/topic07-full-matrix-summary/ledger.json`](../../output/data/topic07-full-matrix-summary/ledger.json) 与 [`slot_metrics.csv`](../../output/data/topic07-full-matrix-summary/slot_metrics.csv)）。
 2. **科学解释边界与专题 08 承接**：
    - 本报告仍限于单一 `SwellEx-96 S5` 事件内的时空划分区间对比，**不宣称跨海区/跨声速剖面外推泛化能力**；且 `s9` 下 `RBD`（9s 相干长窗 FFT）与 `SCM`（`17×1s` 非相干快拍外积平均）本质属于两种不同的短时平稳化算子，对比结论须显式绑定这一物理差别。
-   - 随着专题 07 全部 Phase 1–4 闭环、`datasets/{RBD,SCM}/` 严格收口、`datasets/paper_studies/` 路径固化与专题 06 检查点 100% 留存，[专题 08（JASA 投稿强化）](../topic08-task-spec.md) 的前置条件已全面就绪。
+   - 随着专题 07 全部 Phase 1–4 闭环、`datasets/{RBD,SCM}/` 严格收口、`datasets/paper_studies/` 路径固化与专题 06 检查点 100% 留存，[专题 08（JASA 投稿补充实验与内部机理验证）](08-jasa-supplemental-mechanisms-report.md) 的前置条件已全面就绪（后续 `270` 个补充槽位已 100% 命中该 `8` 文件缓存并闭环完成）。

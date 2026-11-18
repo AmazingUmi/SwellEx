@@ -24,7 +24,7 @@ export SWELLEX_PYTHON='<uv_environment>/bin/python'
 cd "$SWELLEX_RUN/project"
 ```
 
-使用 `"$SWELLEX_PYTHON"` 可手动执行[神经网络训练与预测](../network_training/neural-cli.md#手动训练与预测)、[GRNN 构建与预测](../network_training/grnn-cli.md#手动构建与预测)（以及 `scripts/network_training/mfp/main.py` 简正波匹配场评估）或[重新绘图](result-visualization.md#在-haiqin-上手动重新绘图)命令；手动生成的产物需另行同步回本地。
+使用 `"$SWELLEX_PYTHON"` 可手动执行[神经网络训练与预测](../network_training/neural-cli.md#手动训练与预测)、`scripts/network_training/neural/diagnose_bridge_proto.py` 纯推理检查点机理探针、[GRNN 构建与预测](../network_training/grnn-cli.md#手动构建与预测)（以及 `scripts/network_training/mfp/main.py` 简正波匹配场评估）或[重新绘图](result-visualization.md#在-haiqin-上手动重新绘图)命令；手动生成的产物需另行同步回本地。
 
 ## 源码快照、缓存与验证阶段
 
@@ -34,4 +34,4 @@ cd "$SWELLEX_RUN/project"
 | `runs/<run_id>/{logs,reports,export}/` | 命令执行日志、各阶段验证报告，以及待回传的暂存目录 `export/{data,figure}/` |
 | `datasets/<METHOD>/<cache_key>/` | 按特征方法隔离且经哈希校验的活体 HDF5 缓存（`Datasets/<name>_<12hex_fingerprint>/`）与 `provenance.json`；历史归档位于 `datasets/archive/`，独立论文方法数据位于 `datasets/paper_studies/`，完整清单见[远端数据集路径结构与分组](../data_processing/remote-dataset-layout.md) |
 
-按特征方法（`RBD` / `SCM`）复用数据集缓存时，必须严格匹配核心数据生成源码（`CORE_GENERATION_SOURCE_PATHS` `8` 文件 AST 闭包；`validation/*` 与下游校验脚本不参与数据集缓存键哈希，但仍于每次运行期照常校验）、方法专属配置（`[rbd]` 与 `ctd_file` 不污染 `SCM` 缓存键，`[scm]` 不污染 `RBD` 缓存键，`[mfp]` 不污染任何 HDF5 缓存键）、`uv.lock`、依赖包版本以及原始数据文件 SHA256 哈希（仅在启用 `RBD` 时要求并校验 CTD 文件哈希）。验证流水线依次覆盖 `Quick`（运行时环境、模型前向/反向传播、数据加载器、GRNN、MFP 及工作流/绘图测试）、`Numerical`（特征提取数学基准校验）、`HDF5`（有限数值、物理坐标轴、阵元对顺序、训练/测试划分隔离）以及单方法/跨方法一致性检查。
+按特征方法（`RBD` / `SCM`）复用数据集缓存时，必须严格匹配核心数据生成源码（`CORE_GENERATION_SOURCE_PATHS` `8` 文件 AST 闭包；`validation/*` 与下游校验脚本不参与数据集缓存键哈希，但仍于每次运行期照常校验——专题 08 的 `216` 份补充预设 / `270` 个运行槽位即在该契约下实现 `100% SKIP` 零重生成缓存命中，见[专题 08 报告](../../report/08-jasa-supplemental-mechanisms-report.md)）、方法专属配置（`[rbd]` 与 `ctd_file` 不污染 `SCM` 缓存键，`[scm]` 不污染 `RBD` 缓存键，`[mfp]` 不污染任何 HDF5 缓存键）、`uv.lock`、依赖包版本以及原始数据文件 SHA256 哈希（仅在启用 `RBD` 时要求并校验 CTD 文件哈希）。验证流水线依次覆盖 `Quick`（运行时环境、模型前向/反向传播、数据加载器、GRNN、MFP 及工作流/绘图测试）、`Numerical`（特征提取数学基准校验）、`HDF5`（有限数值、物理坐标轴、阵元对顺序、训练/测试划分隔离）以及单方法/跨方法一致性检查。
