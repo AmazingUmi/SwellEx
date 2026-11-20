@@ -99,6 +99,17 @@ datasets/<METHOD>/<method_cache_key>/
 | `f64_s9 after`（原 `Q4`） | `mel64` 64 频、`ns17_ov15`、`after`（700 / 800） | `2ba63a9ae9b01a191beef0826dc725e77189ab4e33a6f02f02b6e934e8c85877` | `153.62` | `20261112T050618Z-...-73528fd6` |
 | `full` 烟雾门禁 | `full_interleaved_4_1`、`boxcar + full_record`、`["pressure"]` | `3069ec2da9cfd521fab2dd308973723d5028ad3e0c68c1adccc88a79f9887e6f` | `174.09` | `20261116T175925Z-...-849a0974`（`ba19339f` 复用命中） |
 
+**专题 09 追加活体 `SCM` 精简 `["aca"]` 缓存（`4` 个目录，约 `7.6 GiB`，与上述 `9` 组非 `aca` 活体 SCM 键严格互斥零覆写）**：
+
+专题 09（见[专题 09 报告](../../report/09-field-baselines-cross-density-report.md)）在零修改 `CORE_GENERATION_SOURCE_PATHS` 下为 `Q1–Q4` 四象限新增精简 `supplemental_features = ["aca"]`（剔除 5-D `pressure` 张量）活体 SCM 缓存供 `ACA_Paper` 等 4 个神经领域基线共用（`4` 次首建 + `44/44 SKIP`）；`Q5` RBD 精确复用上节 2.2 的既有 `58e8e1c3...` 活体缓存（`12/12 SKIP`），既有 `10/10` 个专题 07/08 活体 `.h5` 文件 SHA256 前后零变动：
+
+| 象限（专题 09 Task 9.1） | 时频与方向 / 旁路特征 | `method_cache_key`（最终 `8` 文件 64 位 SHA256） | 体积 | 首产 `producer_run_id` |
+|---|---|---|---|---|
+| `Q1`（`f22_s1 before`） | `deep+shallow` 22 频、`ns1`、`before`、`["aca"]` | `1b5ce94c8440694b5a46fff55ee00f14eef504541657defbe7290c2c95326274` | `416M` | `20261120T044636Z-...-22e4140a` |
+| `Q2`（`f22_s1 after`） | `deep+shallow` 22 频、`ns1`、`after`、`["aca"]` | `45953aa538564c6ffc420e9f8987d1547eb102c7af147e6b92f4759c81a08387` | `416M` | `20261120T045052Z-...-3e506bb4` |
+| `Q3`（`f64_s9 before`） | `mel64` 64 频、`ns17_ov15`、`before`、`["aca"]` | `db53089a6756cb599325648aeeee845bd8fdc6f78a754bde7456d0b02d3b85fd` | `3.4G` | `20261120T045511Z-...-d8eace0d` |
+| `Q4`（`f64_s9 after`） | `mel64` 64 频、`ns17_ov15`、`after`、`["aca"]` | `5bce8eb4a954beeafd9454c189c9bc8b954f711830e8ab9d9d634a3a54e53439` | `3.4G` | `20261120T043546Z-...-23de6174` |
+
 ---
 
 ## 3. 第二组：历史基线与复核归档（`datasets/archive/`）

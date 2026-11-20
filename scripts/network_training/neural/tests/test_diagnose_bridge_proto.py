@@ -19,6 +19,8 @@ from scripts.network_training.neural.checkpoints import CHECKPOINT_VERSION
 from scripts.network_training.neural.data import DATASET_CLASSES
 from scripts.network_training.neural.diagnose_bridge_proto import (
     PER_SAMPLE_COLUMNS,
+    _select_representative_query_indices,
+    _verify_factor_logits_consistency,
     build_analysis_1_radial_clean,
     build_analysis_2_contrast_striation,
     build_analysis_3_regime_saturation,
@@ -638,6 +640,301 @@ class DiagnoseBridgeProtoTests(unittest.TestCase):
             self.assertEqual(len(build_analysis_3_regime_saturation(diag_runs)["rows"]), len(a3["rows"]))
             self.assertEqual(len(build_analysis_4_attention_structure(diag_runs)["rows"]), len(a4["rows"]))
             self.assertEqual(len(build_analysis_5_s1_vs_s9_matched_rho_sup(diag_runs)["rows"]), len(a5["rows"]))
+
+    def test_diagnose_one_factor_logits_explicit_and_auto_queries(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="diag-factors-") as tmp:
+            root = Path(tmp)
+            test_ranges = np.array(
+                [0.55, 0.78, 0.96, 1.10, 1.24, 1.45, 1.60, 1.82, 2.10, 2.40, 2.70, 2.92],
+                dtype=np.float32,
+            )
+            train_ranges = np.linspace(0.60, 2.85, 14, dtype=np.float32)
+
+            ds_dir = root / "SCM_factor_ds"
+            train_h5 = ds_dir / "SCM_sample_train.h5"
+            test_h5 = ds_dir / "SCM_sample_test.h5"
+            _write_synthetic_h5(
+                train_h5,
+                method="SCM",
+                n_samples=14,
+                elements=4,
+                freq_bins=12,
+                ranges_km=train_ranges,
+                segment_start_idx=101,
+                time_start_s=100.5,
+                seed=210,
+            )
+            _write_synthetic_h5(
+                test_h5,
+                method="SCM",
+                n_samples=len(test_ranges),
+                elements=4,
+                freq_bins=12,
+                ranges_km=test_ranges,
+                segment_start_idx=501,
+                time_start_s=500.5,
+                seed=310,
+            )
+
+            expected_keys = {
+                "query_indices",
+                "query_target_km",
+                "query_pred_km",
+                "query_abs_err_km",
+                "query_y_nw_km",
+                "query_y_proto_km",
+                "query_y_ld_km",
+                "query_w_ld",
+                "query_psi",
+                "query_gamma_rad",
+                "query_segment_idx",
+                "query_window_center_s",
+                "support_ids",
+                "support_range_km",
+                "support_segment_idx",
+                "support_window_center_s",
+                "dir_logits",
+                "rad_penalty",
+                "str_logits_contrib",
+                "total_logits",
+                "weights",
+                "use_radial_clean",
+                "use_striation_product",
+                "factor_reconstruction_max_abs_diff",
+                "softmax_weights_max_abs_diff",
+                "parity_max_abs_diff",
+            }
+
+            variants = (
+                ("Full", True, True),
+                ("wo_radial_clean", False, True),
+                ("wo_striation_product", True, False),
+            )
+            for variant_name, rc, sp in variants:
+                with self.subTest(variant=variant_name):
+                    ckpt_path = root / f"SCM_{variant_name}.pt"
+                    _train_and_save_bridge_ckpt(
+                        ckpt_path,
+                        method="SCM",
+                        train_h5=train_h5,
+                        dataset_name=str(ds_dir),
+                        use_radial_clean=rc,
+                        use_striation_product=sp,
+                        use_hybrid_ld_readout=True,
+                        use_batch_renorm=True,
+                    )
+
+                    # Explicit non-sorted --query-indices preserves caller order
+                    explicit_dir = root / f"out_explicit_{variant_name}"
+                    explicit_npz = explicit_dir / "factors_explicit.npz"
+                    explicit_json = explicit_dir / "factors_explicit.json"
+                    exit_code = diagnose_main(
+                        [
+                            "diagnose-one",
+                            "--checkpoint",
+                            str(ckpt_path),
+                            "--output-dir",
+                            str(explicit_dir),
+                            "--save-factor-logits",
+                            str(explicit_npz),
+                            "--save-factor-logits-json",
+                            str(explicit_json),
+                            "--query-indices",
+                            "9",
+                            "2",
+                            "5",
+                            "--batch-size",
+                            "4",
+                            "--device",
+                            "cpu",
+                        ]
+                    )
+                    self.assertEqual(exit_code, 0)
+                    self.assertTrue(explicit_npz.is_file())
+                    self.assertTrue(explicit_json.is_file())
+
+                    with np.load(explicit_npz) as npz:
+                        self.assertEqual(set(npz.files), expected_keys)
+                        np.testing.assert_array_equal(npz["query_indices"], np.array([9, 2, 5], dtype=np.int64))
+                        self.assertEqual(npz["query_indices"].dtype, np.int64)
+                        self.assertEqual(npz["query_segment_idx"].dtype, np.int64)
+                        self.assertEqual(npz["support_ids"].dtype, np.int64)
+                        self.assertEqual(npz["support_segment_idx"].dtype, np.int64)
+                        for mat_key in ("dir_logits", "rad_penalty", "str_logits_contrib", "total_logits", "weights"):
+                            self.assertEqual(npz[mat_key].shape, (3, 14))
+                            self.assertEqual(npz[mat_key].dtype, np.float64)
+                        self.assertEqual(bool(npz["use_radial_clean"]), rc)
+                        self.assertEqual(bool(npz["use_striation_product"]), sp)
+                        if not rc:
+                            np.testing.assert_array_equal(npz["rad_penalty"], np.zeros((3, 14), dtype=np.float64))
+                        if not sp:
+                            np.testing.assert_array_equal(npz["str_logits_contrib"], np.zeros((3, 14), dtype=np.float64))
+
+                        recon = npz["dir_logits"] - npz["rad_penalty"] + npz["str_logits_contrib"]
+                        np.testing.assert_allclose(recon, npz["total_logits"], rtol=1.0e-6, atol=1.0e-6)
+                        max_logit_mag = float(np.max(np.abs(npz["total_logits"])))
+                        self.assertLessEqual(
+                            float(npz["factor_reconstruction_max_abs_diff"]),
+                            1.0e-6 + 1.0e-6 * max_logit_mag,
+                        )
+                        self.assertLessEqual(float(npz["softmax_weights_max_abs_diff"]), 1.0e-6)
+                        self.assertLessEqual(float(npz["parity_max_abs_diff"]), 1.0e-6)
+                        np.testing.assert_allclose(npz["weights"].sum(axis=1), np.ones(3), atol=1.0e-6)
+                        np.testing.assert_allclose(
+                            npz["query_target_km"],
+                            test_ranges[[9, 2, 5]].astype(np.float64),
+                            atol=1.0e-6,
+                        )
+
+                    meta = json.loads(explicit_json.read_text(encoding="utf-8"))
+                    self.assertEqual(meta["variant"], variant_name)
+                    self.assertEqual(meta["query_selection_mode"], "explicit")
+                    self.assertEqual(meta["query_indices"], [9, 2, 5])
+                    self.assertEqual(meta["n_support"], 14)
+                    self.assertEqual(meta["n_selected_queries"], 3)
+                    self.assertEqual(len(meta["selected_queries"]), 3)
+                    self.assertLessEqual(
+                        meta["factor_reconstruction_max_abs_diff"],
+                        1.0e-6 + 1.0e-6 * max_logit_mag,
+                    )
+                    self.assertLessEqual(meta["factor_reconstruction_f32_max_abs_diff"], 1.0e-6)
+                    self.assertLessEqual(meta["softmax_weights_max_abs_diff"], 1.0e-6)
+                    self.assertLessEqual(meta["parity_max_abs_diff"], 1.0e-6)
+
+            # Auto-selected queries (no --query-indices) span near/mid/far with K=5
+            full_ckpt = root / "SCM_Full.pt"
+            auto_npz = root / "out_auto" / "factors_auto.npz"
+            auto_json = root / "out_auto" / "factors_auto.json"
+            exit_code = diagnose_main(
+                [
+                    "diagnose-one",
+                    "--checkpoint",
+                    str(full_ckpt),
+                    "--save-factor-logits",
+                    str(auto_npz),
+                    "--save-factor-logits-json",
+                    str(auto_json),
+                    "--batch-size",
+                    "5",
+                    "--device",
+                    "cpu",
+                ]
+            )
+            self.assertEqual(exit_code, 0)
+            with np.load(auto_npz) as npz:
+                self.assertEqual(npz["query_indices"].shape, (5,))
+                self.assertEqual(len(set(npz["query_indices"].tolist())), 5)
+                self.assertEqual(npz["total_logits"].shape, (5, 14))
+                auto_max_logit_mag = float(np.max(np.abs(npz["total_logits"])))
+                self.assertLessEqual(
+                    float(npz["factor_reconstruction_max_abs_diff"]),
+                    1.0e-6 + 1.0e-6 * auto_max_logit_mag,
+                )
+                self.assertLessEqual(float(npz["softmax_weights_max_abs_diff"]), 1.0e-6)
+                self.assertLessEqual(float(npz["parity_max_abs_diff"]), 1.0e-6)
+            auto_meta = json.loads(auto_json.read_text(encoding="utf-8"))
+            self.assertEqual(auto_meta["query_selection_mode"], "auto_quantiles")
+            zones = {q["range_zone"] for q in auto_meta["selected_queries"]}
+            self.assertEqual(zones, {"near", "mid", "far"})
+
+            # Validation errors: --query-indices or --save-factor-logits-json without --save-factor-logits
+            with self.assertRaisesRegex(ValueError, "--query-indices requires --save-factor-logits"):
+                diagnose_main(
+                    [
+                        "diagnose-one",
+                        "--checkpoint",
+                        str(full_ckpt),
+                        "--query-indices",
+                        "0",
+                        "1",
+                        "--device",
+                        "cpu",
+                    ]
+                )
+            with self.assertRaisesRegex(ValueError, "--save-factor-logits-json requires --save-factor-logits"):
+                diagnose_main(
+                    [
+                        "diagnose-one",
+                        "--checkpoint",
+                        str(full_ckpt),
+                        "--save-factor-logits-json",
+                        str(root / "orphan.json"),
+                        "--device",
+                        "cpu",
+                    ]
+                )
+            # Out-of-range and duplicate --query-indices
+            for bad_args, pattern in (
+                (["-1"], "non-negative|out of range"),
+                (["12"], "out of range"),
+                (["2", "5", "2"], "Duplicate index"),
+            ):
+                with self.subTest(bad_args=bad_args):
+                    with self.assertRaisesRegex(ValueError, pattern):
+                        diagnose_main(
+                            [
+                                "diagnose-one",
+                                "--checkpoint",
+                                str(full_ckpt),
+                                "--save-factor-logits",
+                                str(root / "bad.npz"),
+                                "--query-indices",
+                                *bad_args,
+                                "--device",
+                                "cpu",
+                            ]
+                        )
+            with self.assertRaisesRegex(ValueError, "non-empty"):
+                diagnose_checkpoint(
+                    full_ckpt,
+                    return_factor_logits=True,
+                    factor_query_indices=[],
+                    device="cpu",
+                )
+            with self.assertRaisesRegex(ValueError, "return_factor_logits=True"):
+                diagnose_checkpoint(
+                    full_ckpt,
+                    return_factor_logits=False,
+                    factor_query_indices=[0],
+                    device="cpu",
+                )
+
+    def test_representative_query_selection_edge_cases_and_consistency_guards(self) -> None:
+        # Small test set (n < 5) deduplicates cleanly
+        small = np.array([2.0, 0.8, 1.4], dtype=np.float64)
+        sel_small = _select_representative_query_indices(small)
+        self.assertEqual(sel_small, [1, 2, 0])
+
+        # Skewed test set (18 near, 1 mid, 1 far) still represents all three zones
+        skewed = np.concatenate(
+            [
+                np.linspace(0.55, 1.10, 18, dtype=np.float64),
+                np.array([1.40, 2.05], dtype=np.float64),
+            ]
+        )
+        sel_skewed = _select_representative_query_indices(skewed)
+        self.assertEqual(len(sel_skewed), 5)
+        self.assertEqual(len(set(sel_skewed)), 5)
+        self.assertIn(18, sel_skewed)  # mid sample included
+        self.assertIn(19, sel_skewed)  # far sample included
+
+        # Consistency guard raises RuntimeError on factor mismatch or softmax mismatch
+        dir_l = np.array([[2.0, 1.0, 0.5]], dtype=np.float64)
+        rad_p = np.array([[0.1, 0.2, 0.3]], dtype=np.float64)
+        str_c = np.array([[0.4, -0.1, 0.2]], dtype=np.float64)
+        tot_l = dir_l - rad_p + str_c
+        shifted = tot_l - np.max(tot_l, axis=1, keepdims=True)
+        w_ok = np.exp(shifted) / np.sum(np.exp(shifted), axis=1, keepdims=True)
+
+        d64, d32, sw = _verify_factor_logits_consistency(dir_l, rad_p, str_c, tot_l, w_ok)
+        self.assertLessEqual(d64, 1.0e-6)
+        self.assertLessEqual(d32, 1.0e-6)
+        self.assertLessEqual(sw, 1.0e-6)
+
+        with self.assertRaisesRegex(RuntimeError, "reconstruction check failed"):
+            _verify_factor_logits_consistency(dir_l, rad_p, str_c, tot_l + 1.0e-3, w_ok)
+        with self.assertRaisesRegex(RuntimeError, "softmax weight parity check failed"):
+            _verify_factor_logits_consistency(dir_l, rad_p, str_c, tot_l, w_ok + 1.0e-3)
 
 
 if __name__ == "__main__":

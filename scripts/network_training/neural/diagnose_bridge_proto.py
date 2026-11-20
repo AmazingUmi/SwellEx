@@ -7,8 +7,9 @@ modifying `complex_bridge_proto_net.py` or mutating checkpoint state, and
 verifies `torch.allclose(pred_norm, model(x), atol=1e-6)` on every batch.
 
 Supports:
-- `diagnose-one`: single-checkpoint per-sample CSV, summary JSON, and optional
-  compressed attention-weight `.npz` export.
+- `diagnose-one`: single-checkpoint per-sample CSV, summary JSON, optional
+  compressed attention-weight `.npz` export, and optional per-support
+  factor-logit `.npz`/JSON export (`--save-factor-logits`).
 - `diagnose-manifest`: cohort batch inference over `ledger.json` or custom
   manifest files, producing run-level summaries and the five Task 8.4
   mechanistic analysis tables:
@@ -828,7 +829,11 @@ def decompose_bridge_proto_batch(
     support_ids: np.ndarray,
     support_segment_idx: np.ndarray,
     support_window_center_s: np.ndarray,
-) -> tuple[dict[str, np.ndarray], np.ndarray, float]:
+    return_factor_tensors: bool = False,
+) -> (
+    tuple[dict[str, np.ndarray], np.ndarray, float]
+    | tuple[dict[str, np.ndarray], np.ndarray, float, dict[str, Any]]
+):
     """Replicate ComplexBridgeProtoNet eval() forward step-by-step and verify exact parity."""
     if model.training:
         raise RuntimeError("Model must be in eval() mode for pure-inference diagnostics.")
@@ -1060,12 +1065,14 @@ def decompose_bridge_proto_batch(
     logits_np = logits.detach().cpu().numpy().astype(np.float64)
     dir_logit_top1 = dir_logits_np[row_idx, top1_pos]
     total_logit_top1 = logits_np[row_idx, top1_pos]
+    str_logits_np: np.ndarray | None = None
     if str_logits_contrib is not None:
         str_logits_np = str_logits_contrib.detach().cpu().numpy().astype(np.float64)
         str_logit_top1 = str_logits_np[row_idx, top1_pos]
     else:
         str_logit_top1 = np.full(b, np.nan, dtype=np.float64)
 
+    rad_pen_np: np.ndarray | None = None
     if rad_penalty is not None and e_q is not None and s_e is not None:
         rad_pen_np = rad_penalty.detach().cpu().numpy().astype(np.float64)
         e_q_np = e_q.detach().cpu().numpy().reshape(-1).astype(np.float64)
@@ -1181,7 +1188,142 @@ def decompose_bridge_proto_batch(
         "str_nw_abs_err_km": str_nw_abs_err,
         "blend_gain_km": proto_abs_err - abs_err,
     }
-    return arrays, w_np.astype(np.float32), parity_diff
+    if not return_factor_tensors:
+        return arrays, w_np.astype(np.float32), parity_diff
+    factor_dict: dict[str, Any] = {
+        "dir_logits": dir_logits_np,
+        "rad_penalty": rad_pen_np if rad_pen_np is not None else np.zeros_like(dir_logits_np),
+        "str_logits_contrib": (
+            str_logits_np if str_logits_np is not None else np.zeros_like(dir_logits_np)
+        ),
+        "total_logits": logits_np,
+        "weights": w_np,
+        "has_radial_clean": bool(model.use_radial_clean),
+        "has_striation_product": bool(model.use_striation_product),
+    }
+    return arrays, w_np.astype(np.float32), parity_diff, factor_dict
+
+
+def _validate_factor_query_indices(
+    query_indices: Sequence[int],
+    n_test: int | None = None,
+) -> list[int]:
+    if len(query_indices) == 0:
+        raise ValueError("factor_query_indices must be non-empty.")
+    validated: list[int] = []
+    seen: set[int] = set()
+    for raw_idx in query_indices:
+        if isinstance(raw_idx, bool) or not isinstance(raw_idx, (int, np.integer)):
+            raise ValueError(f"factor_query_indices must contain integers, got {raw_idx!r}.")
+        idx = int(raw_idx)
+        if idx < 0:
+            raise ValueError(
+                f"factor_query_indices entry {idx} must be non-negative."
+                if n_test is None
+                else f"factor_query_indices entry {idx} out of range [0, {n_test})."
+            )
+        if n_test is not None and idx >= n_test:
+            raise ValueError(f"factor_query_indices entry {idx} out of range [0, {n_test}).")
+        if idx in seen:
+            raise ValueError(f"Duplicate index {idx} in factor_query_indices.")
+        seen.add(idx)
+        validated.append(idx)
+    return validated
+
+
+def _select_representative_query_indices(
+    target_km: np.ndarray,
+    *,
+    quantiles: Sequence[float] = (0.05, 0.25, 0.50, 0.75, 0.95),
+) -> list[int]:
+    n_test = int(target_km.shape[0])
+    if n_test <= 0:
+        raise ValueError("Cannot select representative queries from an empty test set.")
+    order = sorted(range(n_test), key=lambda i: (float(target_km[i]), i))
+    selected: list[int] = []
+    seen: set[int] = set()
+    for q in quantiles:
+        pos = int(round(float(q) * (n_test - 1)))
+        pos = max(0, min(n_test - 1, pos))
+        idx = order[pos]
+        if idx not in seen:
+            seen.add(idx)
+            selected.append(idx)
+
+    zone_buckets: dict[str, list[int]] = {z: [] for z in RANGE_ZONES}
+    for idx in order:
+        zone_buckets[_assign_range_zone(float(target_km[idx]))].append(idx)
+
+    for z_name in RANGE_ZONES:
+        bucket = zone_buckets[z_name]
+        if not bucket:
+            continue
+        if any(_assign_range_zone(float(target_km[i])) == z_name for i in selected):
+            continue
+        cand = bucket[len(bucket) // 2]
+        if len(selected) < len(quantiles):
+            selected.append(cand)
+            seen.add(cand)
+            continue
+        zone_counts: dict[str, int] = defaultdict(int)
+        for i in selected:
+            zone_counts[_assign_range_zone(float(target_km[i]))] += 1
+        replaceable = [
+            pos_i
+            for pos_i, i in enumerate(selected)
+            if zone_counts[_assign_range_zone(float(target_km[i]))] >= 2
+        ]
+        if replaceable:
+            cand_km = float(target_km[cand])
+            replace_pos = min(
+                replaceable,
+                key=lambda pos_i: (
+                    -zone_counts[_assign_range_zone(float(target_km[selected[pos_i]]))],
+                    abs(float(target_km[selected[pos_i]]) - cand_km),
+                    pos_i,
+                ),
+            )
+            seen.discard(selected[replace_pos])
+            selected[replace_pos] = cand
+            seen.add(cand)
+
+    selected.sort(key=lambda i: (float(target_km[i]), i))
+    return selected
+
+
+def _verify_factor_logits_consistency(
+    dir_logits: np.ndarray,
+    rad_penalty: np.ndarray,
+    str_logits_contrib: np.ndarray,
+    total_logits: np.ndarray,
+    weights: np.ndarray,
+) -> tuple[float, float, float]:
+    recon_f64 = dir_logits - rad_penalty + str_logits_contrib
+    recon_diff_f64 = float(np.max(np.abs(recon_f64 - total_logits)))
+    recon_f32 = (
+        dir_logits.astype(np.float32) - rad_penalty.astype(np.float32)
+    ) + str_logits_contrib.astype(np.float32)
+    recon_diff_f32 = float(np.max(np.abs(recon_f32 - total_logits.astype(np.float32))))
+    if (
+        not np.isfinite(recon_diff_f64)
+        or not np.isfinite(recon_diff_f32)
+        or recon_diff_f32 > 1.0e-6
+        or not np.allclose(recon_f64, total_logits, rtol=1.0e-6, atol=1.0e-6)
+    ):
+        raise RuntimeError(
+            "Factor logit reconstruction check failed: "
+            f"f64_max_abs_diff={recon_diff_f64:.3e}, f32_max_abs_diff={recon_diff_f32:.3e}"
+        )
+
+    shifted = total_logits - np.max(total_logits, axis=1, keepdims=True)
+    exp_shifted = np.exp(shifted)
+    softmax_from_total = exp_shifted / np.sum(exp_shifted, axis=1, keepdims=True)
+    softmax_diff = float(np.max(np.abs(softmax_from_total - weights)))
+    if not np.isfinite(softmax_diff) or softmax_diff > 1.0e-6:
+        raise RuntimeError(
+            f"Factor softmax weight parity check failed: max_abs_diff={softmax_diff:.3e} > 1e-6"
+        )
+    return recon_diff_f64, recon_diff_f32, softmax_diff
 
 
 def _summarize_metric_arrays(
@@ -1248,10 +1390,19 @@ def diagnose_checkpoint(
     batch_size: int = 64,
     device: str | torch.device = "cpu",
     return_weights: bool = False,
+    return_factor_logits: bool = False,
+    factor_query_indices: Sequence[int] | None = None,
 ) -> dict[str, Any]:
     """Run read-only pure-inference decomposition for a single checkpoint."""
     if batch_size <= 0:
         raise ValueError(f"batch_size must be positive, got {batch_size}.")
+    if factor_query_indices is not None and not return_factor_logits:
+        raise ValueError("factor_query_indices requires return_factor_logits=True.")
+    validated_query_indices: list[int] | None = (
+        _validate_factor_query_indices(factor_query_indices)
+        if factor_query_indices is not None
+        else None
+    )
     loaded = load_bridge_proto_checkpoint(checkpoint_path, device=device)
     aligned = load_and_validate_datasets(
         loaded,
@@ -1261,6 +1412,11 @@ def diagnose_checkpoint(
         h5_roots=h5_roots,
     )
     try:
+        if validated_query_indices is not None:
+            validated_query_indices = _validate_factor_query_indices(
+                validated_query_indices,
+                n_test=len(aligned.test_dataset),
+            )
         loader = DataLoader(
             aligned.test_dataset,
             batch_size=batch_size,
@@ -1275,6 +1431,13 @@ def diagnose_checkpoint(
 
         per_batch: list[dict[str, np.ndarray]] = []
         weight_chunks: list[np.ndarray] = []
+        factor_chunks: dict[str, list[np.ndarray]] = {
+            "dir_logits": [],
+            "rad_penalty": [],
+            "str_logits_contrib": [],
+            "total_logits": [],
+            "weights": [],
+        }
         max_parity_diff = 0.0
         offset = 0
 
@@ -1282,18 +1445,36 @@ def diagnose_checkpoint(
             bs = int(batch_y.shape[0])
             batch_x_dev = move_model_input(batch_x, torch_device)
             batch_y_dev = batch_y.to(torch_device)
-            arrays, w_chunk, p_diff = decompose_bridge_proto_batch(
-                loaded.model,
-                batch_x_dev,
-                y_mean_km=y_mean,
-                y_std_km=y_std,
-                target_km=batch_y_dev,
-                query_segment_idx=test_segs[offset : offset + bs],
-                query_window_center_s=test_times[offset : offset + bs],
-                support_ids=aligned.support_ids,
-                support_segment_idx=aligned.support_segment_idx,
-                support_window_center_s=aligned.support_window_center_s,
-            )
+            if return_factor_logits:
+                batch_out = decompose_bridge_proto_batch(
+                    loaded.model,
+                    batch_x_dev,
+                    y_mean_km=y_mean,
+                    y_std_km=y_std,
+                    target_km=batch_y_dev,
+                    query_segment_idx=test_segs[offset : offset + bs],
+                    query_window_center_s=test_times[offset : offset + bs],
+                    support_ids=aligned.support_ids,
+                    support_segment_idx=aligned.support_segment_idx,
+                    support_window_center_s=aligned.support_window_center_s,
+                    return_factor_tensors=True,
+                )
+                arrays, w_chunk, p_diff, f_dict = batch_out  # type: ignore[misc]
+                for fkey in factor_chunks:
+                    factor_chunks[fkey].append(f_dict[fkey])
+            else:
+                arrays, w_chunk, p_diff = decompose_bridge_proto_batch(
+                    loaded.model,
+                    batch_x_dev,
+                    y_mean_km=y_mean,
+                    y_std_km=y_std,
+                    target_km=batch_y_dev,
+                    query_segment_idx=test_segs[offset : offset + bs],
+                    query_window_center_s=test_times[offset : offset + bs],
+                    support_ids=aligned.support_ids,
+                    support_segment_idx=aligned.support_segment_idx,
+                    support_window_center_s=aligned.support_window_center_s,
+                )
             max_parity_diff = max(max_parity_diff, p_diff)
             per_batch.append(arrays)
             if return_weights:
@@ -1402,6 +1583,100 @@ def diagnose_checkpoint(
             if aligned.support_radial_e is not None:
                 payload["support_radial_e"] = aligned.support_radial_e.astype(np.float32)
             result["weights_payload"] = payload
+        if return_factor_logits:
+            sel_indices = (
+                validated_query_indices
+                if validated_query_indices is not None
+                else _select_representative_query_indices(merged["target_km"])
+            )
+            sel_idx_arr = np.asarray(sel_indices, dtype=np.int64)
+            dir_sel = np.concatenate(factor_chunks["dir_logits"], axis=0)[sel_idx_arr].astype(np.float64)
+            rad_sel = np.concatenate(factor_chunks["rad_penalty"], axis=0)[sel_idx_arr].astype(np.float64)
+            str_sel = np.concatenate(factor_chunks["str_logits_contrib"], axis=0)[sel_idx_arr].astype(np.float64)
+            total_sel = np.concatenate(factor_chunks["total_logits"], axis=0)[sel_idx_arr].astype(np.float64)
+            weights_sel = np.concatenate(factor_chunks["weights"], axis=0)[sel_idx_arr].astype(np.float64)
+
+            (
+                recon_diff_f64,
+                recon_diff_f32,
+                softmax_diff,
+            ) = _verify_factor_logits_consistency(
+                dir_sel,
+                rad_sel,
+                str_sel,
+                total_sel,
+                weights_sel,
+            )
+
+            factor_logits_payload: dict[str, Any] = {
+                "query_indices": sel_idx_arr,
+                "query_target_km": merged["target_km"][sel_idx_arr].astype(np.float64),
+                "query_pred_km": merged["pred_km"][sel_idx_arr].astype(np.float64),
+                "query_abs_err_km": merged["abs_err_km"][sel_idx_arr].astype(np.float64),
+                "query_y_nw_km": merged["y_nw_km"][sel_idx_arr].astype(np.float64),
+                "query_y_proto_km": merged["y_proto_km"][sel_idx_arr].astype(np.float64),
+                "query_y_ld_km": merged["y_ld_km"][sel_idx_arr].astype(np.float64),
+                "query_w_ld": merged["w_ld"][sel_idx_arr].astype(np.float64),
+                "query_psi": merged["psi"][sel_idx_arr].astype(np.float64),
+                "query_gamma_rad": merged["gamma_rad"][sel_idx_arr].astype(np.float64),
+                "query_segment_idx": test_segs[sel_idx_arr].astype(np.int64),
+                "query_window_center_s": test_times[sel_idx_arr].astype(np.float64),
+                "support_ids": aligned.support_ids.astype(np.int64),
+                "support_range_km": aligned.support_y_km.astype(np.float64),
+                "support_segment_idx": aligned.support_segment_idx.astype(np.int64),
+                "support_window_center_s": aligned.support_window_center_s.astype(np.float64),
+                "dir_logits": dir_sel,
+                "rad_penalty": rad_sel,
+                "str_logits_contrib": str_sel,
+                "total_logits": total_sel,
+                "weights": weights_sel,
+                "use_radial_clean": np.bool_(bool(loaded.model.use_radial_clean)),
+                "use_striation_product": np.bool_(bool(loaded.model.use_striation_product)),
+                "factor_reconstruction_max_abs_diff": np.float64(recon_diff_f64),
+                "softmax_weights_max_abs_diff": np.float64(softmax_diff),
+                "parity_max_abs_diff": np.float64(max_parity_diff),
+            }
+            factor_logits_summary: dict[str, Any] = {
+                "checkpoint_path": str(loaded.checkpoint_path),
+                "method": loaded.method,
+                "model_name": loaded.model_name,
+                "variant": loaded.variant,
+                "seed": int(loaded.checkpoint.get("seed", -1)),
+                "train_subsample_stride": int(loaded.checkpoint.get("train_subsample_stride", 1)),
+                "n_test_samples": n_test,
+                "n_support": int(aligned.support_ids.shape[0]),
+                "n_selected_queries": int(len(sel_indices)),
+                "query_selection_mode": (
+                    "explicit" if factor_query_indices is not None else "auto_quantiles"
+                ),
+                "use_radial_clean": bool(loaded.model.use_radial_clean),
+                "use_striation_product": bool(loaded.model.use_striation_product),
+                "query_indices": [int(i) for i in sel_indices],
+                "selected_queries": [
+                    {
+                        "query_idx": int(i),
+                        "target_km": float(merged["target_km"][i]),
+                        "pred_km": float(merged["pred_km"][i]),
+                        "abs_err_km": float(merged["abs_err_km"][i]),
+                        "range_zone": str(range_zones[i]),
+                        "source_segment_idx": int(test_segs[i]),
+                        "window_center_s": float(test_times[i]),
+                        "y_nw_km": float(merged["y_nw_km"][i]),
+                        "y_proto_km": float(merged["y_proto_km"][i]),
+                        "y_ld_km": float(merged["y_ld_km"][i]),
+                        "w_ld": float(merged["w_ld"][i]),
+                        "psi": float(merged["psi"][i]),
+                        "gamma_rad": float(merged["gamma_rad"][i]),
+                    }
+                    for i in sel_indices
+                ],
+                "factor_reconstruction_max_abs_diff": float(recon_diff_f64),
+                "factor_reconstruction_f32_max_abs_diff": float(recon_diff_f32),
+                "softmax_weights_max_abs_diff": float(softmax_diff),
+                "parity_max_abs_diff": float(max_parity_diff),
+            }
+            result["factor_logits_payload"] = factor_logits_payload
+            result["factor_logits_summary"] = factor_logits_summary
         return result
     finally:
         aligned.train_dataset.close()
@@ -2470,6 +2745,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_one.add_argument("--output-csv", type=Path, default=None)
     p_one.add_argument("--output-json", type=Path, default=None)
     p_one.add_argument("--save-weights-npz", type=Path, default=None)
+    p_one.add_argument("--save-factor-logits", type=Path, default=None)
+    p_one.add_argument("--save-factor-logits-json", type=Path, default=None)
+    p_one.add_argument("--query-indices", type=int, nargs="+", default=None)
     p_one.add_argument("--batch-size", type=int, default=64)
     p_one.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
 
@@ -2509,7 +2787,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "diagnose-one":
+        if args.query_indices is not None and args.save_factor_logits is None:
+            raise ValueError("--query-indices requires --save-factor-logits")
+        if args.save_factor_logits_json is not None and args.save_factor_logits is None:
+            raise ValueError("--save-factor-logits-json requires --save-factor-logits")
         want_weights = args.save_weights_npz is not None
+        want_factor_logits = args.save_factor_logits is not None
         res = diagnose_checkpoint(
             args.checkpoint,
             test_h5=args.test_h5,
@@ -2519,6 +2802,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             batch_size=args.batch_size,
             device=args.device,
             return_weights=want_weights,
+            return_factor_logits=want_factor_logits,
+            factor_query_indices=args.query_indices,
         )
         csv_path = args.output_csv
         json_path = args.output_json
@@ -2534,6 +2819,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             write_strict_json(json_path, res["summary"])
         if args.save_weights_npz is not None:
             write_weights_npz(args.save_weights_npz, res["weights_payload"])
+        if args.save_factor_logits is not None:
+            write_weights_npz(args.save_factor_logits, res["factor_logits_payload"])
+        if args.save_factor_logits_json is not None:
+            write_strict_json(args.save_factor_logits_json, res["factor_logits_summary"])
         summary = res["summary"]
         print(
             f"Diagnosed {summary['model_name']} ({summary['variant']}, N={summary['n_test_samples']}) | "
