@@ -87,7 +87,7 @@
 32. **[32]** Park, Y. (2025). Physics-informed machine learning for matched field source-range estimation. *JASA*, 158(6), 4623–4636.
 33. **[33]** Yao, Q., Zhao, Z., Lu, J., & Liu, Y. (2026). Range estimation of low-frequency underwater acoustic target based on deep learning architecture with data augmentation. *Frontiers in Marine Science*, 13, 1943631.
 34. **[34]** Yan, Z., Zhang, X., Luo, Z., Shen, T., Li, X., Tang, J., & Li, Z. (2026). Fusing line spectrum enhancement, physics-informed features, and data-driven models: Underwater weak acoustic source ranging using deep learning. *JASA*, 160(2), 1314–1327. *(实测为 24 元阵浅海弱声源海试，非 SWellEx-96)*
-35. **[35]** Zhao, J., Qin, Z., Ma, B., Lan, W., & Pang, S. (2026). MTCL-Net: A multi-task contrastive learning network for underwater acoustic source ranging. *Remote Sensing*, 18(9), 1343. *(新 `MTCL_Paper` 核心参照；旧 `mtcl_Net` 距离核KL不是原文Siamese margin目标)*
+35. **[35]** Zhao, J., Qin, Z., Ma, B., Lan, W., Liu, B., & Pang, S. (2026). MTCL-Net: A multi-task contrastive learning network for underwater acoustic source ranging. *Remote Sensing*, 18(9), 1343. *(新 `MTCL_Paper` 核心参照；旧 `mtcl_Net` 距离核KL不是原文Siamese margin目标)*
 
 ---
 
