@@ -51,6 +51,6 @@
 ### 2.3 未附本地 PDF 的补充参照（出版物受限或经典统计文献）
 
 - **ADCRN** (`[27]`): Yang, L., Wu, Z., Jiang, L., & Duan, Y. (2025). Underwater source localization via active deep complex residual network in a shallow-water waveguide. *JASA*, 158(4), 3017–3035. DOI: `10.1121/10.0039579`
-- **LSE + Transformer** (`[34]`): Yan, Z., Zhang, X., Luo, Z., Shen, T., Li, X., Tang, J., & Li, Z. (2026). Fusing line spectrum enhancement, physics-informed features, and data-driven models: Underwater weak acoustic source ranging using deep learning. *JASA*, 160(2), 1314–1327. DOI: `10.1121/10.0044566`
+- **LSE + Transformer** (`[34]`): Yan, Z., Zhang, X., Luo, Z., Shen, T., Li, X., Tang, J., & Li, Z. (2026). Fusing line spectrum enhancement, physics-informed features, and data-driven models: Underwater weak acoustic source ranging using deep learning. *JASA*, 160(2), 1314–1327. DOI: `10.1121/10.0044574`
 - **无模型声场差分** (`[11]`): Rakotonarivo, S. T., & Kuperman, W. A. (2012). Model-independent range localization of a moving source in shallow water. *JASA*, 132(4), 2218–2223.
 - **Nadaraya–Watson 核平滑回归**: Nadaraya, E. A. (1964), *Theory of Probability & Its Applications*, 9(1), 141–142; Watson, G. S. (1964), *Sankhyā*, Series A, 26(4), 359–372.
