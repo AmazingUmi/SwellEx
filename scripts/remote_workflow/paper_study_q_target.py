@@ -1,6 +1,7 @@
 """Run one native Q target case using its pinned data and source lineage."""
 from __future__ import annotations
 
+from bisect import bisect_left
 import copy
 import hashlib
 import math
@@ -8,7 +9,10 @@ from pathlib import Path
 import re
 import shutil
 
-from scripts.data_processing.native_q_contract import DATA_SCHEMA, Q_CONTRACTS, STUDY
+from scripts.data_processing.native_q_contract import (
+    DATA_SCHEMA, MODEL_SECONDS, Q_CONTRACTS, STUDY, SUPPORTED_SUBSAMPLE_STRIDES,
+    compact_int_sha256, subsample_chronological_rows,
+)
 from scripts.remote_workflow.paper_study import (
     _LD2022_MODEL, _MTCL2026_MODEL, artifact_record, sha256_file,
 )
@@ -164,9 +168,57 @@ class NativeQTargetWorker(PaperStudyWorker):
             _verified_rows(fit_path, {"train": self.fit["train_rows"], "validation": self.fit["validation_rows"]},
                            self.proofs)
             self.warm = self.load_source()
+        stride = self.case.get("train_subsample_stride", 1)
+        if type(stride) is not int or stride not in SUPPORTED_SUBSAMPLE_STRIDES:
+            raise ValueError(f"Invalid native-Q train_subsample_stride: {stride!r}")
+        full_train_rows = list(self.fit["train_rows"])
+        train_proof = self.proofs.get("train") if isinstance(self.proofs, dict) else None
+        val_proof = self.proofs.get("validation") if isinstance(self.proofs, dict) else None
+        if (not isinstance(train_proof, dict) or not isinstance(val_proof, dict)
+                or "legacy_source_segment_idx" not in train_proof or "window_center_s" not in train_proof
+                or "window_center_s" not in val_proof):
+            raise ValueError("Native-Q manifest proofs must define train/validation indices and window centers")
+        train_ids = train_proof["legacy_source_segment_idx"]
+        train_centers = train_proof["window_center_s"]
+        val_centers = val_proof["window_center_s"]
+        if len(train_ids) != len(full_train_rows) or len(train_centers) != len(full_train_rows) or len(val_centers) != val:
+            raise ValueError("Native-Q manifest proofs disagree with full train/validation counts")
+        active_train_rows = subsample_chronological_rows(full_train_rows, train_centers, train_ids, stride)
+        pos_by_row = {row: idx for idx, row in enumerate(full_train_rows)}
+        active_ids = [int(train_ids[pos_by_row[row]]) for row in active_train_rows]
+        active_centers = [float(train_centers[pos_by_row[row]]) for row in active_train_rows]
+        full_order = sorted(range(len(full_train_rows)), key=lambda i: (float(train_centers[i]), int(train_ids[i])))
+        if (not active_train_rows
+                or len(set(active_train_rows)) != len(active_train_rows)
+                or not set(active_train_rows).issubset(set(full_train_rows))
+                or any((active_centers[i], active_ids[i]) >= (active_centers[i + 1], active_ids[i + 1])
+                       for i in range(len(active_ids) - 1))
+                or active_ids[0] != int(train_ids[full_order[0]])
+                or active_ids[-1] != int(train_ids[full_order[-1]])
+                or active_centers[0] != float(train_centers[full_order[0]])
+                or active_centers[-1] != float(train_centers[full_order[-1]])):
+            raise ValueError("Native-Q active train rows failed non-empty, monotonic, or endpoint contract")
+        safety_s = max(Q_CONTRACTS[protocol][5], *MODEL_SECONDS.values())
+        val_centers_sorted = sorted(float(c) for c in val_centers)
+        for tc in active_centers:
+            pos = bisect_left(val_centers_sorted, tc)
+            if pos < len(val_centers_sorted) and abs(val_centers_sorted[pos] - tc) < safety_s - 1e-9:
+                raise ValueError("Native-Q active train window overlaps validation time support")
+            if pos > 0 and abs(tc - val_centers_sorted[pos - 1]) < safety_s - 1e-9:
+                raise ValueError("Native-Q active train window overlaps validation time support")
+        self.train_subsample_stride = stride
+        self.active_train_rows = active_train_rows
+        self.subsampling_metadata = {
+            "train_subsample_stride": stride,
+            "full_train_count": len(full_train_rows),
+            "active_train_count": len(active_train_rows),
+            "active_train_source_segment_idx": active_ids,
+            "active_train_source_segment_idx_sha256": compact_int_sha256(active_ids),
+            "active_train_window_center_s_endpoints": [active_centers[0], active_centers[-1]],
+        }
         shutil.copyfile(manifest_path, self.run / "reports/native-q-data-manifest.json")
         return {"prepared": prepared, "data_root": str(data_root), "warm_start": self.plan["data"]["warm_start"],
-                "counts": counts, "heldout_opened": False}
+                "counts": counts, "heldout_opened": False, **self.subsampling_metadata}
 
     def load_source(self):
         from scripts.network_training.neural.transfer import WarmStart
@@ -234,7 +286,8 @@ class NativeQTargetWorker(PaperStudyWorker):
             class_grid_km=self.class_grid if is_ld else None, target_head=None if is_ld else "S",
             perturbation_manifest=None, optimizer=optimizer, scheduler=scheduler, **settings,
         )
-        data = StageData(_source(self.fit), None, Partition(tuple(self.fit["train_rows"]), None),
+        active_rows = getattr(self, "active_train_rows", self.fit["train_rows"])
+        data = StageData(_source(self.fit), None, Partition(tuple(active_rows), None),
                          Partition(tuple(self.fit["validation_rows"]), None))
         return run_transfer_stage(self, "target", config, data, self.warm)
 
@@ -257,11 +310,12 @@ class NativeQTargetWorker(PaperStudyWorker):
             manifest_path = Path(prepared["path"])
             manifest_sha256 = prepared["sha256"]
         output = self.study_dir / "target"
+        stride = getattr(self, "train_subsample_stride", self.case.get("train_subsample_stride", 1))
         result = run_aca_q(
             manifest_path=manifest_path, manifest_sha256=manifest_sha256,
             protocol=self.case["protocol"], output_dir=output, device_index=self.device_index,
             seed=self.case["seed"], epochs=self.case["epochs"], run_id=self.run.name + "-target",
-            evaluate_heldout=self.formal,
+            evaluate_heldout=self.formal, train_subsample_stride=stride,
         )
         summary = verified_json(result["summary"], output / "summary.json")
         stage = verified_json(summary["stage"], output / "fit/manifest.json")
@@ -270,6 +324,12 @@ class NativeQTargetWorker(PaperStudyWorker):
                 or len(stage["history"]) != self.case["epochs"]
                 or ((result["predictions"] is not None) != self.formal)):
             raise ValueError("Native-Q ACA did not complete its fixed fitting and holdout policy")
+        sub = getattr(self, "subsampling_metadata", None)
+        if sub is not None:
+            for key in ("train_subsample_stride", "full_train_count", "active_train_count",
+                        "active_train_source_segment_idx_sha256"):
+                if summary.get(key) != sub[key]:
+                    raise ValueError(f"Native-Q ACA summary {key} disagrees with worker subsampling proof")
         shutil.copyfile(output / "fit/manifest.json", self.run / "reports/target-stage.json")
         shutil.copyfile(output / "summary.json", self.run / "reports/aca-summary.json")
         self.aca_result = summary["result"]
@@ -321,11 +381,16 @@ class NativeQTargetWorker(PaperStudyWorker):
         write_json(self.run / "reports/case.json", self.case)
         fit = self.phase("target_fit", self.fit_target)
         heldout = self.phase("heldout_delivery", lambda: self.heldout_delivery(fit)) if self.formal else None
+        sub = getattr(self, "subsampling_metadata", {})
         write_json(self.run / "reports/study-artifacts.json", {
             "status": "PASS", "case": self.case, "prerequisites": prerequisites, "target": fit, "heldout": heldout,
+            **sub,
         })
-        return {"best_epoch": fit["best_epoch"], "epochs": fit["epochs"], "heldout_evaluated": self.formal,
-                **(heldout["metrics"] if self.formal else {})}
+        metrics = {"best_epoch": fit["best_epoch"], "epochs": fit["epochs"], "heldout_evaluated": self.formal}
+        if sub:
+            metrics["train_subsample_stride"] = sub["train_subsample_stride"]
+            metrics["active_train_count"] = sub["active_train_count"]
+        return {**metrics, **(heldout["metrics"] if self.formal else {})}
 
     def copy_study_reports(self):
         self.copy_reports({"target/manifest.json": "target-stage.json",

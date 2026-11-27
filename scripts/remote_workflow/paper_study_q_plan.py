@@ -1,7 +1,7 @@
 """Fixed plans for the method-native Q extension."""
 from __future__ import annotations
 
-from scripts.data_processing.native_q_contract import Q_CONTRACTS
+from scripts.data_processing.native_q_contract import Q_CONTRACTS, SUPPORTED_SUBSAMPLE_STRIDES
 from scripts.remote_workflow.paper_study import (
     _LD2022_MODEL, _MTCL2026_FIT, artifact_record, object_fields, study_selection,
     validate_data_plan_record, validate_plan_header,
@@ -44,7 +44,18 @@ def validate_q_plan(plan: dict, common: set[str], selection: dict) -> dict:
     formal = plan["profile"] == "formal"
     if study == "nativeq-target":
         case = plan["case"]
-        object_fields(case, {"protocol", "model", "seed", "epochs"}, "native-Q target case")
+        required_case = {"protocol", "model", "seed", "epochs"}
+        allowed_case = required_case | {"train_subsample_stride"}
+        if not isinstance(case, dict) or not (required_case <= set(case) <= allowed_case):
+            raise ValueError(
+                f"native-Q target case must contain {sorted(required_case)} and optional 'train_subsample_stride'"
+            )
+        if "train_subsample_stride" in case:
+            stride = case["train_subsample_stride"]
+            if type(stride) is not int or stride not in SUPPORTED_SUBSAMPLE_STRIDES:
+                raise ValueError(
+                    f"Invalid native-Q train_subsample_stride: expected int in {SUPPORTED_SUBSAMPLE_STRIDES}"
+                )
         if (not isinstance(case["protocol"], str) or case["protocol"] not in Q_CONTRACTS
                 or type(case["seed"]) is not int or case["seed"] not in ((2026, 2027, 2028) if formal else (2026,))
                 or type(case["epochs"]) is not int or case["epochs"] != (100 if formal else 1)):

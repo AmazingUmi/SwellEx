@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "study": "nativeq-target",
+  "profile": "formal",
+  "gate": {
+    "run_id": "20261126T183140Z-base-full-SCM-ACA_Author-85a78850",
+    "report_sha256": "03f49e76f4892be39933021eec8269f41828609ac7c2b05029a1c190eba31ca4"
+  },
+  "purpose": "Topic 10 cross-density complete field method alignment on frozen Native-Q partitions. Deterministic chronological endpoint-preserving subsampling (stride in {2,4,8}), 100 target epochs with model-native frozen optimizer/batch policy, earliest-tie validation RMSE checkpoint selection, and single held-out evaluation.",
+  "data": {
+    "prepared": {
+      "run_id": "20261109T023115Z-base-full-SCM-ACA_Author+LD_Paper+MTCL_Paper-33ba4966",
+      "manifest": {
+        "path": "/mnt/SDD/project/SwellEx_validation/datasets/paper_studies/native_q/v1/manifest.json",
+        "sha256": "c80e5186cd75468115a28475e1c43ad295cc471a164801b824a27ab3f479ed22"
+      }
+    },
+    "warm_start": null
+  },
+  "case": {
+    "protocol": "Q1",
+    "model": "ACA_Author",
+    "seed": 2026,
+    "epochs": 100,
+    "train_subsample_stride": 8
+  }
+}

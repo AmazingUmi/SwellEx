@@ -13,7 +13,10 @@ import h5py
 import torch
 
 from scripts.data_processing.aca2025_contract import CARRIER_HZ
-from scripts.data_processing.native_q_contract import DATA_SCHEMA, GATE_COUNTS, Q_CONTRACTS, STUDY
+from scripts.data_processing.native_q_contract import (
+    DATA_SCHEMA, GATE_COUNTS, Q_CONTRACTS, STUDY, SUPPORTED_SUBSAMPLE_STRIDES,
+    compact_int_sha256, subsample_chronological_rows,
+)
 from scripts.network_training.common.prediction_utils import write_predictions_csv
 from scripts.network_training.neural.native_data import AcaAuthorNativeDataset
 from scripts.network_training.neural.paper_models.aca_author import AcaAuthorNet
@@ -97,10 +100,13 @@ def _predict(stage, dataset, raw_ids, model_config, device, destination):
 
 
 def run_aca_q(*, manifest_path: Path, manifest_sha256: str, protocol: str, output_dir: Path,
-              device_index: int, seed: int, epochs: int, run_id: str, evaluate_heldout: bool) -> dict:
+              device_index: int, seed: int, epochs: int, run_id: str, evaluate_heldout: bool,
+              train_subsample_stride: int = 1) -> dict:
     """Fit ACA from scratch. Engineering gates never predict final Q heldout labels."""
     if protocol not in Q_CONTRACTS or not isinstance(run_id, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]*", run_id) is None:
         raise ValueError("ACA-Q requires an explicit valid Q/run identity.")
+    if type(train_subsample_stride) is not int or train_subsample_stride not in SUPPORTED_SUBSAMPLE_STRIDES:
+        raise ValueError(f"ACA-Q requires train_subsample_stride in {SUPPORTED_SUBSAMPLE_STRIDES}.")
     if (type(device_index) is not int or device_index < 0 or not torch.cuda.is_available()
             or device_index >= torch.cuda.device_count()):
         raise RuntimeError("ACA-Q requires an explicit available CUDA device.")
@@ -122,7 +128,7 @@ def run_aca_q(*, manifest_path: Path, manifest_sha256: str, protocol: str, outpu
     try:
         proof = partition["partitions"]
         train_rows, val_rows = fit["train_rows"], fit["validation_rows"]
-        train_ids = _verify_rows(fitting, train_rows, proof["train"], counts["train"], "train")
+        _verify_rows(fitting, train_rows, proof["train"], counts["train"], "train")
         val_ids = _verify_rows(fitting, val_rows, proof["validation"], counts["validation"], "validation")
         if set(train_rows) & set(val_rows) or len(train_rows) + len(val_rows) != len(fitting):
             raise ValueError("ACA-Q fit contains duplicate, overlapping or unassigned rows.")
@@ -137,6 +143,21 @@ def run_aca_q(*, manifest_path: Path, manifest_sha256: str, protocol: str, outpu
         expected_support = sorted((c - .5, c + .5) for c in expected_centers)
         require_disjoint_intervals(sorted(train_support + val_support), expected_support,
                                    "ACA-Q fit time support overlaps heldout.")
+        active_train_rows = subsample_chronological_rows(
+            train_rows,
+            [fitting.window_center_s[row] for row in train_rows],
+            [fitting.source_segment_idx[row] for row in train_rows],
+            train_subsample_stride,
+        )
+        if not active_train_rows or not set(active_train_rows).issubset(set(train_rows)) or set(active_train_rows) & set(val_rows):
+            raise ValueError("ACA-Q subsampled training rows failed subset/disjointness contract.")
+        active_train_support = measured_intervals(fitting, active_train_rows)
+        require_disjoint_intervals(active_train_support, val_support, "ACA-Q active train windows overlap validation.")
+        active_train_ids = [fitting.source_segment_idx[row] - 1 for row in active_train_rows]
+        active_physical_ids = [raw_id + 1 for raw_id in active_train_ids]
+        active_ids_sha256 = compact_int_sha256(active_physical_ids)
+        full_train_count = len(train_rows)
+        active_train_count = len(active_train_rows)
         output.mkdir(exist_ok=False)
         identity = {
             "schema": "swellex-native-q-aca-checkpoint-v1", "pack": "base_pack", "study": STUDY,
@@ -144,9 +165,14 @@ def run_aca_q(*, manifest_path: Path, manifest_sha256: str, protocol: str, outpu
             "data_manifest_sha256": manifest_sha256, "dataset_sha256": fitting_artifact.sha256,
             "input_signature": fitting.input_signature, "native_input_signature": fitting.native_input_signature,
             "source_checkpoint": None, "model_config": asdict(model_config),
+            "train_subsample_stride": train_subsample_stride,
+            "full_train_count": full_train_count,
+            "active_train_count": active_train_count,
+            "active_train_source_segment_idx_sha256": active_ids_sha256,
         }
-        stage, stage_manifest = _fit(dataset=fitting, train_rows=train_ids, val_rows=val_ids, model_config=model_config,
-                                     identity=identity, output=output / "fit", epochs=epochs, seed=seed, device=device)
+        stage, stage_manifest = _fit(dataset=fitting, train_rows=active_train_ids, val_rows=val_ids,
+                                     model_config=model_config, identity=identity, output=output / "fit",
+                                     epochs=epochs, seed=seed, device=device)
         result = None
         if evaluate_heldout:
             testing, testing_artifact = _open_data(heldout, protocol, profile, "heldout")
@@ -172,6 +198,16 @@ def run_aca_q(*, manifest_path: Path, manifest_sha256: str, protocol: str, outpu
         "profile": profile, "run_id": run_id, "protocol": protocol, "seed": seed, "epochs": epochs,
         "data_manifest_sha256": manifest_sha256, "stage": stage_manifest,
         "heldout_evaluated": evaluate_heldout, "result": result,
+        "train_subsample_stride": train_subsample_stride,
+        "full_train_count": full_train_count,
+        "active_train_count": active_train_count,
+        "active_train_source_segment_idx_sha256": active_ids_sha256,
+        "identity": {
+            "train_subsample_stride": train_subsample_stride,
+            "full_train_count": full_train_count,
+            "active_train_count": active_train_count,
+            "active_train_source_segment_idx_sha256": active_ids_sha256,
+        },
         "scope": "Full ACA from scratch on common Q alignment; no source checkpoint",
     })
     return {"status": "PASS", "summary": _record(summary),

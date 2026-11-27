@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "study": "nativeq-target",
+  "profile": "gate",
+  "gate": null,
+  "purpose": "Topic 10 Wave 0 1-epoch Native-Q sparse subsampling engineering gate on Q4 @ 12.5% (train_subsample_stride=8, N_train=61, seed=2026, heldout_evaluated=false).",
+  "data": {
+    "prepared": {
+      "run_id": "20261109T023115Z-base-full-SCM-ACA_Author+LD_Paper+MTCL_Paper-33ba4966",
+      "manifest": {
+        "path": "/mnt/SDD/project/SwellEx_validation/datasets/paper_studies/native_q/v1/manifest.json",
+        "sha256": "c80e5186cd75468115a28475e1c43ad295cc471a164801b824a27ab3f479ed22"
+      }
+    },
+    "warm_start": null
+  },
+  "case": {
+    "protocol": "Q4",
+    "model": "ACA_Author",
+    "seed": 2026,
+    "epochs": 1,
+    "train_subsample_stride": 8
+  }
+}
