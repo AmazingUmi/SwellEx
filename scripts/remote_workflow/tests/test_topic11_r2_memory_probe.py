@@ -432,9 +432,10 @@ class SamplerThreadTests(unittest.TestCase):
             return 1_000_000 * calls["n"]
 
         sampler = mp.ProcessMemorySampler(7004, interval_ms=5, proc_root=self.root, clock_ns=exploding_clock)
-        sampler.start()
-        time.sleep(0.08)
+        with self.assertRaisesRegex(mp.MemoryProbeError, "injected clock failure"):
+            sampler.start()  # first-read barrier must reject a failed observer before launch
         rows = sampler.stop(final_read=False)
+        self.assertEqual(rows, [])
         self.assertIsNotNone(sampler.error)
         self.assertIn("RuntimeError", sampler.error)
         self.assertTrue(sampler.errors)

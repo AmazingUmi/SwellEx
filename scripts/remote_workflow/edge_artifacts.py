@@ -18,6 +18,7 @@ from __future__ import annotations
 import bisect
 import csv
 import hashlib
+import re
 import io
 import json
 import math
@@ -392,6 +393,7 @@ ARTIFACT_SCHEMAS: dict[str, dict[str, Any]] = {
     "rss_trace.csv": _csv_schema(
         (
             "t_mono_ns",
+            "read_ns",
             "pid",
             "start_ticks",
             "vm_rss_bytes",
@@ -405,6 +407,7 @@ ARTIFACT_SCHEMAS: dict[str, dict[str, Any]] = {
         monotonic_cols=("t_mono_ns",),
         finite_cols=(
             "t_mono_ns",
+            "read_ns",
             "pid",
             "start_ticks",
             "vm_rss_bytes",
@@ -414,7 +417,7 @@ ARTIFACT_SCHEMAS: dict[str, dict[str, Any]] = {
             "swap_free_bytes",
             "threads",
         ),
-        optional_empty_cols=("start_ticks", "pss_bytes", "mem_available_bytes", "swap_free_bytes", "threads"),
+        optional_empty_cols=("pss_bytes",),
         allow_empty_on_legal_skip=False,
         min_rows=1,
     ),
@@ -1393,7 +1396,12 @@ def _verify_aa(directory: Path, task: Mapping[str, Any], rows: list[dict[str, st
             if len(block["pairs"]) != 1:
                 raise ValueError(f"{name}: {label} needs exactly one A/A pair")
             pair = block["pairs"][0]
+            delta = second[metric] - first[metric]
+            if len(block["pair_abs_delta_ms"]) != 1 or len(block["pair_delta_ms"]) != 1:
+                raise ValueError(f"{name}: invalid A/A pair count")
             for value, expected in ((block["noise_bound_pct"], abs(change)),
+                                    (pair["delta_ms"], delta), (pair["abs_delta_ms"], abs(delta)),
+                                    (block["pair_delta_ms"][0], delta), (block["pair_abs_delta_ms"][0], abs(delta)),
                                     (pair["rel_pct"], change), (pair["a1_ms"], first[metric]),
                                     (pair["a2_ms"], second[metric])):
                 if not _is_close(float(value), expected, tol=1e-6):
@@ -1426,6 +1434,32 @@ def _verify_pair_telemetry(directory: Path, task: Mapping[str, Any], doc: Mappin
             or lo > b["t_begin_min_ns"] + interval_ns or hi < b["t_end_max_ns"] - interval_ns
             or lo >= b["t_end_max_ns"] or hi <= b["t_begin_min_ns"]):
         raise ValueError("B telemetry missing or not concurrent")
+
+
+def _rss_span(row: Mapping[str, str]) -> tuple[int, int]:
+    """Parse CSV clock fields without losing nanoseconds to float conversion."""
+    if any(not isinstance(row.get(k), str) or len(row[k]) > 19
+           or not row[k].isascii() or not row[k].isdecimal() for k in ("t_mono_ns", "read_ns")):
+        raise ValueError("invalid RSS read interval")
+    start, length = int(row["t_mono_ns"]), int(row["read_ns"])
+    if not 0 < start < start + length < 2**63:
+        raise ValueError("invalid RSS read interval")
+    return start, start + length
+
+
+def _rss_window(rows: Sequence[Mapping[str, str]], begin: int, end: int) -> tuple[list[int], dict[str, int]]:
+    """Independently recompute complete-read RSS values and coverage counts."""
+    if type(begin) is not int or type(end) is not int or not 0 <= begin < end:
+        raise ValueError("invalid RSS window")
+    values = []
+    partial = 0
+    for row in rows:
+        a, b = _rss_span(row)
+        if begin <= a and b <= end:
+            values.append(int(row["vm_rss_bytes"]))
+        elif a < end and b > begin:
+            partial += 1
+    return values, dict(complete=len(values), partial=partial, outside=len(rows)-partial-len(values), invalid=0)
 
 
 def recompute_pilot_task_summary(task_dir: Path | str, task: Mapping[str, Any]) -> dict[str, Any]:
@@ -1894,34 +1928,18 @@ def recompute_pilot_task_summary(task_dir: Path | str, task: Mapping[str, Any]) 
         ]
         vm_hwm_bytes = max(hwms) if hwms else None
 
-        # Determine steady window timestamps from phase_events.jsonl (or boundary_phase fallback)
+        # Only full reads count. Boundary tags can lag events by one sampling
+        # interval and must never substitute for the monotonic event timestamps.
         ev_t: dict[str, int] = {}
-        for ev in sorted(
-            (e for e in phase_events if isinstance(e, Mapping) and _parse_finite_float(e.get("t_mono_ns")) is not None),
-            key=lambda e: int(round(float(e["t_mono_ns"]))),
-        ):
-            ev_t.setdefault(str(ev.get("phase")), int(round(float(ev["t_mono_ns"]))))
-
+        for ev in phase_events:
+            ev_t.setdefault(str(ev["phase"]), ev["t_mono_ns"])
+        startup_vals: list[int] = []
         steady_vals: list[int] = []
-        if "steady_start" in ev_t:
-            t_steady = ev_t["steady_start"]
-            t_pre = ev_t.get("pre_exit")
-            steady_vals = [
-                v for t, v, _ in rss_vals_all
-                if t >= t_steady and (t_pre is None or t <= t_pre)
-            ]
-        if not steady_vals and rss_vals_all:
-            # Fallback using boundary_phase tags inside rss_trace.csv
-            in_steady_span = False
-            for _, v, bph in rss_vals_all:
-                if bph in ("steady_start", "steady", "steady_state"):
-                    in_steady_span = True
-                if in_steady_span:
-                    steady_vals.append(v)
-                if bph == "pre_exit":
-                    in_steady_span = False
-        if not steady_vals and rss_vals_all:
-            steady_vals = [v for _, v, _ in rss_vals_all]
+        if exp_kind in ("memory_startup", "empty_shell"):
+            startup_vals, startup_counts = _rss_window(rss_rows, 0, ev_t["ready_for_input"])
+            steady_vals, steady_counts = _rss_window(rss_rows, ev_t["steady_start"], ev_t["pre_exit"])
+            if not startup_vals or not steady_vals:
+                errors.append("E_SUMMARY_RAW_MISMATCH: missing complete startup or steady read")
 
         steady_rss_median_bytes = _quantile_r7(steady_vals, 0.5) if steady_vals else None
         sampled_rss_max_bytes = max((v for _, v, _ in rss_vals_all), default=None)
@@ -1930,12 +1948,45 @@ def recompute_pilot_task_summary(task_dir: Path | str, task: Mapping[str, Any]) 
             "n_rows": n_rows,
             "vm_hwm_bytes": vm_hwm_bytes,
             "sampled_rss_max_bytes": sampled_rss_max_bytes,
+            "startup_sampled_max_bytes": max(startup_vals, default=None),
+            "startup_max_is_sampling_lower_bound": True,
+            "steady_rss_p95_bytes": _quantile_r7(steady_vals, .95) if steady_vals else None,
             "steady_rss_median_bytes": steady_rss_median_bytes,
             "phases_present": sorted({str(e.get("phase")) for e in phase_events if isinstance(e, Mapping) and "phase" in e}),
         }
 
         ms_doc = _load_json_dict(ms_path)
         if ms_doc is not None:
+            if exp_kind in ("memory_startup", "empty_shell") and (tdir / "pilot_result.json").is_file():
+                analysis = ms_doc["trace_analysis"]
+                steady = analysis["steady_state"]
+                packed = ms_doc["memory_startup_row"]
+                available = [int(r["mem_available_bytes"]) for r in rss_rows]
+                for field in ("torch_cuda_allocated", "torch_cuda_reserved", "torch_cuda_allocated_peak",
+                              "torch_cuda_reserved_peak", "device_free", "trt_context_requested"):
+                    v = ms_doc["device_fields"].get(field)
+                    if ((v is not None and (type(v) is not int or v < 0))
+                            or packed[field+"_bytes"] != ("" if v is None else v)):
+                        errors.append(f"E_SUMMARY_RAW_MISMATCH: inconsistent device measurement {field}")
+                if (analysis["startup_coverage"] != startup_counts or analysis["steady_coverage"] != steady_counts
+                        or not startup_vals or not steady_vals
+                        or analysis["ok"] is not True or analysis["failures"]
+                        or analysis["mem_available_min_bytes"] != min(available)
+                        or packed["mem_available_min_bytes"] != min(available)
+                        or packed["vmhwm_final_bytes"] != vm_hwm_bytes
+                        or packed["sampled_rss_max_bytes"] != sampled_rss_max_bytes
+                        or analysis["startup_max_is_sampling_lower_bound"] is not True
+                        or analysis["startup_sampled_max_bytes"] != max(startup_vals)
+                        or analysis["sampled_rss_max_bytes"] != sampled_rss_max_bytes
+                        or analysis["vmhwm_final_bytes"] != int(rss_rows[-1]["vm_hwm_bytes"])
+                        or steady["n_samples"] != len(steady_vals)
+                        or steady["rss_median_bytes"] != steady_rss_median_bytes
+                        or steady["rss_p95_bytes"] != _quantile_r7(steady_vals, .95)
+                        or packed["peak_is_sampling_lower_bound"] != 1
+                        or packed["startup_sampled_rss_max_bytes"] != max(startup_vals)
+                        or packed["steady_rss_median_bytes"] != round(steady_rss_median_bytes)
+                        or packed["steady_rss_p95_bytes"] != round(_quantile_r7(steady_vals, .95))):
+                    errors.append("E_SUMMARY_RAW_MISMATCH: complete-read memory statistics")
             rss_sha = _sha256_file(rss_path)
             if ms_doc.get("rss_trace_sha256") and ms_doc["rss_trace_sha256"] != rss_sha:
                 errors.append("E_SUMMARY_RAW_MISMATCH: memory_startup_row.json rss_trace_sha256 mismatch")
@@ -1973,6 +2024,271 @@ def recompute_pilot_task_summary(task_dir: Path | str, task: Mapping[str, Any]) 
 # ---------------------------------------------------------------------------
 # Whole-task directory validation (all expected outputs + anti-cloning + recompute)
 # ---------------------------------------------------------------------------
+
+
+def _check_rss_process(rows: Sequence[Mapping[str, str]], pid: int, ticks: int,
+                       interval_ms: float, *, synthetic_cpu: bool = False) -> None:
+    """Check the raw clock and binding independently of the collector's summary."""
+    if not rows or type(pid) is not int or type(ticks) is not int or min(pid, ticks) <= 0:
+        raise ValueError("invalid process identity or empty trace")
+    previous = None
+    for i, row in enumerate(rows):
+        t, _ = _rss_span(row)
+        if (int(row["pid"]) != pid or int(row["start_ticks"]) != ticks
+                or row["pid_ok"] != "1" or row["proc_gone"] != "0"
+                or float(row["requested_interval_ms"]) != interval_ms
+                or (previous is not None and t <= previous)):
+            raise ValueError("invalid process binding, time or sampling interval")
+        if not synthetic_cpu:
+            if row["final_read"] != str(int(i == len(rows)-1)):
+                raise ValueError("missing or repeated terminal RSS read")
+            if previous is not None and row["final_read"] == "0":
+                if float(row["actual_interval_ms"]) != (t - previous) / 1e6:
+                    raise ValueError("RSS interval disagrees with raw clock")
+        previous = t
+
+
+def _verify_pulse_trace(tdir: Path, doc: Mapping[str, Any], task: Mapping[str, Any], cpu: bool) -> None:
+    _, trace = _load_csv_dicts(tdir / "rss_trace.csv")
+    eff = doc["effective_parameters"]
+    simulated = doc["execution_env"] == "simulation"
+    size = doc["pulse_mib"] * 1024**2
+    if len(trace) != eff["rss_n_rows"] or not trace:
+        raise ValueError("pulse RSS row count")
+    holds = [(h, r) for h in doc["durations_ms"] for r in range(doc["repeats"])]
+    if not cpu:
+        iv = eff["sample_interval_ms"]
+        if (iv != task.get("telemetry_policy", {}).get("interval_ms", iv)
+                or eff["child_exit_code"] != 0 or doc["coverage_errors"]):
+            raise ValueError("GPU sampling parameters or coverage failure")
+        _check_rss_process(trace, eff["child_pid"], eff["start_ticks"], iv)
+        previous = 0
+        for index, pulse in enumerate(doc["gpu_pulses"]):
+            if (pulse["hold_ms"], pulse["repeat_index"]) != holds[index] or pulse["size_bytes"] != size:
+                raise ValueError("GPU pulse identity")
+            before = pulse["allocated_before_bytes"]
+            observed = pulse["allocated_during_bytes"] - before
+            peak = pulse["max_allocated_during_bytes"] - before
+            if (abs(observed - size) > .05 * size or peak < observed
+                    or pulse["observed_delta_bytes"] != observed or pulse["peak_delta_bytes"] != peak
+                    or abs(pulse["allocated_after_del_bytes"] - before) > 1024**2
+                    or abs(pulse["allocated_after_release_bytes"] - before) > 1024**2):
+                raise ValueError("GPU allocator counters or release")
+            if simulated:
+                if pulse["adapter"] != "simulated_gpu":
+                    raise ValueError("wrong fixture pulse adapter")
+                continue  # offline adapter has no real device residency window
+            if (pulse["adapter"] != "torch_cuda" or pulse["device_info"]["cuda_available"] is not True
+                    or not previous < pulse["t_pre_idle_ns"] < pulse["t_alloc_ns"] < pulse["t_hold_ns"]
+                    < pulse["t_release_ns"] < pulse["t_release_done_ns"] < pulse["t_post_idle_end_ns"]):
+                raise ValueError("invalid CUDA pulse chronology or adapter")
+            previous = pulse["t_post_idle_end_ns"]
+            for start, end, duration in (("t_pre_idle_ns", "t_alloc_ns", "pre_idle_ms"),
+                                         ("t_hold_ns", "t_release_ns", "hold_ms"),
+                                         ("t_release_done_ns", "t_post_idle_end_ns", "post_idle_ms")):
+                samples, counts = _rss_window(trace, pulse[start], pulse[end])
+                if (not samples or pulse[end]-pulse[start] < pulse[duration]*1e6
+                        or doc["coverage_by_pulse"][index][start] != counts):
+                    raise ValueError(f"GPU pulse {index} incomplete {start} read coverage")
+        return
+
+    groups: dict[int, list[dict[str, str]]] = {}
+    for row in trace:
+        groups.setdefault(int(row["pid"]), []).append(row)
+    ivs = doc["candidate_intervals_ms"]
+    expected = [(iv, h, r) for iv in ivs for h, r in holds]
+    if len(groups) != len(expected) or len(doc["cpu_pulses"]) != len(expected):
+        raise ValueError("CPU pulse count or duplicate process")
+    candidates = set(ivs)
+    for p, identity in zip(doc["cpu_pulses"], expected):
+        iv, hold, _ = identity
+        if (p["interval_ms"], p["hold_ms"], p["repeat_index"]) != identity or p["expected_bytes"] != size:
+            raise ValueError("CPU pulse identity")
+        rows = groups.pop(p["pid"])
+        _check_rss_process(rows, p["pid"], p["start_ticks"], iv, synthetic_cpu=simulated)
+        if not simulated and (p["child_exit_code"] != 0 or p["final_ack"] is not True):
+            raise ValueError("CPU pulse exit confirmation")
+        t = p["event_times_ns"]
+        if not (t["interpreter_ready"] < t["pulse_alloc_begin"] < t["pulse_hold_begin"]
+                < t["pulse_release"] <= t["pulse_release_done"] < t["pre_exit"]
+                and t["pulse_release"] - t["pulse_hold_begin"] >= hold * 1e6):
+            raise ValueError("CPU pulse chronology")
+        pre, baseline_counts = _rss_window(rows, t["interpreter_ready"], t["pulse_alloc_begin"])
+        held, hold_counts = _rss_window(rows, t["pulse_hold_begin"], t["pulse_release"])
+        post, post_counts = _rss_window(rows, t["pulse_release_done"], t["pre_exit"])
+        if (len(pre) < 2 or not post or max(pre)-min(pre) > size*.05
+                or p["coverage"] != dict(baseline=baseline_counts, hold=hold_counts, post=post_counts)):
+            raise ValueError("CPU pulse blank, coverage or post-release reads")
+        base = _quantile_r7(pre, .5)
+        change = _quantile_r7(held, .5) - base if held else None
+        peak = max(held) - base if held else None
+        detected = peak is not None and peak >= .8 * size
+        if (p["detected"] is not detected or p["baseline_rss_bytes"] != base
+                or p["observed_increment_bytes"] != change or p["n_samples_in_window"] != len(held)
+                or p["peak_error_bytes"] != (peak - size if held else None)
+                or p["increment_bias_pct"] != (100.0 * (change - size) / size if held else None)):
+            raise ValueError("CPU pulse measurements do not match complete reads")
+        if hold == min(doc["durations_ms"]) and (not detected or abs(change - size) > .05 * size):
+            candidates.discard(iv)
+    if not candidates or doc["selected_interval_ms"] != max(candidates):
+        raise ValueError("CPU interval not supported by complete reads")
+
+
+def verify_resolution_block(block: Mapping[str, Any], size: int, repeats: int) -> None:
+    """Derive the probe from the raw clock reads, not the reported P95s."""
+    ticks = block["tick_samples_ns"]
+    if (len(ticks) != 201 or any(type(v) is not int or v < 0 for v in ticks)
+            or any(y < x for x, y in zip(ticks, ticks[1:]))
+            or min((y-x for x,y in zip(ticks,ticks[1:]) if y > x), default=None) != block["clock_tick_ns"]):
+        raise ValueError("invalid timing resolution tick series")
+    last = ticks[-1]
+    groups = []
+    for field in ("empty_bounds_ns", "a_bounds_ns", "b_bounds_ns"):
+        pairs = block[field]
+        if len(pairs) != repeats:
+            raise ValueError("missing resolution repetition")
+        values = []
+        for a, b in pairs:
+            if type(a) is not int or type(b) is not int or not last <= a < b:
+                raise ValueError("bad resolution boundary")
+            last = b
+            values.append((b-a)/size/1e6)
+        groups.append(values)
+    empty, left, right = groups
+    delta = [abs(x-y) for x,y in zip(left,right)]
+    for raw, key, p95 in ((empty, "empty_per_window_ms", "empty_p95_ms"),
+                          (delta, "repeat_abs_diff_ms", "repeat_abs_diff_p95_ms")):
+        if (raw != block[key] or not _is_close(block[p95], _quantile_r7(raw, .95), tol=1e-12)):
+            raise ValueError("resolution raw sample mismatch")
+
+
+def _verify_p1_execution(directory, task, result, docs):
+    """Bind worker lifecycle, the frozen protocol and the observed measurements."""
+    kind, backend = task["experiment_kind"], task["backend"]
+    effective = result["effective_parameters"]
+    warm, win = task["warmup_policy"], task["window_indices"]
+    physical = not result["fixture_mode"] and not effective["virtual_clock"]
+    if (effective["backend"] != backend or effective["config_id"] != task["config_id"]
+            or effective["loader_variant"] != task["loader"] or effective["window_start"] != win["start"]
+            or effective["warmup_windows"] != warm["windows"]
+            or effective["warmup_min_seconds"] != warm["min_seconds"]):
+        raise ValueError("P1 task parameters differ")
+    def verify_threads(info):
+        if physical and info.get("torch_num_threads") != (4 if backend == "cpu4" else 1):
+            raise ValueError("P1 effective threads")
+    if kind == "observer_aa":
+        done = docs["timing.done.json"]
+        workers = done["passes"]
+        if len(workers) != 2 or effective["observer"] != "off":
+            raise ValueError("incomplete AA")
+        seen = set()
+        for n, (worker, name) in enumerate(zip(workers, ("per_window.csv", "repeat_per_window.csv")), 1):
+            pid = worker["worker_pid"]
+            if (worker["observer"] != "off" or worker["backend"] != backend or worker["loader_variant"] != task["loader"]
+                    or pid != effective[f"a{n}_pid"] or worker["warmup_executed"] < warm["windows"]):
+                raise ValueError("AA worker mismatch")
+            if physical:
+                verify_threads(worker["precision_info"])
+                bounds = worker["warmup_bounds_ns"]
+                _, windows = _load_csv_dicts(directory / name)
+                if (type(worker["start_ticks"]) is not int or pid in seen
+                        or len(bounds) != worker["warmup_executed"] or not bounds
+                        or any(type(x) is not int or type(y) is not int or x >= y for x,y in bounds)
+                        or any(b > c for (_,b),(c,_) in zip(bounds,bounds[1:]))
+                        or bounds[-1][1] > int(windows[0]["t_begin_ns"])
+                        or bounds[-1][1]-bounds[0][0] < warm["min_seconds"]*1e9):
+                    raise ValueError("AA repeated identity or invalid warmup")
+                seen.add(pid)
+    elif kind == "timing_resolution":
+        probe = docs["timing_resolution_probe.json"]
+        if (probe["query_count"] != win["count"] or probe["timer"] != "perf_counter_ns"
+                or probe["worker_pid"] != effective["worker_pid"]):
+            raise ValueError("retrieval probe identity")
+        if not result["fixture_mode"]:
+            verify_threads(probe["precision_info"])
+            a,b = probe["warmup_span_ns"]
+            if (probe["warmup_executed"] < warm["windows"] or type(probe["start_ticks"]) is not int
+                    or probe["synchronize_cuda"] is not backend.startswith("gpu")
+                    or (physical and b-a < warm["min_seconds"]*1e9)):
+                raise ValueError("retrieval warmup or CUDA sync")
+    elif kind == "memory_startup":
+        doc = docs["memory_startup_row.json"]
+        _, preds = _load_csv_dicts(directory / "prediction_check.csv")
+        if len(preds) != win["count"] or effective["window_count"] != len(preds):
+            raise ValueError("prediction count mismatch")
+        if physical:
+            verify_threads(doc["precision_info"])
+            events = [_loads_strict_json(line) for line in (directory/"phase_events.jsonl").read_text().splitlines()]
+            events_by_phase = {e["phase"]: e for e in events}
+            times = [events_by_phase[k]["t_mono_ns"] for k in ("first_window_end", "x_warmup_start",
+                     "x_warmup_end", "steady_start", "x_active_end", "pre_exit")]
+            if (times != sorted(times) or times[2]-times[1] < warm["min_seconds"]*1e9
+                    or events_by_phase["x_warmup_end"]["detail"]["windows"] < warm["windows"]
+                    or doc["precision_info"]["process_identity"]["pid"] != doc["pid"]
+                    or doc["precision_info"]["process_identity"]["start_ticks"] != doc["start_ticks"]):
+                raise ValueError("cold output must precede warmup and steady sampling")
+            _, raw_samples = _load_csv_dicts(directory / "rss_trace.csv")
+            active, _ = _rss_window(raw_samples, times[3], times[4])
+            if not active or doc["trace_analysis"]["active_burst"] != {
+                "duration_ns": times[4] - times[3], "post_burst_ns": times[5] - times[4],
+                "complete": len(active), "rss_median_bytes": _quantile_r7(active, 0.5),
+                "rss_p95_bytes": _quantile_r7(active, 0.95),
+            }:
+                raise ValueError("missing or inconsistent active inference samples")
+            for suffix in ("start", "end"):
+                if [e["detail"]["seq_idx"] for e in events if e["phase"] == "x_predict_"+suffix] != list(range(1,len(preds))):
+                    raise ValueError("steady prediction trace")
+            if backend in ("gpu_static", "trt_accel"):
+                for stage in ("ready", "first", "warm", "end"):
+                    detail = events_by_phase["x_device_"+stage]["detail"]
+                    for key in ("torch_cuda_allocated", "torch_cuda_reserved", "torch_cuda_allocated_peak",
+                                "torch_cuda_reserved_peak", "device_free"):
+                        if type(detail[key]) is not int or detail[key] < 0 or (stage == "end" and detail[key] != doc["device_fields"][key]):
+                            raise ValueError("device memory reading")
+
+
+def _verify_hardware_stream(env, hardware, probe, effective, task):
+    """Reopen both recorded streams. Receipt times are not sensor timestamps."""
+    mode = task["mode"]
+    mid, cpu, emc = {"15W": (2, 1420800, -1), "10W": (1, 1190400, 2133000000)}[mode]
+    for key, value in (("mode_id", mid), ("cpu_max_khz", cpu), ("online_cpus", "0-3"),
+                       ("gpu_max_freq_hz", 612000000)):
+        if hardware[key] != value or probe[key] != value:
+            raise ValueError("inconsistent hardware " + key)
+    meta = env["ina3221_meta"]
+    if (hardware["emc_max_hz"] != emc or probe["status"] != "PASS" or probe["failures"]
+            or not {"VDD_IN", "VDD_CPU_GPU_CV", "VDD_SOC"}.issubset(meta["channels"])
+            or not meta["samples"] or not meta["update_interval"]):
+        raise ValueError("hardware or INA metadata")
+    policy = task["telemetry_policy"]
+    cal = task["calibration_parameters"]
+    ms = policy.get("interval_ms") or cal.get("interval_ms") or 200
+    info = env["tegrastats"]
+    if (effective.get("record_tegrastats") is not True or effective["interval_ms"] != ms
+            or info["argv"] != ["stdbuf", "-oL", "tegrastats", "--interval", str(int(ms))]
+            or info["errors"] or info["exit_code"] not in (0, -15)
+            or any(type(info[k]) is not int or info[k] <= 0 for k in ("pid", "start_ticks", "valid_lines"))):
+        raise ValueError("invalid tegrastats process")
+    raw = env["tegrastats_raw"].encode()
+    receipts = env["tegrastats_receipts"].encode()
+    if (hashlib.sha256(raw).hexdigest() != info["raw_sha256"]
+            or hashlib.sha256(receipts).hexdigest() != info["receipt_sha256"]
+            or len(raw.splitlines()) != len(receipts.splitlines())):
+        raise ValueError("tegrastats stream integrity")
+    times = []
+    for idx, (line, stamp) in enumerate(zip(raw.splitlines(), receipts.splitlines())):
+        row = _loads_strict_json(stamp.decode())
+        valid = bool(re.search(rb"\bRAM +\d+/\d+MB\b", line) and b"CPU [" in line)
+        if (row["line"] != idx or row["valid"] is not valid or type(row["receipt_mono_ns"]) is not int
+                or not row["receipt_utc"]):
+            raise ValueError("tegrastats receipt mismatch")
+        if valid:
+            times.append(row["receipt_mono_ns"])
+    a, b, c = (info[k] for k in ("settle_start_ns", "idle_start_ns", "idle_end_ns"))
+    if (len(times) != info["valid_lines"] or any(x >= y for x,y in zip(times,times[1:]))
+            or not any(a <= t < b for t in times) or not any(b <= t <= c for t in times)
+            or b-a < cal["settle_s"]*1e9 or c-b < cal["idle_s"]*1e9):
+        raise ValueError("short tegrastats trajectory")
 
 
 def _validate_pilot_envelope(tdir: Path, task: Mapping[str, Any], reports: Mapping[str, Any],
@@ -2013,6 +2329,8 @@ def _validate_pilot_envelope(tdir: Path, task: Mapping[str, Any], reports: Mappi
                 require(doc["status"] in ("PASS", expected_status), f"{name} status")
     effective = result["effective_parameters"]
     kind = task["experiment_kind"]
+    if task.get("phase") == "P1" and task.get("profile") == "pilot":
+        _verify_p1_execution(tdir, task, result, documents)
     cal = task.get("calibration_parameters") or {}
     wi = task.get("window_indices") or {}
     for name in reports:
@@ -2029,7 +2347,9 @@ def _validate_pilot_envelope(tdir: Path, task: Mapping[str, Any], reports: Mappi
                 component = sum(float(row[k]) for k in ("stage_a_ms", "stage_b_ms", "stage_c_ms"))
                 wall = (int(row["t_end_ns"]) - int(row["t_begin_ns"])) / 1e6
                 # CSV contains decimal millisecond times, gap is recorded in ns.
-                require(abs(wall - float(row["wall_ms"])) <= 0.0021
+                require(int(row["gap_ns"]) >= 0 and wall > 0
+                        and all(float(row[k]) >= 0 for k in ("stage_a_ms", "stage_b_ms", "stage_c_ms"))
+                        and abs(wall - float(row["wall_ms"])) <= 0.0021
                         and abs(wall - component - int(row["gap_ns"]) / 1e6) <= 0.0021,
                         f"{name} inconsistent stage durations {index}")
             if name == "prediction_check.csv":
@@ -2048,6 +2368,9 @@ def _validate_pilot_envelope(tdir: Path, task: Mapping[str, Any], reports: Mappi
         sm = hardware["cuda_sm_count"]
         require(sm == probe["cuda_sm_count"] == documents["environment.json"]["subprocess_cuda_probe"]["cuda_sm_count"]
                 and (result["fixture_mode"] or sm == 4), "CUDA SM count")
+        if (not result["fixture_mode"] and effective["virtual_clock"] is False
+                and task.get("telemetry_policy", {}).get("record_tegrastats")):
+            _verify_hardware_stream(documents["environment.json"], hardware, probe, effective, task)
         idle_path = tdir / "idle_baseline_pre.csv"
         idle, first, last = _mean_vdd_in_from_csv(idle_path)
         _, samples = _load_csv_dicts(idle_path)
@@ -2079,6 +2402,10 @@ def _validate_pilot_envelope(tdir: Path, task: Mapping[str, Any], reports: Mappi
                     "GPU pulse or release failed")
         require(len(rows) == count == result["n_pulses"] and count > 0, "pulse count")
         require(_sha256_file(tdir / "rss_trace.csv") == doc["rss_trace_sha256"], "pulse trace")
+        require(doc["effective_parameters"] == effective, "pulse effective parameters")
+        require(doc["candidate_intervals_ms"] == cal.get("candidate_intervals_ms", doc["candidate_intervals_ms"]),
+                "pulse candidate intervals")
+        _verify_pulse_trace(tdir, doc, task, cpu)
     elif kind == "functional_check":
         doc = documents["functional_check.json"]
         ring = doc["q3_ring_1ulp"]
@@ -2099,6 +2426,7 @@ def _validate_pilot_envelope(tdir: Path, task: Mapping[str, Any], reports: Mappi
         for n in sizes:
             b = blocks[str(n)]
             require(b["block_len"] == n and b["n_blocks"] == repeats, "resolution count")
+            verify_resolution_block(b, n, repeats)
             bounds = []
             for key in ("empty_per_window_ms", "repeat_abs_diff_ms"):
                 values = b[key]
@@ -2108,6 +2436,30 @@ def _validate_pilot_envelope(tdir: Path, task: Mapping[str, Any], reports: Mappi
     elif kind in ("empty_shell", "memory_startup"):
         doc = documents["memory_startup_row.json"]
         require(doc.get("prediction_ok", True) not in (False, 0, "0"), "invalid prediction")
+        _, trace = _load_csv_dicts(tdir / "rss_trace.csv")
+        iv = effective["sample_interval_ms"]
+        require(doc["effective_parameters"] == effective and effective["child_exit_code"] == 0
+                and doc["pid"] == effective["child_pid"] and doc["start_ticks"] == effective["start_ticks"]
+                and doc["n_rows"] == len(trace) == effective["n_rows"]
+                and iv == cal.get("sample_interval_ms", iv)
+                and iv == task.get("telemetry_policy", {}).get("interval_ms", iv), "memory identity or interval")
+        _check_rss_process(trace, doc["pid"], doc["start_ticks"], iv)
+        events = [_loads_strict_json(s) for s in (tdir / "phase_events.jsonl").read_text().splitlines() if s]
+        require(all(e["pid"] == doc["pid"] for e in events), "memory events cross process")
+        require([e["phase"] for e in events if e["phase"] in REQUIRED_MEMORY_PHASES]
+                == list(REQUIRED_MEMORY_PHASES), "out of order memory events")
+        t = {e["phase"]: e["t_mono_ns"] for e in events}
+        require(t["pre_exit"] <= int(trace[-1]["t_mono_ns"]), "no final read after pre_exit")
+        require(type(effective["virtual_clock"]) is bool and type(result["fixture_mode"]) is bool,
+                "invalid memory clock markers")
+        require(result["execution_env"] == ("simulation" if result["fixture_mode"] else "pilot"),
+                "inconsistent memory execution environment")
+        # The offline lab can use real Linux procfs with a virtual observation clock.
+        # edge_dispatch separately rejects virtual_clock on a physical acquisition.
+        if not result["fixture_mode"] and not effective["virtual_clock"]:
+            duration = "observe_s" if kind == "empty_shell" else "steady_observe_s"
+            require(effective[duration] == cal.get(duration, effective[duration])
+                    and t["pre_exit"] - t["steady_start"] >= effective[duration]*1e9, "short memory observation")
 
 
 def validate_task_artifacts(

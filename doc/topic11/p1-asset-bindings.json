@@ -1,0 +1,46 @@
+{
+  "source_sha256": {
+    "bundle_manifest.json": "68860c6dc80e82dd5d588a0341c159c8fffec17e65dc6eb7e1d155c0d9a7866a",
+    "env_manifest.json": "27a918ad4e5e270ecbec1e349b7ef49ba1eb5d36e70d4b8ad9fd79458aa392fa",
+    "fidelity/records/cpk_Q3_sparse__trt_accel.json": "18f3734bcf134ac5024ac8c9e722c9ece8a14db85884590c4aa6dd4281e0ec56"
+  },
+  "files": {
+    "cpk_Q3_full": {
+      "sha256": "c8159ff7ac987a6570b4619ce45b31a5bd899653e3ed80cc2490d40450ef03ae",
+      "size_bytes": 3063095,
+      "relpath": "runs/20261112T061430Z-base-before-SCM-complex_BridgeProtoNet-5d5e29db/project/outputs/networks_results/SCM/scm_complex_bridge_proto_net_range/train_outputs/range_overlap_train_before_800s_gap15s_scm_upper_diag_mel64_snap1s_ns17_ov15_37621823509c_best_1112_143322.pt"
+    },
+    "cpk_Q3_sparse": {
+      "sha256": "f7ab82971f67176729283a64b974d7e01979dd2b3d072c3ec4aa1288bafc9f3a",
+      "size_bytes": 2595063,
+      "relpath": "runs/20261112T082411Z-base-before-SCM-complex_BridgeProtoNet-c5f59e46/project/outputs/networks_results/SCM/scm_complex_bridge_proto_net_range/train_outputs/range_overlap_train_before_800s_gap15s_scm_upper_diag_mel64_snap1s_ns17_ov15_37621823509c_best_1112_162823.pt"
+    },
+    "pressure": {
+      "sha256": "21ec463d34db372e07e7a1d95561bf703e926abcf86e940134c37a8a79e8974f",
+      "size_bytes": 178416128,
+      "relpath": "supplementary/s5_pressure_3598_4306_f64.npy"
+    },
+    "trt_accel": {
+      "sha256": "420c016a1d01927d0c5d21086db0b593ff125b3ae5e55a82932ea7a75982a874",
+      "size_bytes": 3654940,
+      "relpath": "engines/trt/cpk_Q3_sparse__fp16_probe.engine"
+    },
+    "asset_plan": {
+      "sha256": "9aec659f49de9a69c42c518b2ab82b17d06d523a0da10f06195b6c693b32a49d",
+      "size_bytes": 25313,
+      "relpath": "supplementary/topic11-asset-plan.csv"
+    }
+  },
+  "engine": {
+    "config_id": "cpk_Q3_sparse",
+    "backend": "trt_accel",
+    "precision": "fp16",
+    "board_model": "NVIDIA Jetson Orin NX Engineering Reference Developer Kit Super",
+    "tensorrt": "10.3.0",
+    "cuda_version": "12.6",
+    "capability": [
+      8,
+      7
+    ]
+  }
+}

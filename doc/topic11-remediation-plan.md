@@ -1,8 +1,8 @@
 # 专题 11　Jetson 第二轮整改与补测计划
 
-**2026-12-15 更新｜阶段 1、2 已完成，阶段 3 待作者批准。** 本轮批次为 `20261215T074500Z-topic11-r2`。Mac mini 和 haiqin 已完成诊断与离线验收。本轮尚未连接 Jetson，未切档、未签发实机凭据。R1 [原报告](report/11-jetson-edge-deployment-report.md)和[整包判定](../output/data/topic11-jetson-edge-summary/summary.json)保留 `FAIL`。
+**阶段 1、2 已完成。阶段 3 的 15 W P0 七项实机通过，P1 待作者批准。** 2026-12-15 批次 `20261215T074500Z-topic11-r2`，仅接收第三次实测，前两次失败保留。收尾工程验证限于 Mac 与 haiqin 离线环境。R1 [原报告](report/11-jetson-edge-deployment-report.md)和[整包判定](../output/data/topic11-jetson-edge-summary/summary.json)保留 `FAIL`。
 
-**下一步只建议审阅 15 W 的 P0 七项。** 预计占板 8 分钟，作者批准并手动确认档位后才能启动，结束立即暂停。详见[分档预算](#pilot-budget)和[值守交接](#handoff)。当前无需设置功耗墙。
+**下一步只审阅 15 W P1 九项与必需的 P0 前缀。** 建议预留 20 分 20 秒占板时间，另计部署与人工确认。见[验收记录、任务与交接](#handoff)。
 
 ## 这轮要交付什么
 
@@ -12,13 +12,13 @@
 
 ## 执行进度
 
-下表中阶段 1、2 的通过范围限于离线工作。阶段 3–7 均未启动。
+下表中阶段 1、2 的通过范围限于离线工作。阶段 3 仅完成 15 W P0。P1、P2、P3、10 W、阶段 4–7 均未启动。
 
 | 顺序 | 在哪里做什么 | 下一步的放行依据 |
 | --- | --- | --- |
 | [1　诊断与范围预定](#p1) · 已完成 | Mac 盘点，haiqin 独立复算 | 旧数据逐键对账，五个问题的比较组、触发条件和退出规则已登记 |
 | [2　设计与实现](#p2) · 离线通过 | Mac 开发，haiqin 运行离线测试 | 快测与完整回归通过，能在模拟环境演练恢复，交作者审阅试跑清单 |
-| [3　轻量试跑](#p3) · 待批准 | Jetson 限量采集，haiqin 分析 | 每个拟用参数有原始轨迹、开销与适用档位，失败也有记录 |
+| [3　轻量试跑](#p3) · 15 W P0 已通过 | Jetson 限量采集，haiqin 分析 | 每个拟用参数有原始轨迹、开销与适用档位，失败也有记录 |
 | [4　确认与冻结](#p4) | Jetson 独立确认，haiqin 复算，Mac 编制清单 | 作者确认补测范围、参数、预算和例外，准备验证通过 |
 | [5　全量验证](#p5) | Mac 发起 `verification`，两端核验 | 每条依赖有可重验的历史证据或本轮验证结果，签发限范围凭据 |
 | [6　正式补测](#p6) | 作者确认功耗，Mac 发起单档 `run` | 单档采集、封存、传回与复算一致，下一档另行交接 |
@@ -36,7 +36,7 @@
 Mac mini
   output/data/topic11-jetson-supplement-r2/<r2_id>/
     diagnosis/  stage1/  stage2/  stage2-recheck/  goal/
-    pilot/<pilot_id>/  frozen/<plan_id>/
+    stage3-p0/  stage3-p0-closeout/  pilot/<pilot_id>/  frozen/<plan_id>/
     verification/<verification_id>/  run/<run_id>/<mode>/
   output/data/topic11-jetson-edge-summary-r2/<r2_id>/   复算、对账和总账
   output/data/topic11-acceptance-r2/<r2_id>/           独立验收
@@ -80,7 +80,7 @@ R1 封存清单 SHA256 为 `c28e49a92d713c3fefa0952a0de3d6a795a8a79380a3088fc8c2
 
 | 研究问题 | 第一轮已有证据 | R2 需要补齐或限制的结论 |
 | --- | --- | --- |
-| C-E01 体积与内存 | 4 个 CPK 配置按原活跃张量定义均小于 1 MiB。30 份 RSS 均不作为洁净部署峰值 | 重算缓冲区，分列实装文件、启动峰值、稳态 RSS 和设备分配。小于 1 MiB 只用于注明定义的张量载荷 |
+| C-E01 体积与内存 | 4 个 CPK 配置按原活跃张量定义均小于 1 MiB。30 份 RSS 均不作为洁净部署峰值 | 重算缓冲区，分列实装文件、启动阶段采样最大 RSS（下界）、稳态 RSS 和设备分配。小于 1 MiB 只用于注明定义的张量载荷 |
 | C-E02 实时性 | CPK 48/48 个时延组合各 2,100 窗零超时，47/48 个满足三轮 CV，32/48 个安排了 1 Hz 功耗回放 | 三个分母分别报告。保留 15 W、cpu4、cpk_Q3_sparse 的 CV 失败。9 s 首次采样、4.5 s 中心滞后、17 快拍冷算和更新耗时分列 |
 | C-E03 CPU 对比 | 222 组三轮时延有 12 组未通过，均属 cpu4。cpu1 有 46 组，含抽样组 | 完整和抽样分开。CPK 单线程均值更快，但 15 W Q1 full 和 10 W Q1 sparse 的单线程 CV 反而更高。因果解释待诊断 |
 | C-E04 密度与能耗 | 15 W 转 10 W 时，46 对满载单窗增量能耗都下降，含空闲基座的满载单窗总能耗有 35 对反升 | 原型数量、训练权重和读出条件同时改变。拟议固定权重对照只回答计算耗时，不外推到能耗和测距精度 |
@@ -178,13 +178,7 @@ R1 封存清单 SHA256 为 `c28e49a92d713c3fefa0952a0de3d6a795a8a79380a3088fc8c2
 
 ### 2.4　给值守者的接口与交接
 
-**公共接口已实现，实机路径待验证。** [值守手册](../output/data/topic11-jetson-supplement-r2/20261215T074500Z-topic11-r2/stage2-recheck/pilot/stage3_operator_manual.md)列出确认文件、部署和恢复步骤。下列三条命令属于不同放行节点，禁止连续执行。首条仅用于获批的 15 W P0，后两条所需的正式方案与凭据尚未生成。
-
-```bash
-./scripts/run.sh base_pack edge-benchmark verification --profile pilot --plan doc/topic11/pilot-plan.json --mode 15W --phase P0 --author-confirmation "${PILOT_CONF:?}"
-./scripts/run.sh base_pack edge-benchmark verification --profile full --plan "${FORMAL_PLAN:?}" --mode 15W --author-confirmation "${VERIFY_CONF:?}"
-./scripts/run.sh base_pack edge-benchmark run --plan "${FORMAL_PLAN:?}" --mode 15W --verification "${VERIFICATION_JSON:?}" --author-confirmation "${RUN_CONF:?}"
-```
+当前可申请的命令见[15 W P1 交接](#handoff)。正式方案和凭据尚未生成。以下接口独立放行，各命令结束后退出。
 
 | 请求 | 必备输入 | 唯一允许的产出 |
 | --- | --- | --- |
@@ -192,7 +186,7 @@ R1 封存清单 SHA256 为 `c28e49a92d713c3fefa0952a0de3d6a795a8a79380a3088fc8c2
 | `verification` | `kind=formal`、冻结清单、准备验证、单个目标档位 | 该档全量验证与凭据，完成后退出 |
 | `run` | 正式方案、同档全量凭据、人工确认及准确键集 | 本档正式结果与验收记录。恢复另传 `--resume-run <run_id>` |
 
-**当前停点。** 阶段 2 已交付[实现说明](../output/data/topic11-jetson-supplement-r2/20261215T074500Z-topic11-r2/stage2-recheck/implementation/change_summary.md)、[验收台账](../output/data/topic11-jetson-supplement-r2/20261215T074500Z-topic11-r2/stage2-recheck/goal/task_checklist.csv)和[待实机核实事项](../output/data/topic11-jetson-supplement-r2/20261215T074500Z-topic11-r2/stage2-recheck/goal/blockers.md)。离线材料不得用于签发实机凭据。
+**历史依据。** 阶段 2 已交付[实现说明](../output/data/topic11-jetson-supplement-r2/20261215T074500Z-topic11-r2/stage2-recheck/implementation/change_summary.md)、[验收台账](../output/data/topic11-jetson-supplement-r2/20261215T074500Z-topic11-r2/stage2-recheck/goal/task_checklist.csv)和[待实机核实事项](../output/data/topic11-jetson-supplement-r2/20261215T074500Z-topic11-r2/stage2-recheck/goal/blockers.md)。离线材料不得用于签发实机凭据。
 
 <a id="p3"></a>
 
@@ -200,7 +194,7 @@ R1 封存清单 SHA256 为 `c28e49a92d713c3fefa0952a0de3d6a795a8a79380a3088fc8c2
 
 <a id="pilot-budget"></a>
 
-### 试跑范围与机时预算（待审）
+### 试跑范围与原始机时预算
 
 [候选计划 v2.1](topic11/pilot-plan.json) 的 `plan_id` 为 `4a8e0803bffb1335cb4cf54793137c842228a7e5f4041653ac701d2f06b6fe3b`。下表按 R1 耗时和工程预留估算，详见[预算依据](../output/data/topic11-jetson-supplement-r2/20261215T074500Z-topic11-r2/stage2-recheck/pilot/pilot_budget_and_protocol.md)与[逐项清单](../output/data/topic11-jetson-supplement-r2/20261215T074500Z-topic11-r2/stage2-recheck/pilot/task_costs.csv)。推荐数包含 P0，条件项须有触发证据。
 
@@ -209,7 +203,7 @@ R1 封存清单 SHA256 为 `c28e49a92d713c3fefa0952a0de3d6a795a8a79380a3088fc8c2
 | 15 W | 7 项，8 分钟 | 45 项，69 分 30 秒 | 7 项，16 分 15 秒 | 6,431.25 秒 | 7,200 秒 |
 | 10 W | 2 项，3 分 11 秒 | 26 项，48 分 57 秒 | 5 项，12 分 32 秒 | 4,611.25 秒 | 5,400 秒 |
 
-双档推荐共 1 小时 58 分 27 秒。当前 CLI 只支持从 P0 开始的连续阶段。若先单跑 15 W P0，再启动该档推荐流程，需重复 P0，双档合计约 2 小时 6 分 27 秒。部署、审阅以及一次人工切档的 5–15 分钟另计。同批同档历次实耗均计入上限，包含失败尝试和计划修订前的记录。保留调度目录，缺失历史材料先对账。
+双档推荐共 1 小时 58 分 27 秒。当前 CLI 只支持从 P0 开始的连续阶段。上述估时按连续执行一次计算，当前余额和分段重复开销见[交接](#handoff)。部署、审阅以及一次人工切档的 5–15 分钟另计。同批同档历次实耗均计入上限，包含失败尝试和计划修订前的记录。保留调度目录，缺失历史材料先对账。
 
 精简加载器条件项需两个独立进程各跑 700 窗并检查回绕，估算 184 秒。候选单项上限从 150 秒调整到 300 秒，待作者审阅。暂不启用条件项。
 
@@ -561,7 +555,7 @@ R1 数值证据目录含 30 条 CPU、30 条原生 GPU、8 条静态 GPU、24 �
 | M-BLK-08 | 7 | 图 3 后端、参照、阈值和真实面板清单 |
 | M-BLK-09 | 7 | 图 2 的有符号增量、缺测和 cpu1 对照 |
 | M-BLK-10 | 7 | 图 1 的档位、图例、代理及失败点筛选清单 |
-| M-BLK-11 | 3、A.2 | 独立 PID 的启动峰值与稳态轨迹，旧 RSS 不作实装依据 |
+| M-BLK-11 | 3、A.2 | 独立 PID 的启动阶段采样最大 RSS（下界）与稳态轨迹，旧 RSS 不作实装依据 |
 | M-BLK-12 | 7 | 原方案状态和论文只读约束明确保留 |
 | M-IMP-01 | 1、2、5 | 精度接口隔离，事后批量与 TF32 对照另列 |
 | M-IMP-02 | 5、A.1 | MTCL 的保护请求、融合层、可见格式与未知精度 |
@@ -584,14 +578,69 @@ R1 数值证据目录含 30 条 CPU、30 条原生 GPU、8 条静态 GPU、24 �
 
 <a id="handoff"></a>
 
-## 阶段 3 首次值守交接
+## 阶段 3　15 W P0 验收与 P1 交接
 
-**仅在作者批准 15 W P0 后使用。** 作者负责切档和提供真实状态证明。值守者按[操作手册](../output/data/topic11-jetson-supplement-r2/20261215T074500Z-topic11-r2/stage2-recheck/pilot/stage3_operator_manual.md)依次执行。
+### P0 的适用范围
 
-1. 核对源码、计划 ID、作者确认和剩余机时。在获准连接后核对主机、输入与权重，确认没有其他任务占用板卡。
-2. 只执行[阶段 2.4](#pilot-cli)的第一条命令。确认包含 `--profile pilot --phase P0` 两个选项，不启用条件项。先做硬件预检，再依次检查 CPU、GPU、TRT 三个空壳、CPU 128 MiB 与 GPU 256 MiB 脉冲，最后做 `cpk_Q3_sparse` 的 cpu1 功能检查。
-3. 对照七个预期键核验原件、采样、脉冲检出、17 窗结果和实际耗时。任一项失败即保留原件、停止并报告。全部通过时应得到 `PILOT` 材料且 `formal_credential=false`。
-4. 提交逐项结果、异常和剩余机时后暂停。P1–P3、10 W、正式验证和正式测量均须另行放行。
+批次为 `20261215T074500Z-topic11-r2`。三次目录均以 `-pilot-15W-4a8e0803-` 连接 UTC 时间与末码。保留[实测报告](../output/data/topic11-jetson-supplement-r2/20261215T074500Z-topic11-r2/stage3-p0/final-report.md)、[独立核查](../output/data/topic11-acceptance-r2/20261215T074500Z-topic11-r2/p0-review-c15f/acceptance.md)及[修订报告](../output/data/topic11-jetson-supplement-r2/20261215T074500Z-topic11-r2/stage3-p0-closeout/p0-report-revised.md)。
+
+| UTC 时间与末码 | 实耗 s | 结果及解释 |
+| --- | ---: | --- |
+| 20261215T145520Z · 8a64 | 11.907024 | FAIL，探针拒绝，未派任务。离线核心影响频率上限的解释有事后复现支持，首轮完整回包缺失 |
+| 20261215T145815Z · 5f52 | 219.928053 | FAIL，接收 6 项。功能序列 13/17 窗超出 2,100 ns，最大 4,000 ns |
+| 20261215T150458Z · c15f | 219.983770 | PILOT，七项通过。仅功能采集改为共用读钟，逐窗跨度与整窗时长差为零 |
+
+15 W 模式 2、4 SM。静置 60.055 s 后 151 个空闲点跨 30.000054 s，均值 4.914114 W，标准差 0.017997 W。150 对相邻点中 132 对功率相同，无法推断传感器刷新率。CPU、CUDA、TRT Runtime 空壳的启动阶段采样最大 RSS（下界）分别为 347.359、373.383、98.074 MiB，稳态中位数为 347.641、373.383、100.008 MiB。CUDA 全程 VmHWM 超出全程采样最大值 12,288 B，无法定位到启动阶段。
+
+CPU 128 MiB 的 10 和 20 ms 各检出 9/9，后者最短脉冲各只有一个完整读数，幅度最大偏差约 0.397%。50 ms 漏掉最短的 3 次。GPU 256 MiB 的 CUDA 分配器检出 9/9，10 ms 外部读数在每次最短驻留内有 2 个，RSS 增量中位数为 0 MiB，达到目标 80% 的有 0/9。统一内存下不可将进程 RSS 与分配器数值相加。[相位复算](../output/data/topic11-jetson-supplement-r2/20261215T074500Z-topic11-r2/stage3-p0-closeout/memory_sampling_review.md)显示两种 20 ms 降采样相位各余一个完整读数，不能保证任意相位命中。保留三项内存任务的 20 ms。另批 GPU 与 TRT 各一次 10 ms 对照预计增加 89 s，含 25% 余量 111.25 s，不计新的前缀。未采用该扩展。
+
+CPK 稀疏 cpu1 功能检查共 17 次、13 个不同窗口。502,656 个 float32 输入同机环形与冷算相差 0 ULP，与原 HDF5 最大绝对差 9.305640608772937e-17。与 R1 三轮预测最大差约 4.73141304e-7 m。只证明抽选窗口一致性。原件不作为 700 窗凭据或模型精度结论。
+
+### 工程整改与离线验收
+
+阶段 2 Git 基线为 `930b22c5`，c15f 板端源码快照为 `4ec52a23c10ea5c9903f80867b10412a54795ad281799cdae89dcc664ed6d83e`。新快照单列于[收尾对账](../output/data/topic11-jetson-supplement-r2/20261215T074500Z-topic11-r2/stage3-p0-closeout/closing_integrity_check.json)。未改实测清单和计划 ID。
+
+- 所有原生 WindowTimer 路径在核对同源单调时钟后，每端各读一次。共用端点的零差只说明结构一致。保留真实阶段、gap、GPU 同步、原始端点及 2,100 ns 核验。启动内存和检索块分别用生命周期事件与块时钟。
+- 采样按从读前身份到读后身份的完整区间归段，跨界只计部分覆盖。分列全程高水位、稳态中位数与 P95、活动段与剩余观察时间、系统 MemAvailable 和 CUDA 当前及峰值 Allocated / Reserved。
+- 两档预检共用真实采集器，核对各自模板与上限，保存探针、tegrastats 原文、行接收时间与退出状态。用源码实件、资产、任务回包、完成标记和接收文件交叉验收。故障停派且继续记账。
+- [回归结果](../output/data/topic11-jetson-supplement-r2/20261215T074500Z-topic11-r2/stage3-p0-closeout/regression_report.json)覆盖专题全套单测、三层隔离、浸泡、R1 原件、68 项历史与 9 项新增故障、31 个旧漏检、83 项离线链及扰动、六项正式逻辑、P0 回放与 P1 九项。[最终 quick](../output/data/topic11-jetson-supplement-r2/20261215T074500Z-topic11-r2/stage3-p0-closeout/quick_validation.json)单列跳过原因。[独立验收](../output/data/topic11-jetson-supplement-r2/20261215T074500Z-topic11-r2/stage3-p0-closeout/independent_acceptance_report.md)限定在离线工程范围。真实 Orin、TRT、热状态、双档遥测和内存可见性均为 `DEFERRED_TO_JETSON`。
+
+### P1 九项顺序与逐项门槛
+
+使用同一段 S5 双精度声压。08–14 用 `cpk_Q3_sparse`，15–16 用 `cpk_Q3_full`。下表估算与硬限均以秒计。每行另需 `pilot_result.json`、完成标记、退出码 0、PASS 回包、相同身份与文件摘要。
+
+| 序号 | 输入与执行目的 | 输出和专项验收 | 估算 / 硬限 |
+| --- | --- | --- | ---: |
+| 08 | cpu1 A/A 第一次，测无观察者噪声 | 两张逐窗表、事件、timing.done。两进程各 200 窗，核时长与预测 | 51 / 120 |
+| 09 | cpu1 A/A 第二次，测跨次波动 | 同 08，另起两进程，禁止复用记录 | 51 / 120 |
+| 10 | trt_accel A/A 第一次，测引擎基线 | 同 08，另核引擎、精度与同步 | 40 / 120 |
+| 11 | trt_accel A/A 第二次，测跨次波动 | 同 10，核四个进程及两次执行条件 | 40 / 120 |
+| 12 | cpu4，新进程启动及稳态 | RSS、阶段事件、内存行、预测表。四线程，CUDA 隐藏 | 45 / 150 |
+| 13 | gpu_static，静态包装启动 | 同 12，核 CUDA 同步、四项分配器读数及设备可用量 | 46 / 150 |
+| 14 | trt_accel，独立引擎宿主启动 | 同 13，核引擎字节及上下文需求，分列宿主成本 | 43 / 150 |
+| 15 | cpu1，固定查询检索计时下限 | timing_resolution_probe。复算 tick、空块、同库两块与界限 | 74 / 150 |
+| 16 | gpu_static，相同检索边界 | 同 15，另核常驻设备查询、块边界同步和查询摘要 | 106 / 150 |
+
+A/A 每遍均关闭观察者，先满足 20 窗且至少 5 s 预热，再测 0–199。启动内存逐个新进程导入前握手，先记首窗，再预热至少 10 窗且 2 s，重置并衔接后续 49 窗。共 50 次预测，稳态观察至少 10 s，单列活动段，不能把等待期解释为持续满载。检索预生成 64 条查询，排除编码器与查询准备，预热至少 16 次且 1 s，每种块长 16、32、64 各重复 5 组。仅报告分辨率，不自动启用 A3。
+
+### 下次授权、部署与人工停点
+
+1. **先获作者批准。** 只授权 15 W 连续 P0→P1。作者核实目标功耗和现场，提供当前有效的设备状态文件及手签确认，核对批次、计划、档位、24 小时时效与摘要。不得改写旧件或代签。仅在授权后按[值守手册](../output/data/topic11-jetson-supplement-r2/20261215T074500Z-topic11-r2/stage2-recheck/pilot/stage3_operator_manual.md)检查路由、设备、磁盘、后台任务和锁。
+2. **独立部署。** 在新子目录按[源码清单](../output/data/topic11-jetson-supplement-r2/20261215T074500Z-topic11-r2/stage3-p0-closeout/implementation/board.sha256)逐件核对。按[资产绑定](topic11/p1-asset-bindings.json)准备真实普通文件和与实件一致的 bundle_manifest，保留 P0 功能参考与原有输入，补齐 full 权重、稀疏权重、声压、资产 CSV 和 `engines/trt/cpk_Q3_sparse__fp16_probe.engine`。R1 引擎需与指定 Orin NX、计算能力 8.7、CUDA 12.6、TRT 10.3.0、稀疏权重和 FP16 路径一致。引擎可用性须现场核实。哈希或运行库不符即停，不重建或换用其他后端。
+3. **三次实耗共 451.818847165996 s，剩余 6,748.181152834004 s。** P1 新增 496 s。当前 CLI 强制同批重跑七项前缀，按预算加 480 s，共 976 s，预留 25% 后 1,220 s（20 分 20 秒），余量充足。若前缀接近 c15f 实耗，合计约 716 s，仅供排程。部署、人工确认另计。分段放行后再进 P2 还会重复前缀，必须重新估算。既有 PASS 保留，无需为本次验收单测 P0。不得跳过前缀或清零历史。
+4. **执行后即停。** 仅在批准且实际部署路径一致后使用下列命令。任一项失败、身份不符、超时或恢复失败即保留板端原件及本地回包，先核锁、进程、历史与预算，不自动重试。成功时独立核对 16 项、逐件摘要、进程身份、实耗及 `formal_credential=false` 后暂停。P2、P3、10 W 和正式流程均另行批准。
+
+```bash
+REMOTE_ROOT=/home/nvidia/cpk_edge_bench/r2/20261215T074500Z-topic11-r2/closeout
+./scripts/run.sh base_pack edge-benchmark verification --profile pilot \
+  --plan doc/topic11/pilot-plan.json --mode 15W --stop-after-phase P1 \
+  --author-confirmation "${PILOT_CONF:?}" --remote-project-root "$REMOTE_ROOT/project" \
+  --bundle-dir "$REMOTE_ROOT/bundle"
+```
+
+**可复制交接词**
+
+> 先核对专题 11 收尾报告、已提交源码、冻结计划、三次历史及剩余机时。只有取得本次明确授权和有效 15 W 作者确认后，才允许连接板端，按新目录白名单部署并逐件核对。只运行 P0 连续前缀和 P1 九项，禁用条件项。首个失败立即停派，保留原件和预算。成功后取回并在 haiqin 独立复算，报告 16 项及边界后暂停，禁止自动进入 P2。
 
 <a id="decisions"></a>
 
@@ -600,7 +649,8 @@ R1 数值证据目录含 30 条 CPU、30 条原生 GPU、8 条静态 GPU、24 �
 | 节点 | 需要确认的内容 | 当前状态 |
 | --- | --- | --- |
 | 阶段 1–2 | 五项研究问题已登记，诊断和工程整改已交付 | 离线验收通过 |
-| 上板前 | 审阅 v2.1、预算和条件项上限，决定是否仅启用 15 W P0 | 待作者批准 |
+| 15 W P0 | 七项完成，保留两次失败 | 已验收 |
+| 15 W P1 | 审阅连续前缀与九项，10/20 ms 对照另议 | 待作者批准 |
 | 正式冻结 | 确认数据、逐键复用与补测表、例外及验证和正式机时 | 待试跑 |
 | 每次设档 | 当前阶段、目标功耗、上档验收与实际设备状态 | 待相应阶段 |
 | 交付 | 未解决项、可采用结论、报告发布与论文边界 | 待独立复审 |

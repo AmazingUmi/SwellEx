@@ -19,6 +19,7 @@ This module must not import ``scripts.remote_workflow.edge_benchmark`` (scheduli
 from __future__ import annotations
 
 import argparse
+import ast
 import base64
 import csv
 import io
@@ -645,6 +646,9 @@ class SshDevice:
             ) from exc
         except (OSError, subprocess.SubprocessError) as exc:
             raise DeviceDisconnected(str(exc)) from exc
+        if action == "probe":
+            # Keep rejected/non-JSON replies as diagnostic evidence only.
+            self.last_probe_transport = dict(returncode=proc.returncode, stdout=proc.stdout, stderr=proc.stderr)
         if proc.returncode == 255:
             raise DeviceDisconnected(f"ssh transport failure: {proc.stderr.strip()[:200]}")
         if proc.returncode != 0:
@@ -715,8 +719,14 @@ class SshDevice:
         plan_path: str | None = None,
         bundle_dir: str | None = None,
         fixture_mode: bool | None = None,
+        pilot_inventory: bool = False,
+        p1_bindings: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         req: dict[str, Any] = {"r2_id": self.r2_id}
+        if pilot_inventory:
+            req["pilot_inventory"] = True
+        if p1_bindings:
+            req["p1_bindings"] = p1_bindings
         if mode is not None:
             req["mode"] = mode
         if plan_id is not None:
@@ -1158,6 +1168,15 @@ def _persist_and_validate_pilot_artifacts(
             for k, value in expected.items():
                 if k not in meta or ep.canonical_bytes(meta[k]) != ep.canonical_bytes(value):
                     raise ValueError(f"metadata mismatch for {k}")
+            done = res.get("done") or {}
+            names = set(task["expected_outputs"]) | {"pilot_result.json"}
+            if (set(output_payloads) != names or done.get("marker") != "pilot_task"
+                    or done.get("schema") != ep.DONE_SCHEMA or done.get("pilot_id") != expected_identity["pilot_id"]
+                    or done.get("task_id") != tid or done.get("execution_env") != "pilot"
+                    or done.get("pid") != res.get("pid") or set(done.get("files", {})) != names
+                    or any(done["files"][k] != {"sha256": sha256s.get(k), "size": len(_decode_payload_bytes(v))}
+                           for k, v in output_payloads.items())):
+                raise ValueError("inconsistent completion marker or file inventory")
         except (ValueError, TypeError, ep.EdgePlanError) as exc:
             return None, [f"E_PILOT_REPLY_IDENTITY:{tid}: {exc}"]
         if set(sha256s) != set(output_payloads) or sorted(output_payloads) != sorted(res.get("outputs") or []):
@@ -1308,14 +1327,16 @@ def _probe_failed(probe: Mapping[str, Any], mode: str, *, simulated: bool) -> bo
 def _prior_pilot_seconds(root: Path, r2_id: str, mode: str) -> float:
     """Under the Pilot lock, charge all prior physical attempts, even failed or revised plans."""
     seconds = 0.0
+    charges = []
     for directory in sorted(root.glob(f"*-pilot-{mode}-*")):
         path = directory / "pilot_materials.json"
         if directory.is_symlink() or path.is_symlink() or not path.is_file():
             raise ValueError(f"unreconciled Pilot attempt: {directory.name}")
-        rec = json.loads(path.read_text(encoding="utf-8"))
+        rec = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=ep._unique_object)
         if (not isinstance(rec, dict) or rec.get("pilot_id") != directory.name
                 or rec.get("mode") != mode or rec.get("r2_id") != r2_id
                 or rec.get("execution_env") != "pilot" or rec.get("simulated") is not False
+                or rec.get("physical_pilot", True) is not True
                 or rec.get("credential_sha256") != ep.credential_digest(rec)):
             raise ValueError(f"inconsistent Pilot history: {path}")
         elapsed = rec.get("elapsed_s")
@@ -1327,8 +1348,86 @@ def _prior_pilot_seconds(root: Path, r2_id: str, mode: str) -> float:
                 or not isinstance(material, dict) or material.get("elapsed_s") != elapsed
                 or rec.get("total_elapsed_s") != prior + elapsed):
             raise ValueError(f"inconsistent elapsed fields: {path}")
+        charges.append((prior, elapsed, path))
+    # Same-second attempt names have a random suffix. Use the actual ledger order.
+    for prior, elapsed, path in sorted(charges):
+        if prior != seconds:
+            raise ValueError(f"inconsistent elapsed fields: {path}")
         seconds += elapsed
     return seconds
+
+
+def _pilot_source_paths(root: Path, local: Mapping[str, str]) -> set[str]:
+    """Reconstruct the runtime minimum locally, including lazy model imports."""
+    entries = ["scripts/remote_workflow/edge_benchmark/" + module + ".py"
+               for module in ("jetson_runner", "timing_core", "memory_probe", "pilot_executors",
+                              "telemetry_collector", "export_wrappers", "streaming_frontends",
+                              "deploy_loader", "precision_audit")]
+    registry = Path("scripts/network_training/neural/model.py")
+    entries.extend([registry.as_posix(), "scripts/network_training/neural/models/complex_bridge_proto_net.py"])
+    required = ep.import_closure(entries, root, local) | set(entries)
+    for node in ast.walk(ast.parse((root / registry).read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "_ModelSpec":
+            module = ast.literal_eval(node.args[0]).lstrip(".").replace(".", "/")
+            required.add((registry.parent / (module + ".py")).as_posix())
+    for source in list(required):
+        for parent in Path(source).parents:
+            init = (parent / "__init__.py").as_posix()
+            if init in local:
+                required.add(init)
+    return required | {"README.md", "doc/topic11/pilot-plan.json", "doc/topic11-asset-plan.csv",
+                       "pyproject.toml", "uv.lock"}
+
+
+def _verify_pilot_inventory(root: Path, probe: Mapping[str, Any], bindings: Mapping[str, Any] | None) -> None:
+    observed = probe["observed_digests"]
+    files = observed["source_files"]
+    local = ep.enumerate_snapshot(root)
+    if not isinstance(files, dict) or not _pilot_source_paths(root, local).issubset(files):
+        raise ValueError("incomplete board source inventory")
+    if any(local.get(k) != v or not isinstance(v, str) for k, v in files.items()):
+        raise ValueError("deployed file differs from coordinator")
+    layers = ep.code_digest_layers(root, snapshot={k: local[k] for k in files})
+    if observed["code"] != ep.layer_digests(layers):
+        raise ValueError("deployment digest differs from actual local file contents")
+    if bindings:
+        env = probe["env_manifest"]
+        engine = bindings["engine"]
+        expected = {k: v["sha256"] for k, v in bindings["files"].items()}
+        if (observed.get("p1_files") != expected or env["board_model"] != engine["board_model"]
+                or env["packages"]["tensorrt"] != engine["tensorrt"]
+                or env["cuda"]["cuda_version"] != engine["cuda_version"]
+                or env["cuda"]["compute_capability"] != engine["capability"]
+                or engine["precision"] != "fp16" or engine["backend"] != "trt_accel"):
+            raise ValueError("P1 assets, engine or target runtime mismatch")
+
+
+def _check_p1_reply(task, reply, bindings, seen):
+    """Reject replayed windows, reused workers and a different engine before admission."""
+    effective = reply["effective_parameters"]
+    payloads = reply["output_payloads"]
+
+    def document(key):
+        return json.loads(_decode_payload_bytes(payloads[key]), object_pairs_hook=ep._unique_object)
+
+    if task["backend"] == "trt_accel":
+        engine = bindings["files"]["trt_accel"]
+        if (effective["engine_sha256"] != engine["sha256"]
+                or not str(effective["engine_path"]).endswith("/" + engine["relpath"])
+                or (task["experiment_kind"] == "memory_startup" and
+                    document("memory_startup_row.json")["payload_bytes"] != engine["size_bytes"])):
+            raise ValueError("P1 engine path, digest or size differs from authenticated inventory")
+    if task["experiment_kind"] == "observer_aa":
+        for item in document("timing.done.json")["passes"]:
+            key = (reply["boot_id"], item["worker_pid"], item["start_ticks"])
+            if key in seen:
+                raise ValueError("reused P1 AA worker")
+            seen.add(key)
+        for name in ("per_window.csv", "repeat_per_window.csv"):
+            digest = ep.sha256_bytes(_decode_payload_bytes(payloads[name]))
+            if digest in seen:
+                raise ValueError("cloned P1 AA windows")
+            seen.add(digest)
 
 
 def _verification_pilot(
@@ -1427,6 +1526,7 @@ def _verification_pilot(
                 "status": "FAIL" if errors else "PILOT",
                 **ep.provenance("pilot", plan["r2_id"], plan["plan_id"]),
                 "pilot_id": pilot_id,
+                "physical_pilot": physical,
                 "mode": args.mode,
                 "phases_requested": selected_phases,
                 "include_conditional": include_conditional,
@@ -1456,7 +1556,18 @@ def _verification_pilot(
             if not expected_tasks:
                 errors.append("E_PILOT_EMPTY: no pilot tasks matched the requested mode/phase filter")
             else:
+                bindings = None
+                seen_p1 = set()
+                if physical:
+                    runner_ctx["pilot_inventory"] = True
+                    if any(t["phase"] == "P1" for t in expected_tasks):
+                        bindings = json.loads((Path(project_root) / "doc/topic11/p1-asset-bindings.json").read_text())
+                        runner_ctx["p1_bindings"] = bindings
                 probe = _retry(device, lambda: device.probe(mode=args.mode, plan_id=plan["plan_id"], **runner_ctx))
+                ep.write_once_json(directory / "probe_reply.json", probe, guard=layout.guard)
+                if physical:
+                    runner_ctx["physical_pilot"] = True
+                    _verify_pilot_inventory(Path(project_root), probe, bindings)
                 if probe.get("mode") != args.mode:
                     errors.append(f"E_WRONG_MODE: device reports {probe.get('mode')}, requested {args.mode}")
                 elif _probe_failed(probe, args.mode, simulated=is_sim):
@@ -1545,10 +1656,23 @@ def _verification_pilot(
 
                         call_wall_s = max(0.0, PILOT_CLOCK() - call_t0)
                         task_results.append({key: val for key, val in res.items() if key != "output_payloads"})
-                        if isinstance(device, SshDevice):
+                        if isinstance(device, SshDevice) and res.get("status") in ("PASS", "LEGAL_SKIP"):
                             mismatch = [key for key in ("task_id", "mode", "phase", "config_id", "backend", "round",
                                                          "variant", "profile", "experiment_kind", "loader", "order")
                                         if res.get(key) != task.get(key)]
+                            if physical:
+                                effective = res.get("effective_parameters") or {}
+                                if (res.get("physical_pilot") is not True or res.get("boot_id") != probe["boot_id"]
+                                        or effective.get("virtual_clock") is not False
+                                        or res.get("repeat") != task.get("repeat")):
+                                    mismatch.append("physical_identity")
+                                if bindings and task["phase"] == "P1":
+                                    if res.get("p1_files") != probe["observed_digests"]["p1_files"]:
+                                        mismatch.append("p1_files")
+                                    try:
+                                        _check_p1_reply(task, res, bindings, seen_p1)
+                                    except (TypeError, ValueError, KeyError, ep.EdgePlanError) as exc:
+                                        mismatch.append(str(exc))
                             if mismatch or res.get("execution_env") != "pilot":
                                 task_statuses[tid] = "ENGINEERING_FAIL"
                                 stop_reason = f"E_PILOT_REPLY_IDENTITY:{tid}"
@@ -1619,7 +1743,7 @@ def _verification_pilot(
                         is_legal_skip = res_status == "LEGAL_SKIP"
                         if is_legal_skip:
                             skip_reason = res.get("legal_skip_reason")
-                            if task["phase"] == "P0" or not isinstance(skip_reason, str) or not skip_reason.strip():
+                            if task["phase"] in ("P0", "P1") or not isinstance(skip_reason, str) or not skip_reason.strip():
                                 task_statuses[tid] = "ENGINEERING_FAIL"
                                 stop_reason = f"E_LEGAL_SKIP_UNJUSTIFIED:{tid}"
                                 errors.append(f"E_LEGAL_SKIP_UNJUSTIFIED:{tid}: LEGAL_SKIP requires non-empty legal_skip_reason")
@@ -1627,7 +1751,8 @@ def _verification_pilot(
                                     p0_failed = True
                                     _mark_remaining(idx + 1, "STOPPED_P0_GATE")
                                 break
-                        if res_status in ("PASS", "LEGAL_SKIP") and int(res.get("measurement_exit", 1)) == 0:
+                        if (res_status in ("PASS", "LEGAL_SKIP") and type(res.get("measurement_exit")) is int
+                                and res["measurement_exit"] == 0):
                             safe_tdir = ep._safe_member(tid.replace(":", "_"))
                             val_report, art_errors = _persist_and_validate_pilot_artifacts(
                                 local_task_dir=directory / "tasks" / safe_tdir,
@@ -1677,7 +1802,13 @@ def _verification_pilot(
                                 stop_reason = f"E_P0_HARD_STOP:{tid}"
                                 _mark_remaining(idx + 1, "STOPPED_P0_GATE")
                                 break
-                            # Check if any subsequent task explicitly depends on tid -> handled cleanly by dependency gate
+                            if physical or task["phase"] == "P1":
+                                for later in expected_tasks[idx+1:]:
+                                    if tid in later.get("dependencies", ()):
+                                        errors.append(f"E_DEPENDENCY_FAILED:{later['task_id']}:{tid}")
+                                stop_reason = f"E_PILOT_HARD_STOP:{tid}"
+                                _mark_remaining(idx + 1, "STOPPED_DEPENDENCY")
+                                break
                     if not errors:
                         try:
                             consistency = ep.verify_task_set_consistency(
@@ -1688,8 +1819,12 @@ def _verification_pilot(
                             )
                         except ep.PlanValidationError as exc:
                             errors.append(f"{exc.code}: {exc.message}")
-        except (DeviceError, ep.EdgePlanError) as exc:
+        except (DeviceError, ep.EdgePlanError, ValueError, TypeError, KeyError, OSError) as exc:
             errors.append(f"{type(exc).__name__}: {exc}")
+            if not (directory / "probe_reply.json").exists():
+                ep.write_once_json(directory / "probe_error.json", {"errors": errors, "mode": args.mode,
+                                   "transport": getattr(device, "last_probe_transport", None),
+                                   "plan_id": plan["plan_id"], "pilot_id": pilot_id}, guard=layout.guard)
 
         record = _write_pilot_materials()
         for err_msg in errors:
@@ -2266,6 +2401,7 @@ def _check_run_evidence(result: Mapping[str, Any], key: Sequence[Any]) -> None:
             block = doc["results_by_block_size"][str(size)]
             if block["n_blocks"] != repeats or block["block_len"] != size:
                 raise ValueError("timing resolution block")
+            ea.verify_resolution_block(block, size, repeats)
             bounds = []
             for field in ("empty_per_window_ms", "repeat_abs_diff_ms"):
                 xs = sorted(block[field])
@@ -2285,7 +2421,8 @@ def _check_run_evidence(result: Mapping[str, Any], key: Sequence[Any]) -> None:
     for (start, end), row in zip(intervals, win):
         wall = float(row["wall_ms"])
         stages = [float(row[k]) for k in ("stage_a_ms", "stage_b_ms", "stage_c_ms", "gap_ms")]
-        if (not 0 < wall <= (end-start)/1e6 + 1e-6
+        if (not wall > 0 or abs(wall - (end-start)/1e6) > 1e-6
+                or ("t_perf_begin_ns" in row and int(row["t_perf_begin_ns"]) != start)
                 or not all(math.isfinite(x) and x >= 0 for x in stages)
                 or not math.isclose(math.fsum(stages), wall, abs_tol=3e-6)):
             raise ValueError("wall duration or stage sum inconsistent with raw timestamps")
@@ -3321,7 +3458,7 @@ def main(
     device = None
     try:
         device = factory(args, confirmation=confirmation, r2_id=plan["r2_id"], project_root=root)
-        is_sim = _is_simulated_device(device)
+        is_sim = _is_simulated_device(device) or args.simulate_device is not None
         layout = ep.OutputLayout(root, plan["r2_id"], simulated=True) if is_sim else prod_layout
         if args.profile == "pilot":
             return _verification_pilot(plan, args, layout, device, project_root=root)

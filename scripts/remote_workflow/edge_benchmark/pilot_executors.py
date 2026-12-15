@@ -24,6 +24,7 @@ into ``.csv`` or ``.jsonl`` and NEVER clones bytes across distinct filenames.
 from __future__ import annotations
 
 import csv
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import io
 import json
@@ -36,6 +37,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
@@ -429,6 +431,7 @@ def _collect_telemetry_rows(
     require_ina: bool = True,
     start_sample_idx: int = 0,
     kind: str = "pilot",
+    strict_idle: bool = False,
 ) -> list[dict[str, Any]]:
     """Collect real sysfs telemetry rows over ``duration_s`` at ``interval_ms`` (with optional ``phase_shift_ms``).
 
@@ -529,6 +532,8 @@ def _collect_telemetry_rows(
         raise RuntimeError(
             f"E_TELEMETRY_COLLECTOR_FAILED: collector exit={stop_res.exit_code}, status={stop_res.status}"
         )
+    if strict_idle and (stop_res.status != "COMPLETED" or stop_res.exit_reason != "stop_file"):
+        raise RuntimeError(f"E_IDLE_COLLECTOR: {stop_res.status} {stop_res.exit_reason}")
     return _convert_collector_csv_to_schema_rows(
         samples_path,
         clock=clock,
@@ -536,6 +541,7 @@ def _collect_telemetry_rows(
         start_sample_idx=start_sample_idx,
         sysfs_root=sysfs_root,
         require_ina=require_ina,
+        strict_idle=strict_idle,
     )
 
 
@@ -547,10 +553,11 @@ def _convert_collector_csv_to_schema_rows(
     start_sample_idx: int = 0,
     sysfs_root: Path | None = None,
     require_ina: bool = True,
+    strict_idle: bool = False,
 ) -> list[dict[str, Any]]:
     jr = _jr()
     fallback_rpm: float | None = None
-    if sysfs_root is not None:
+    if sysfs_root is not None and not strict_idle:
         fan_info = jr.discover_fan_sensors(sysfs_root)
         if fan_info.get("rpm_path"):
             raw_rpm = jr._read_text_optional(Path(str(fan_info["rpm_path"])))
@@ -567,6 +574,8 @@ def _convert_collector_csv_to_schema_rows(
         for r in reader:
             t_ns = int(r["t_mono_ns"])
             vdd_in_s = str(r.get("vdd_in_w") or "").strip()
+            if strict_idle and (not vdd_in_s or not math.isfinite(float(vdd_in_s)) or float(vdd_in_s) <= 0):
+                raise RuntimeError(f"E_IDLE_POWER: missing or invalid VDD_IN at {t_ns}")
             if require_ina and not vdd_in_s:
                 continue
             fan_rpm_s = str(r.get("fan_rpm") or "").strip()
@@ -609,23 +618,39 @@ def _timing_csv_to_schema_rows(
     extra_cols: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Convert timing_core per_window.csv into exact artifact_schema.md per_window row dicts."""
+    def duration_ns(value: str) -> int:
+        # timing_core writes integer ns as unsigned milliseconds with six decimals.
+        whole, _, fraction = value.partition(".")
+        if not (whole.isdecimal() and len(fraction) == 6 and fraction.isdecimal()):
+            raise ValueError(f"E_TIMING_DURATION: invalid millisecond duration {value!r}")
+        return int(whole) * 1_000_000 + int(fraction)
+
     out: list[dict[str, Any]] = []
     with timing_csv.open("r", encoding="utf-8", newline="") as fh:
         for row in csv.DictReader(fh):
-            wall_ms = float(row["wall_ms"])
-            stage_a_ms = float(row["stage_a_ms"]) if str(row.get("stage_a_ms", "")).strip() else 0.0
-            stage_b_ms = float(row["stage_b_ms"]) if str(row.get("stage_b_ms", "")).strip() else 0.0
-            stage_c_ms = float(row["stage_c_ms"]) if str(row.get("stage_c_ms", "")).strip() else 0.0
-            gap_ms = float(row["gap_ms"]) if str(row.get("gap_ms", "")).strip() else 0.0
-            gap_ns = max(0, int(round(gap_ms * 1_000_000.0)))
+            begin, end = int(row["t_mono_begin_ns"]), int(row["t_mono_end_ns"])
+            if (int(row["seq"]) != len(out) or begin < 0 or end < begin
+                    or (out and begin < out[-1]["t_end_ns"])):
+                raise ValueError(f"E_TIMING_ORDER: non-monotonic sequence at row {len(out)}")
+            wall_ns = duration_ns(row["wall_ms"])
+            gap_ns = duration_ns(row["gap_ms"])
+            stages = [duration_ns(row[f"stage_{s}_ms"]) for s in "abc"]
+            components = sum(stages) + gap_ns
+            if (abs(end - begin - wall_ns) > 2100 or abs(end - begin - components) > 2100
+                    or abs(wall_ns - components) > 2100):
+                raise ValueError(f"E_TIMING_SPAN: inconsistent window durations at row {len(out)}")
+            if int(row["t_perf_begin_ns"]) != begin:
+                raise ValueError(f"E_TIMING_CLOCK: inconsistent shared start at row {len(out)}")
+            wall_ms = wall_ns / 1_000_000
+            stage_a_ms, stage_b_ms, stage_c_ms = (v / 1_000_000 for v in stages)
             win_idx = int(row["window_idx"])
             pred_s = str(row.get("pred_range_km", "")).strip()
             center_s = str(row.get("window_center_s", "")).strip()
             rec: dict[str, Any] = {
                 "seq_idx": int(row["seq"]),
                 "window_idx": win_idx,
-                "t_begin_ns": int(row["t_mono_begin_ns"]),
-                "t_end_ns": int(row["t_mono_end_ns"]),
+                "t_begin_ns": begin,
+                "t_end_ns": end,
                 "wall_ms": wall_ms,
                 "stage_a_ms": stage_a_ms,
                 "stage_b_ms": stage_b_ms,
@@ -707,7 +732,7 @@ def _run_isolated_latency_worker(
     jr = _jr()
     if "_runner_ctx" in worker_req:
         return jr._worker_r2_latency(worker_req)
-    cpu_threads = 1 if backend == "cpu1" else (4 if backend == "cpu4" else None)
+    cpu_threads = 4 if backend == "cpu4" else 1
     hide_gpu = backend in ("cpu1", "cpu4", "cpu_fp32")
     return jr._run_isolated_worker(
         "_worker-r2-latency",
@@ -1075,6 +1100,73 @@ def _recompute_power_trapezoid_and_legacy(
 # ---------------------------------------------------------------------------
 
 
+@contextmanager
+def _p0_tegrastats(raw_dir: Path, interval_ms: float, clock: RealExecutionClock):
+    """Preserve the original stream and line receipt times, never inferred sensor times."""
+    if interval_ms <= 0 or int(interval_ms) != interval_ms:
+        raise ValueError("E_TEGRASTATS_INTERVAL: integer milliseconds required")
+    cmd = ["stdbuf", "-oL", "tegrastats", "--interval", str(int(interval_ms))]
+    raw = raw_dir / "tegrastats.txt"
+    stamps = raw_dir / "tegrastats_receipt.jsonl"
+    errors: list[str] = []
+    times: list[int] = []
+    ready = threading.Event()
+    info: dict[str, Any] = {"argv": cmd}
+    with raw.open("xb", buffering=0) as out, stamps.open("x", buffering=1, encoding="utf-8") as trace, \
+            (raw_dir / "tegrastats.stderr").open("xb") as stderr:
+        # Remain in the Pilot supervisor's session. Never stop other tegrastats processes.
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=stderr)
+
+        def drain() -> None:
+            try:
+                for index, line in enumerate(proc.stdout):
+                    t_ns = clock.now_ns()
+                    out.write(line)
+                    valid = bool(re.search(rb"\bRAM +\d+/\d+MB\b", line) and b"CPU [" in line)
+                    trace.write(json.dumps({"line": index, "receipt_mono_ns": t_ns,
+                                            "receipt_utc": clock.wall_utc(t_ns), "valid": valid}) + "\n")
+                    if valid:
+                        times.append(t_ns)
+                        ready.set()
+            except Exception as exc:
+                errors.append(str(exc))
+            finally:
+                ready.set()
+
+        reader = threading.Thread(target=drain, daemon=True)
+        try:
+            reader.start()
+            info.update(pid=proc.pid, start_ticks=mp.read_start_ticks(proc.pid))
+            if not ready.wait(10.0) or not times or proc.poll() is not None:
+                raise RuntimeError("E_TEGRASTATS_START: no live RAM/CPU stream")
+            yield info
+            if proc.poll() is not None:
+                raise RuntimeError("E_TEGRASTATS_EXIT: recorder exited before idle ended")
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+            try:
+                proc.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=3.0)
+                errors.append("forced shutdown")
+            if reader.ident is not None:
+                reader.join(timeout=3.0)
+            proc.stdout.close()
+            info.update(exit_code=proc.returncode, valid_lines=len(times), errors=errors,
+                        raw_sha256=sha256_file(raw), receipt_sha256=sha256_file(stamps))
+            ep.write_once_json(raw_dir / "tegrastats_exit.json", info)
+        if (errors or reader.is_alive() or proc.returncode not in (0, -15)
+                or type(info.get("start_ticks")) is not int or not raw.stat().st_size
+                or any(a >= b for a, b in zip(times, times[1:]))):
+            raise RuntimeError(f"E_TEGRASTATS: invalid recorder exit {info}")
+        if not any(info["settle_start_ns"] <= t < info["idle_start_ns"] for t in times) or not any(
+            info["idle_start_ns"] <= t <= info["idle_end_ns"] for t in times
+        ):
+            raise RuntimeError("E_TEGRASTATS_COVERAGE: missing settle or idle trajectory")
+
+
 def execute_hardware_precheck(
     req: Mapping[str, Any],
     *,
@@ -1133,6 +1225,9 @@ def execute_hardware_precheck(
         if opt_k in req and req[opt_k] is not None:
             probe_req[opt_k] = req[opt_k]
     _prc, pre = jr.cmd_r2_probe(probe_req)
+    physical_p0 = task.get("phase") == "P0" and not fixture_mode and not clock.is_virtual
+    if physical_p0:
+        ep.write_once_json(raw_dir / "probe.json", pre)
 
     failures: list[str] = list(pre.get("failures") or [])
     if pre.get("status") != "PASS" and not failures:
@@ -1144,9 +1239,20 @@ def execute_hardware_precheck(
     if not fixture_mode and not ina_meta.get("found"):
         raise FileNotFoundError(f"E_MISSING_SYSFS: INA3221 sensors not found under {sysfs_root}")
 
-    nvp_tpl = ((pre.get("env_manifest") or {}).get("nvpmodel") or {}).get("template_contract") or {}
-    contract = POWER_MODE_CONTRACTS.get(mode, POWER_MODE_CONTRACTS["15W"])
+    nvp = (pre.get("env_manifest") or {}).get("nvpmodel") or {}
+    nvp_tpl = nvp.get("template_section" if physical_p0 else "template_contract") or {}
+    contract = POWER_MODE_CONTRACTS[mode]
     emc_max_hz = nvp_tpl.get("emc_max_freq")
+    if physical_p0:
+        active = nvp.get("active_conf_resolved")
+        if (not active or nvp.get("etc_nvpmodel_conf_resolved") != active or pre.get("template_path") != active
+                or Path(active).name != contract["conf_basename"] or emc_max_hz != contract["emc_max_hz"]
+                or nvp_tpl.get("tpc_pg_mask") != contract["tpc_pg_mask"]):
+            failures.append("E_TEMPLATE_MISMATCH: default and active template or EMC/TPC differs")
+        if pre.get("cuda_sm_count") != 4:
+            failures.append("E_SM_COUNT: initial probe did not report 4 SM")
+        if failures:
+            raise RuntimeError("E_HARDWARE_PRECHECK_FAILED: " + "; ".join(failures))
     if emc_max_hz is None and fixture_mode:
         emc_max_hz = contract["emc_max_hz"]
     if verify_emc and emc_max_hz is not None and int(emc_max_hz) != 2_133_000_000:
@@ -1163,30 +1269,52 @@ def execute_hardware_precheck(
     if fixture_mode and "cuda_sm_count" not in cuda_probe_info:
         cuda_probe_info["cuda_sm_count"] = pre.get("cuda_sm_count")
 
-    _emit_phase("settle_start", settle_s=settle_s)
-    t_settle0 = clock.monotonic()
-    clock.sleep(settle_s)
-    actual_settle_s = round(clock.monotonic() - t_settle0, 6)
-    _emit_phase("settle_end", actual_settle_s=actual_settle_s)
+    if physical_p0:
+        ep.write_once_json(raw_dir / "sm_probe.json", cuda_probe_info)
+        if not cuda_probe_info.get("available") or cuda_probe_info.get("cuda_sm_count") != 4:
+            raise RuntimeError(f"E_SM_COUNT: independent probe {cuda_probe_info}")
+        if (pre.get("mode_id") != contract["mode_id"] or pre.get("online_cpus") != contract["online_cpus"]
+                or pre.get("gpu_max_freq_hz") != contract["gpu_max_hz"] or obs_cpu_khz != contract["cpu_max_khz"]
+                or not nvp.get("gpu_governor") or nvp_tpl.get("gpu_max_freq") != contract["gpu_max_hz"]
+                or any(type(nvp.get(k)) is not int or nvp[k] < 0 for k in ("fan_rpm", "fan_pwm"))
+                or any(not cpu.get("scaling_governor") or cpu.get("scaling_max_freq_khz") != contract["cpu_max_khz"]
+                       for cpu in (nvp.get("cpu_freqs", {}).get(f"cpu{i}", {}) for i in contract["cpu_indices"]))):
+            raise RuntimeError("E_HARDWARE_PRECHECK_FAILED: missing or inconsistent clock, governor or fan evidence")
+        if not {"VDD_IN", "VDD_CPU_GPU_CV", "VDD_SOC"}.issubset(ina_meta.get("channels", {})):
+            raise RuntimeError("E_MISSING_SYSFS: incomplete INA3221 channels")
+        if failures:
+            raise RuntimeError("E_HARDWARE_PRECHECK_FAILED: " + "; ".join(failures))
+    record_tegra = physical_p0 and tel.get("record_tegrastats") is True
+    recorder = _p0_tegrastats(raw_dir, interval_ms, clock) if record_tegra else nullcontext({})
+    with recorder as tegra:
+        _emit_phase("settle_start", settle_s=settle_s)
+        tegra["settle_start_ns"] = phase_records[-1]["t_mono_ns"]
+        t_settle0 = clock.monotonic()
+        clock.sleep(settle_s)
+        actual_settle_s = round(clock.monotonic() - t_settle0, 6)
+        _emit_phase("settle_end", actual_settle_s=actual_settle_s)
 
-    _emit_phase("idle_start", idle_s=idle_s, interval_ms=interval_ms)
-    t_idle0 = clock.monotonic()
-    idle_rows = _collect_telemetry_rows(
-        raw_dir,
-        "idle_baseline_pre",
-        duration_s=idle_s,
-        interval_ms=interval_ms,
-        sysfs_root=sysfs_root,
-        r2_id=r2_id,
-        plan_id=plan_id,
-        phase_label="idle_baseline_pre",
-        fixture_mode=fixture_mode,
-        clock=clock,
-        require_ina=True,
-    )
-    actual_idle_s = round(clock.monotonic() - t_idle0, 6)
-    idle_mean_w, _mid_ns, idle_tj_c = _mean_vdd_in(idle_rows)
-    _emit_phase("idle_end", actual_idle_s=actual_idle_s, n_samples=len(idle_rows), idle_mean_w=idle_mean_w)
+        _emit_phase("idle_start", idle_s=idle_s, interval_ms=interval_ms)
+        tegra["idle_start_ns"] = phase_records[-1]["t_mono_ns"]
+        t_idle0 = clock.monotonic()
+        idle_rows = _collect_telemetry_rows(
+            raw_dir,
+            "idle_baseline_pre",
+            duration_s=idle_s,
+            interval_ms=interval_ms,
+            sysfs_root=sysfs_root,
+            r2_id=r2_id,
+            plan_id=plan_id,
+            phase_label="idle_baseline_pre",
+            fixture_mode=fixture_mode,
+            clock=clock,
+            require_ina=True,
+            strict_idle=physical_p0,
+        )
+        actual_idle_s = round(clock.monotonic() - t_idle0, 6)
+        tegra["idle_end_ns"] = clock.now_ns()
+        idle_mean_w, _mid_ns, idle_tj_c = _mean_vdd_in(idle_rows)
+        _emit_phase("idle_end", actual_idle_s=actual_idle_s, n_samples=len(idle_rows), idle_mean_w=idle_mean_w)
     _emit_phase("precheck_done", status="PASS" if not failures else "FAIL")
 
     effective_parameters = {
@@ -1198,6 +1326,7 @@ def execute_hardware_precheck(
         "idle_s_actual": actual_idle_s,
         "interval_ms": interval_ms,
         "idle_n_samples": len(idle_rows),
+        **({"record_tegrastats": True, "record_trajectory": True} if record_tegra else {}),
         "idle_vdd_in_mean_w": idle_mean_w,
         "idle_tj_mean_c": idle_tj_c,
         "read_ina3221_meta": read_ina_meta,
@@ -1235,6 +1364,10 @@ def execute_hardware_precheck(
         "thermal_zones": thermal_zones,
         "fan": fan_sensors,
         "subprocess_cuda_probe": cuda_probe_info,
+        **({"tegrastats": tegra,
+            "tegrastats_raw": (raw_dir / "tegrastats.txt").read_bytes().decode(),
+            "tegrastats_receipts": (raw_dir / "tegrastats_receipt.jsonl").read_bytes().decode(),
+            } if record_tegra else {}),
         "idle_baseline_pre_sha256": sha256_bytes(idle_csv_bytes),
         "idle_vdd_in_mean_w": idle_mean_w,
         "idle_tj_mean_c": idle_tj_c,
@@ -1361,6 +1494,7 @@ def execute_empty_shell(
         events,
         requested_interval_ms=interval_ms,
         expected_pid=child_pid,
+        expected_start_ticks=start_ticks,
         required_phases=ea.REQUIRED_MEMORY_PHASES,
     )
     if int(analysis.get("n_rows", 0)) <= 0:
@@ -1376,12 +1510,15 @@ def execute_empty_shell(
 
     raw_dev = child_out.get("device_fields")
     device_fields: dict[str, int | None] = {
+        "torch_cuda_allocated": None,
+        "torch_cuda_reserved": None,
+        "device_free": None,
         "torch_cuda_allocated_peak": None,
         "torch_cuda_reserved_peak": None,
         "trt_context_requested": None,
     }
     if isinstance(raw_dev, Mapping):
-        for k in ("torch_cuda_allocated_peak", "torch_cuda_reserved_peak", "trt_context_requested"):
+        for k in device_fields:
             if k in raw_dev:
                 device_fields[k] = raw_dev[k]
 
@@ -1410,10 +1547,7 @@ def execute_empty_shell(
 
     hwms = [int(r["vm_hwm_bytes"]) for r in rss_export if str(r.get("vm_hwm_bytes", "")).strip() != ""]
     vm_hwm_bytes = max(hwms) if hwms else analysis.get("vmhwm_final_bytes")
-    steady_med = (analysis.get("steady_state") or {}).get("rss_median_bytes")
-    if steady_med is None:
-        all_rss = [int(r["vm_rss_bytes"]) for r in rss_export if str(r.get("vm_rss_bytes", "")).strip() != ""]
-        steady_med = tcore.quantile_r7(all_rss, 0.5) if all_rss else None
+    steady_med = analysis["steady_state"]["rss_median_bytes"]
 
     effective_parameters = {
         "shell_kind": shell_kind,
@@ -1500,6 +1634,8 @@ def execute_pulse_calibration(
     clock: RealExecutionClock | VirtualExecutionClock,
 ) -> dict[str, Any]:
     jr = _jr()
+    if not fixture_mode and clock.is_virtual:
+        raise RuntimeError("E_PULSE_CLOCK: virtual timing requires simulation")
     cal = dict(task.get("calibration_parameters") or {})
     tel = dict(task.get("telemetry_policy") or {})
     expected_outputs = [Path(str(x)).name for x in (task.get("expected_outputs") or ())]
@@ -1565,9 +1701,18 @@ def execute_pulse_calibration(
                     if not rows:
                         raise RuntimeError(f"E_NO_MEMORY_SAMPLES: cpu_pulse iv={iv_ms} hold={spec.hold_ms} produced 0 rows")
                     event_times = {e["phase"]: int(e["t_mono_ns"]) for e in run_res["events"]}
-                    if run_res["returncode"] != 0 or run_res["malformed_event_lines"] or not rows[-1]["final_read"]:
+                    if (run_res["returncode"] != 0 or run_res["malformed_event_lines"] or not rows[-1]["final_read"]
+                            or not run_res["final_ack"] or run_res["sampler_error"] or not run_res["start_ticks"]
+                            or run_res["pid"] in child_pids
+                            or any(r["pid"] != run_res["pid"] or r["start_ticks"] != run_res["start_ticks"]
+                                   or not r["pid_ok"] or r["proc_gone"] for r in rows)):
                         raise RuntimeError("E_CPU_PULSE_LIFECYCLE: invalid child exit or missing final read")
-                    baseline = [r for r in rows if event_times["interpreter_ready"] <= r["t_mono_ns"] < event_times["pulse_alloc_begin"]]
+                    baseline = [r for r in rows if mp.sample_coverage(
+                        r, event_times["interpreter_ready"], event_times["pulse_alloc_begin"]) == "complete"]
+                    coverage = run_res["pulse_result"].get("coverage", {})
+                    if (not coverage or coverage["post"]["complete"] == 0 or coverage["hold"]["invalid"]
+                            or any(r[k] == "" for r in rows for k in mp.REQUIRED_FIELDS)):
+                        raise RuntimeError("E_CPU_PULSE_COVERAGE: invalid reads or missing post-release observation")
                     blanks = calibrator.blank_fluctuation(baseline)
                     if blanks["n_samples"] < 2:
                         raise RuntimeError("E_CPU_PULSE_BASELINE: need at least two pre-allocation RSS samples")
@@ -1576,9 +1721,11 @@ def execute_pulse_calibration(
                     child_pids.append(pid0)
                     iv_read_ns.extend(int(r["read_ns"]) for r in rows if str(r.get("read_ns", "")).strip() != "")
                     all_rss_export.extend(
-                        _format_rss_trace_rows(rows, start_ticks=None, phase_events=run_res["events"])
+                        _format_rss_trace_rows(rows, start_ticks=run_res["start_ticks"], phase_events=run_res["events"])
                     )
-                    pr = {**run_res["pulse_result"], "interval_ms": iv_ms, "pid": pid0, "event_times_ns": event_times, "blank": blanks}
+                    pr = {**run_res["pulse_result"], "interval_ms": iv_ms, "pid": pid0,
+                          "start_ticks": run_res["start_ticks"], "child_exit_code": run_res["returncode"],
+                          "final_ack": run_res["final_ack"], "event_times_ns": event_times, "blank": blanks}
                     iv_results.append(pr)
                     cpu_pulses_all.append(pr)
                 results_by_interval[iv_ms] = iv_results
@@ -1665,8 +1812,18 @@ def execute_pulse_calibration(
                     snap["boundary_phase"] = "post_pulse"
                     rows_p.append(snap)
 
+                    # Use the fixture's declared 25 us read cost for the entire read.
+                    for r in rows_p:
+                        r["read_ns"] = 25_000
+                    events_p.insert(0, {"t_mono_ns": rows_p[0]["t_mono_ns"], "phase": "interpreter_ready", "pid": sim_pid})
+                    events_p.extend([
+                        {"t_mono_ns": t_rel_target + 1, "phase": "pulse_release_done", "pid": sim_pid},
+                        {"t_mono_ns": t_post + 25_000, "phase": "pre_exit", "pid": sim_pid},
+                    ])
                     ev = calibrator.evaluate_pulse(rows_p, events_p, spec)
-                    ev["interval_ms"] = iv_ms
+                    ev.update(interval_ms=iv_ms, pid=sim_pid, start_ticks=sim_ticks,
+                              event_times_ns={e["phase"]: e["t_mono_ns"] for e in events_p},
+                              blank=calibrator.blank_fluctuation(rows_p[:2]))
                     iv_results.append(ev)
                     cpu_pulses_all.append(ev)
                     all_rss_export.extend(_format_rss_trace_rows(rows_p, start_ticks=sim_ticks, phase_events=events_p))
@@ -1831,6 +1988,27 @@ def execute_pulse_calibration(
         "note": mp.UNIFIED_MEMORY_NOTE,
     }
     status = "PASS" if (child_rc == 0 and gpu_out.get("status") == "PASS" and len(rss_export) > 0) else "FAIL"
+    coverage_errors = []
+    coverage_by_pulse = []
+    if not fixture_mode:
+        if (not start_ticks or not rss_export[-1]["final_read"] or gpu_out.get("worker_pid") != child_pid
+                or any(r["pid"] != child_pid or r["start_ticks"] != start_ticks or not r["pid_ok"]
+                       or r["proc_gone"] or any(r[k] == "" for k in mp.REQUIRED_FIELDS) for r in rss_rows)):
+            coverage_errors.append("GPU pulse process identity or final read")
+        pulses = gpu_out.get("gpu_pulses") or []
+        if len(pulses) != len(durations_ms) * repeats:
+            coverage_errors.append("GPU pulse count")
+        for i, pulse in enumerate(pulses):
+            observed = {}
+            for begin, end in (("t_pre_idle_ns", "t_alloc_ns"), ("t_hold_ns", "t_release_ns"),
+                               ("t_release_done_ns", "t_post_idle_end_ns")):
+                counts = mp.coverage_counts(rss_rows, pulse[begin], pulse[end])
+                observed[begin] = counts
+                if not counts["complete"] or counts["invalid"]:
+                    coverage_errors.append(f"pulse {i}: no complete sample in {begin}..{end}")
+            coverage_by_pulse.append(observed)
+        if coverage_errors:
+            status = "FAIL"
     effective_parameters = {
         "pulse_kind": "gpu",
         "adapter_kind": adapter_kind,
@@ -1866,6 +2044,8 @@ def execute_pulse_calibration(
         "gpu_pulses": list(gpu_out.get("gpu_pulses") or []),
         "summary": gpu_out.get("summary") or {},
         "uma_rss_summary": uma_rss_summary,
+        "coverage_errors": coverage_errors,
+        "coverage_by_pulse": coverage_by_pulse,
         "rss_trace_sha256": rss_sha,
     }
     json_name = next((o for o in expected_outputs if o.endswith(".json")), "gpu_pulse_calibration.json")
@@ -1876,7 +2056,7 @@ def execute_pulse_calibration(
     return {
         "status": status,
         "error_code": None if status == "PASS" else str(gpu_out.get("error_code") or "E_GPU_PULSE_CALIBRATION_FAILED"),
-        "error": None if status == "PASS" else str(gpu_out.get("error") or "GPU pulse calibration failed"),
+        "error": None if status == "PASS" else str(gpu_out.get("error") or coverage_errors or "GPU pulse calibration failed"),
         "effective_parameters": effective_parameters,
         "artifacts": artifacts,
         "summary": {
@@ -2199,6 +2379,9 @@ def execute_observer_aa(
         "actual_windows": len(rows_a1),
         "latency_summary": stats_a1,
         "aa_noise_analysis": aa_noise,
+        "passes": [{field: item.get(field) for field in ("worker_pid", "start_ticks", "warmup_executed",
+                    "warmup_bounds_ns", "precision_info", "observer", "backend", "loader_variant")}
+                   for item in (r1, r2)],
         "files": {
             "repeat_per_window.csv": {"sha256": sha256_bytes(repeat_bytes), "size": len(repeat_bytes)},
             "per_window.csv": {"sha256": pw_sha, "size": len(pw_bytes)},
@@ -3029,7 +3212,7 @@ def execute_power_interval(
         pw_out = jr._run_isolated_worker(
             "_worker-r2-power",
             pw_req,
-            cpu_threads=1 if backend == "cpu1" else (4 if backend == "cpu4" else None),
+            cpu_threads=4 if backend == "cpu4" else 1,
             hide_gpu=backend in ("cpu1", "cpu4", "cpu_fp32"),
             timeout_s=int(task.get("max_seconds") or 360),
         )
@@ -3536,7 +3719,7 @@ def execute_memory_startup(
 
     tag = mp.EvidenceTag(kind=kind, r2_id=r2_id, plan_id=plan_id, host=platform.node() or "jetson")
     hide_gpu = backend in ("cpu1", "cpu4", "cpu_fp32")
-    cpu_threads = 1 if backend == "cpu1" else (4 if backend == "cpu4" else None)
+    cpu_threads = 4 if backend == "cpu4" else 1
     launch_ns = clock.now_ns()
 
     child_req: dict[str, Any] = {
@@ -3625,6 +3808,7 @@ def execute_memory_startup(
         events,
         requested_interval_ms=interval_ms,
         expected_pid=child_pid,
+        expected_start_ticks=start_ticks,
         required_phases=ea.REQUIRED_MEMORY_PHASES,
     )
     if int(analysis.get("n_rows", 0)) <= 0:
@@ -3638,16 +3822,9 @@ def execute_memory_startup(
     rss_sha = sha256_bytes(rss_bytes)
     phase_sha = sha256_bytes(phase_bytes)
 
-    raw_dev = child_out.get("device_fields")
-    device_fields: dict[str, int | None] = {
-        "torch_cuda_allocated_peak": None,
-        "torch_cuda_reserved_peak": None,
-        "trt_context_requested": None,
-    }
-    if isinstance(raw_dev, Mapping):
-        for k in ("torch_cuda_allocated_peak", "torch_cuda_reserved_peak", "trt_context_requested"):
-            if k in raw_dev:
-                device_fields[k] = raw_dev[k]
+    device_fields = {key: (child_out.get("device_fields") or {}).get(key) for key in
+                     ("torch_cuda_allocated", "torch_cuda_reserved", "torch_cuda_allocated_peak",
+                      "torch_cuda_reserved_peak", "device_free", "trt_context_requested")}
 
     predictions = list(child_out.get("predictions") or [])
     if len(predictions) != count:
@@ -3685,29 +3862,9 @@ def execute_memory_startup(
 
     hwms = [int(r["vm_hwm_bytes"]) for r in rss_export if str(r.get("vm_hwm_bytes", "")).strip() != ""]
     vm_hwm_bytes = max(hwms) if hwms else analysis.get("vmhwm_final_bytes")
-    # Match exact steady_rss_median calculation depending on whether phase_events.jsonl is published
-    publish_phase_events = ("phase_events.jsonl" in expected_outputs) or (not expected_outputs)
-    if publish_phase_events:
-        steady_med = (analysis.get("steady_state") or {}).get("rss_median_bytes")
-    else:
-        in_st = False
-        st_vals: list[int] = []
-        for r in rss_export:
-            bph_r = str(r.get("boundary_phase") or "")
-            if bph_r in ("steady_start", "steady", "steady_state"):
-                in_st = True
-            if in_st and str(r.get("vm_rss_bytes", "")).strip() != "":
-                st_vals.append(int(r["vm_rss_bytes"]))
-            if bph_r == "pre_exit":
-                in_st = False
-        steady_med = (
-            tcore.quantile_r7(st_vals, 0.5)
-            if st_vals
-            else (analysis.get("steady_state") or {}).get("rss_median_bytes")
-        )
+    steady_med = analysis["steady_state"]["rss_median_bytes"]
     if steady_med is None:
-        all_rss = [int(r["vm_rss_bytes"]) for r in rss_export if str(r.get("vm_rss_bytes", "")).strip() != ""]
-        steady_med = tcore.quantile_r7(all_rss, 0.5) if all_rss else None
+        raise RuntimeError("E_MEMORY_TRACE: missing complete steady observations")
 
     phases_seen = {str(e.get("phase")) for e in events}
     phases_ok = all(ph in phases_seen for ph in ea.REQUIRED_MEMORY_PHASES)
@@ -3762,6 +3919,8 @@ def execute_memory_startup(
         "n_rows": len(rss_export),
         "vm_hwm_bytes": vm_hwm_bytes,
         "steady_rss_median_bytes": steady_med,
+        "precision_info": child_out.get("precision_info"),
+        "payload_bytes": child_out.get("payload_bytes"),
         "device_fields": device_fields,
         "phase_durations_ms": mp.phase_durations_ms(events),
         "prediction_ok": pred_ok,
@@ -3922,7 +4081,7 @@ def execute_timing_resolution(
     tr_out = jr._run_isolated_worker(
         "_worker-timing-resolution",
         tr_req,
-        cpu_threads=1 if backend == "cpu1" else (4 if backend == "cpu4" else None),
+        cpu_threads=4 if backend == "cpu4" else 1,
         hide_gpu=backend in ("cpu1", "cpu4", "cpu_fp32"),
         timeout_s=int(task.get("max_seconds") or 180),
     )
@@ -3972,6 +4131,8 @@ def execute_timing_resolution(
         "query_count": tr_req["query_count"],
         "query_sha256": tr_out.get("query_sha256"),
         "results_by_block_size": results_by_bs,
+        **{key: tr_out[key] for key in ("worker_pid", "start_ticks", "warmup_executed", "warmup_span_ns",
+                                        "precision_info", "timer", "synchronize_cuda")},
         "a3_gate_decision": a3_decision,
     }
     json_name = next((o for o in expected_outputs if o.endswith(".json")), "timing_resolution_probe.json")

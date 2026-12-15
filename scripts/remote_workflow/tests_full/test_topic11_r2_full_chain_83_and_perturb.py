@@ -192,6 +192,10 @@ def drive(tmp, bundle, plan, mode, out, smoke, *, perturbed=False):
         save(dest/"trace.json", {**record, "sha256s": shas, "TEST_ONLY": True})
         for name in shas:
             shutil.copyfile(task_dir/name, dest/name)
+        if mode == "15W" and not perturbed and task["phase"] == "P1":
+            shutil.copyfile(wire.root / "work/pilot" / payload["pilot_id"] / key / "pilot_task.done.json",
+                            dest / "pilot_task.done.json")
+            shutil.copyfile(task_dir.parent.parent / "pilot_materials.json", dest.parent / "15W.pilot_materials.json")
         records.append(record)
     return records
 

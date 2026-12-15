@@ -1247,9 +1247,9 @@ class EdgeArtifactsContractTests(unittest.TestCase):
             rss_bytes = ea.render_csv_bytes(
                 rss_cols,
                 [
-                    {"t_mono_ns": 1000, "pid": 99, "start_ticks": 123, "vm_rss_bytes": 10000, "vm_hwm_bytes": 12000, "pss_bytes": 9000, "mem_available_bytes": 500000, "swap_free_bytes": 100000, "threads": 2, "boundary_phase": "process_start"},
-                    {"t_mono_ns": 5000, "pid": 99, "start_ticks": 123, "vm_rss_bytes": 14000, "vm_hwm_bytes": 16000, "pss_bytes": 13000, "mem_available_bytes": 490000, "swap_free_bytes": 100000, "threads": 2, "boundary_phase": "steady_start"},
-                    {"t_mono_ns": 6000, "pid": 99, "start_ticks": 123, "vm_rss_bytes": 16000, "vm_hwm_bytes": 16000, "pss_bytes": 15000, "mem_available_bytes": 490000, "swap_free_bytes": 100000, "threads": 2, "boundary_phase": "pre_exit"},
+                    {"t_mono_ns": 1000, "pid": 99, "start_ticks": 123, "read_ns": 50, "vm_rss_bytes": 10000, "vm_hwm_bytes": 12000, "pss_bytes": 9000, "mem_available_bytes": 500000, "swap_free_bytes": 100000, "threads": 2, "boundary_phase": "process_start"},
+                    {"t_mono_ns": 5000, "pid": 99, "start_ticks": 123, "read_ns": 50, "vm_rss_bytes": 14000, "vm_hwm_bytes": 16000, "pss_bytes": 13000, "mem_available_bytes": 490000, "swap_free_bytes": 100000, "threads": 2, "boundary_phase": "steady_start"},
+                    {"t_mono_ns": 5900, "pid": 99, "start_ticks": 123, "read_ns": 50, "vm_rss_bytes": 16000, "vm_hwm_bytes": 16000, "pss_bytes": 15000, "mem_available_bytes": 490000, "swap_free_bytes": 100000, "threads": 2, "boundary_phase": "pre_exit"},
                 ],
             )
             pe_bytes = ea.render_jsonl_bytes(

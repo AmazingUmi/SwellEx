@@ -266,6 +266,8 @@ class TimingResult:
     pred_range_km: tuple[float | None, ...] | None = None
     window_center_s: tuple[float | None, ...] | None = None
     window_count: int = DEFAULT_WINDOW_COUNT
+    shared_boundaries: bool = False
+    native_clock: bool = False
 
     @property
     def n(self) -> int:
@@ -410,6 +412,9 @@ class TimingResult:
         ):
             if opt_col is not None and len(opt_col) != n:
                 problems.append(("TM-COUNT", -1, f"{opt_name} length {len(opt_col)} != {n}"))
+        if problems:
+            return problems
+        gaps = self.gap_ns()
         cols: list[tuple[str, tuple[int, ...]]] = [("begin", self.begin_ns)]
         cols.extend((f"mark_{s}", c) for s, c in self.marks_ns)
         cols.append(("end", self.end_ns))
@@ -425,6 +430,11 @@ class TimingResult:
                 prev = col[i]
             if self.mono_end_ns[i] < self.mono_begin_ns[i]:
                 problems.append(("TM-MONO", i, "monotonic end earlier than begin"))
+            if self.shared_boundaries and (self.begin_ns[i] != self.mono_begin_ns[i]
+                                           or self.end_ns[i] != self.mono_end_ns[i]):
+                problems.append(("TM-CLOCK", i, "shared boundary timestamps disagree"))
+            if gaps[i] < 0:
+                problems.append(("TM-GAP", i, f"stage durations exceed wall time by {-gaps[i]} ns"))
             if i > 0 and (self.begin_ns[i] < self.end_ns[i - 1] or self.mono_begin_ns[i] < self.mono_end_ns[i - 1]):
                 problems.append(("TM-MONO", i, "window begins before the previous window ended"))
             for dname, dcol in (
@@ -487,6 +497,12 @@ class WindowTimer:
     ``begin_window`` / ``mark`` / ``end_window`` are the only hot-path methods.
     They read the injected clocks and write integers.  ``stages`` selects which of
     A (frontend), B (transfer/sync) and C (inference) are recorded, in order.
+
+    Native timing requires a common monotonic OS clock. One actual read at
+    each endpoint serves both alignment and elapsed time. Agreement is a
+    structural check, not evidence of independent clock accuracy. Explicitly
+    injected clocks retain separate reads for testing distinct time domains.
+    One explicitly shared injected callable can model a single virtual clock.
     """
 
     def __init__(
@@ -498,6 +514,7 @@ class WindowTimer:
         mono_ns: Callable[[], int] = time.monotonic_ns,
         block_threshold_ms: float | None = None,
         window_count: int = DEFAULT_WINDOW_COUNT,
+        shared_boundaries: bool | None = None,
     ) -> None:
         if not isinstance(capacity, int) or isinstance(capacity, bool) or capacity < 1:
             raise TimingError("TM-CAPACITY", f"capacity must be a positive int, got {capacity!r}")
@@ -528,6 +545,16 @@ class WindowTimer:
         self._open = 0
         self._perf = clock_ns
         self._mono = mono_ns
+        self._native_clock = clock_ns is time.perf_counter_ns and mono_ns is time.monotonic_ns
+        self._shared_boundaries = self._native_clock or (shared_boundaries is True and clock_ns is mono_ns)
+        if shared_boundaries is not None and shared_boundaries is not self._shared_boundaries:
+            raise TimingError("TM-CLOCK", "native clocks must share boundaries and injected clocks must be identical to share")
+        if self._native_clock:
+            perf = time.get_clock_info("perf_counter")
+            mono = time.get_clock_info("monotonic")
+            if (not perf.monotonic or perf.adjustable or not mono.monotonic or mono.adjustable
+                    or perf.implementation != mono.implementation):
+                raise TimingError("TM-CLOCK", "shared boundaries require matching native monotonic clocks")
         self._slot = dict(_STAGE_SLOT)
         self._events: list[tuple[int, str, int, Any]] = []
         self._block_threshold_ms = block_threshold_ms
@@ -547,8 +574,11 @@ class WindowTimer:
         self._base = base
         self._open = 1
         self._gc_win = win_idx
-        buf[base + 6] = self._mono()
-        buf[base + 1] = self._perf()
+        if self._shared_boundaries:
+            buf[base + 6] = buf[base + 1] = self._perf()
+        else:
+            buf[base + 6] = self._mono()
+            buf[base + 1] = self._perf()
 
     def mark(self, stage: str) -> None:
         t = self._perf()
@@ -592,7 +622,7 @@ class WindowTimer:
         stage_c_device_ns: int | None = None,
     ) -> None:
         t = self._perf()
-        m = self._mono()
+        m = t if self._shared_boundaries else self._mono()
         if not self._open:
             self._fail_state()
         i = self._n
@@ -712,6 +742,7 @@ class WindowTimer:
             pred_range_km=pred_col,
             window_center_s=center_col,
             window_count=self._window_count,
+            shared_boundaries=self._shared_boundaries, native_clock=self._native_clock,
         )
 
 
@@ -858,7 +889,10 @@ def write_outputs(
         "stages": list(result.stages),
         "csv_header": list(header),
         "has_extended_fields": header == PER_WINDOW_EXTENDED_HEADER,
-        "clocks": {"interval": "perf_counter_ns", "alignment": "monotonic_ns"},
+        "clocks": ({"interval": "perf_counter_ns", "alignment": "perf_counter_ns",
+                    "shared_boundaries": True, "implementation": time.get_clock_info("perf_counter").implementation}
+                   if result.native_clock else {"interval": "injected", "alignment": "injected",
+                                                     "shared_boundaries": result.shared_boundaries}),
         "n_events": len(lines),
         "wall_summary": latency_summary(result.wall_ms()) if result.n else None,
         "files": files,
@@ -1083,17 +1117,15 @@ class WarmupPolicy:
 # ---------------------------------------------------------------------------
 
 
+def _clock_tick(samples: tuple[int, ...]) -> int | None:
+    if any(a > b for a, b in zip(samples, samples[1:])):
+        raise TimingError("TM-MONO", "clock moved backwards during tick probe")
+    return min((b - a for a, b in zip(samples, samples[1:]) if b > a), default=None)
+
+
 def estimate_clock_tick_ns(clock_ns: Callable[[], int] = time.perf_counter_ns, reads: int = 2000) -> int | None:
     """Smallest positive difference between consecutive clock reads (None if all equal)."""
-    best: int | None = None
-    prev = clock_ns()
-    for _ in range(reads):
-        cur = clock_ns()
-        d = cur - prev
-        if d > 0 and (best is None or d < best):
-            best = d
-        prev = cur
-    return best
+    return _clock_tick(tuple(clock_ns() for _ in range(reads + 1)))
 
 
 def time_blocks(
@@ -1102,6 +1134,7 @@ def time_blocks(
     block_len: int,
     n_blocks: int,
     clock_ns: Callable[[], int] = time.perf_counter_ns,
+    bounds_ns: list[tuple[int, int]] | None = None,
 ) -> list[float]:
     """Per-window equivalent milliseconds of ``n_blocks`` blocks of ``block_len`` calls."""
     if block_len < 1 or n_blocks < 1:
@@ -1116,6 +1149,10 @@ def time_blocks(
             for _i in range(block_len):
                 workload()
         t1 = clock_ns()
+        if t1 < t0 or (bounds_ns and t0 < bounds_ns[-1][1]):
+            raise TimingError("TM-MONO", "clock moved backwards during block probe")
+        if bounds_ns is not None:
+            bounds_ns.append((t0, t1))
         out.append((t1 - t0) / block_len / NS_PER_MS)
     return out
 
@@ -1130,6 +1167,10 @@ class ResolutionProbeResult:
     empty_p95_ms: float
     repeat_abs_diff_p95_ms: float
     bound_ms: float
+    tick_samples_ns: tuple[int, ...]
+    empty_bounds_ns: tuple[tuple[int, int], ...]
+    a_bounds_ns: tuple[tuple[int, int], ...]
+    b_bounds_ns: tuple[tuple[int, int], ...]
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1141,6 +1182,10 @@ class ResolutionProbeResult:
             "empty_p95_ms": self.empty_p95_ms,
             "repeat_abs_diff_p95_ms": self.repeat_abs_diff_p95_ms,
             "bound_ms": self.bound_ms,
+            "tick_samples_ns": list(self.tick_samples_ns),
+            "empty_bounds_ns": [list(pair) for pair in self.empty_bounds_ns],
+            "a_bounds_ns": [list(pair) for pair in self.a_bounds_ns],
+            "b_bounds_ns": [list(pair) for pair in self.b_bounds_ns],
             "bound_definition": "max(P95 of empty-block per-window ms, P95 of |same-library repeat difference| ms)",
         }
 
@@ -1157,14 +1202,27 @@ def resolution_probe(
     """Empty-block and same-library repeat probe; clock is injectable."""
     if n_blocks < 2:
         raise TimingError("TM-PROBE-PARAM", "n_blocks must be >= 2 for P95 estimates")
-    tick = estimate_clock_tick_ns(clock_ns, tick_reads)
-    empty = time_blocks(empty_workload, block_len=block_len, n_blocks=n_blocks, clock_ns=clock_ns)
-    a = time_blocks(workload, block_len=block_len, n_blocks=n_blocks, clock_ns=clock_ns)
-    b = time_blocks(workload, block_len=block_len, n_blocks=n_blocks, clock_ns=clock_ns)
+    if tick_reads < 1:
+        raise TimingError("TM-PROBE-PARAM", "tick_reads must be positive")
+    samples = tuple(clock_ns() for _ in range(tick_reads + 1))
+    tick = _clock_tick(samples)
+    bounds: list[tuple[int, int]] = []
+
+    def measure(fn: Callable[[], Any] | None) -> list[float]:
+        return time_blocks(fn, block_len=block_len, n_blocks=n_blocks, clock_ns=clock_ns, bounds_ns=bounds)
+
+    empty = measure(empty_workload)
+    a = measure(workload)
+    b = measure(workload)
+    if bounds[0][0] < samples[-1]:
+        raise TimingError("TM-MONO", "block probe precedes clock tick samples")
     diffs = [abs(x - y) for x, y in zip(a, b)]
     e95 = quantile_r7(empty, 0.95)
     d95 = quantile_r7(diffs, 0.95)
-    return ResolutionProbeResult(tick, block_len, n_blocks, tuple(empty), tuple(diffs), e95, d95, max(e95, d95))
+    return ResolutionProbeResult(
+        tick, block_len, n_blocks, tuple(empty), tuple(diffs), e95, d95, max(e95, d95),
+        samples, tuple(bounds[:n_blocks]), tuple(bounds[n_blocks:2 * n_blocks]), tuple(bounds[2 * n_blocks:]),
+    )
 
 
 def classify_paired_difference(diffs_ms: Sequence[float], bound_ms: float) -> str:
@@ -1332,7 +1390,8 @@ def analyze_aa_noise(
                     "pair_index": idx,
                     "a1_ms": v1,
                     "a2_ms": v2,
-                    "abs_delta_ms": delta_ms,
+                    "delta_ms": delta_ms,
+                    "abs_delta_ms": abs(delta_ms),
                     "rel_pct": rel_pct,
                     "abs_rel_pct": abs(rel_pct),
                 }
@@ -1353,7 +1412,8 @@ def analyze_aa_noise(
             "pairs": pairs_out,
             "pair_rel_pcts": rels,
             "pair_abs_rel_pcts": abs_rels,
-            "pair_abs_delta_ms": deltas,
+            "pair_delta_ms": deltas,
+            "pair_abs_delta_ms": [abs(d) for d in deltas],
             "mean_rel_pct": mean_rel,
             "mean_abs_rel_pct": math.fsum(abs_rels) / n,
             "rms_rel_pct": rms_rel,
@@ -1489,7 +1549,8 @@ def analyze_observer_ab_ba(
                     "order": ord_s,
                     "a_ms": va,
                     "b_ms": vb,
-                    "abs_delta_ms": delta_ms,
+                    "delta_ms": delta_ms,
+                    "abs_delta_ms": abs(delta_ms),
                     "rel_pct": rel_pct,
                     "abs_rel_pct": abs(rel_pct),
                     "direction": direction,
@@ -1560,7 +1621,8 @@ def analyze_observer_ab_ba(
             "mean_rel_pct": mean_rel,
             "median_rel_pct": median_rel,
             "mean_abs_rel_pct": mean_abs_rel,
-            "mean_abs_delta_ms": mean_delta_ms,
+            "mean_delta_ms": mean_delta_ms,
+            "mean_abs_delta_ms": math.fsum(abs(d) for d in deltas) / n,
             "minmax_interval_pct": [min_rel, max_rel],
             "ci95_interval_pct": ci95,
             "evaluation_interval_pct": [env_lo, env_hi],

@@ -311,7 +311,10 @@ def read_start_ticks(pid: int, proc_root: str | os.PathLike[str] = "/proc") -> i
     """Return field 22 of ``/proc/<pid>/stat``; raise ``PidBindingError`` when unreadable."""
     path = Path(proc_root) / str(int(pid)) / "stat"
     try:
-        return int(parse_stat(path.read_text(encoding="utf-8", errors="replace"))["start_ticks"])
+        stat = parse_stat(path.read_text(encoding="utf-8", errors="replace"))
+        if stat["pid"] != int(pid) or stat["start_ticks"] <= 0:
+            raise PidBindingError(f"invalid process identity in {path}")
+        return int(stat["start_ticks"])
     except (OSError, ValueError) as exc:
         raise PidBindingError(f"cannot bind pid {pid}: {type(exc).__name__}: {exc}") from exc
 
@@ -364,6 +367,33 @@ def _truthy(v: Any) -> bool:
     return str(v).strip().lower() in ("1", "true", "yes")
 
 
+def _positive_int(value: Any) -> int | None:
+    """Accept native integers and decimal CSV fields without float rounding."""
+    if isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 19:
+        value = int(value)
+    return value if type(value) is int and 0 < value < 2**63 else None
+
+
+def sample_coverage(row: Mapping[str, Any], begin_ns: int, end_ns: int) -> str:
+    """Classify the complete read interval against a half-open observation window."""
+    start = _positive_int(row.get("t_mono_ns"))
+    duration = _positive_int(row.get("read_ns"))
+    if (start is None or duration is None or start + duration >= 2**63
+            or not 0 <= begin_ns < end_ns or not _truthy(row.get("pid_ok", 1))
+            or _truthy(row.get("proc_gone")) or row.get("sampler_error")):
+        return "invalid"
+    if start >= end_ns or start + duration <= begin_ns:
+        return "outside"
+    return "complete" if begin_ns <= start and start + duration <= end_ns else "partial"
+
+
+def coverage_counts(rows: Sequence[Mapping[str, Any]], begin_ns: int, end_ns: int) -> dict[str, int]:
+    counts = dict(complete=0, partial=0, outside=0, invalid=0)
+    for row in rows:
+        counts[sample_coverage(row, begin_ns, end_ns)] += 1
+    return counts
+
+
 # ---------------------------------------------------------------------------
 # rss_trace.csv
 # ---------------------------------------------------------------------------
@@ -374,6 +404,7 @@ RSS_TRACE_COLUMNS = (
     "plan_id",
     "host",
     "pid",
+    "start_ticks",
     "t_mono_ns",
     "requested_interval_ms",
     "actual_interval_ms",
@@ -453,6 +484,10 @@ def read_process_snapshot(
 ) -> dict[str, Any]:
     """One external read of the target and UMA system fields.
 
+    The read spans the first stat lookup through the final stat recheck,
+    including status, meminfo, optional sensors and smaps_rollup. Processing
+    and exporting the completed snapshot are outside the read interval.
+
     ``pid_ok`` is 0 when the start time (field 22) changed between the bind and
     this read, when the status ``Pid`` differs from the bound pid, or when the
     post-read stat re-check fails with an unexpected I/O / parse error.
@@ -482,6 +517,11 @@ def read_process_snapshot(
         row["pid_ok"] = 0
         return _finish()
     row["proc_state"] = stat["state"]
+    row["start_ticks"] = stat["start_ticks"]
+    if stat["pid"] != int(pid):
+        row["pid_ok"] = 0
+        missing.append("stat_pid_mismatch")
+        return _finish()
     if expected_start_ticks is not None and stat["start_ticks"] != int(expected_start_ticks):
         row["pid_ok"] = 0
         missing.append("start_ticks_changed")
@@ -560,7 +600,7 @@ def read_process_snapshot(
     # Re-check the binding after the reads (PID reuse mid-sample).
     try:
         stat2 = parse_stat((pdir / "stat").read_text(encoding="utf-8", errors="replace"))
-        if expected_start_ticks is not None and stat2["start_ticks"] != int(expected_start_ticks):
+        if stat2["pid"] != int(pid) or stat2["start_ticks"] != stat["start_ticks"]:
             row["pid_ok"] = 0
             missing.append("start_ticks_changed_during_read")
     except FileNotFoundError:
@@ -916,6 +956,7 @@ class ProcessMemorySampler:
         self._partial = b""
         self._last_smaps_ns: int | None = None
         self._last_regular_ns: int | None = None
+        self._first_read = threading.Event()
         self._final_done = False
         self._terminal = False
         self.error: str | None = None
@@ -986,6 +1027,7 @@ class ProcessMemorySampler:
                     row["actual_interval_ms"] = (int(row["t_mono_ns"]) - self._last_regular_ns) / 1e6
                 self._last_regular_ns = int(row["t_mono_ns"])
             self._rows.append(row)
+            self._first_read.set()
         return row
 
     def sample_once(self, *, read_smaps: bool | None = None, boundary_phase: str = "", final: bool = False) -> dict[str, Any]:
@@ -1055,11 +1097,17 @@ class ProcessMemorySampler:
         except Exception as exc:  # noqa: BLE001 - never silently kill the sampler thread
             self._record_error(f"sampler_thread:{type(exc).__name__}:{exc}")
             self._terminal = True
+            self._first_read.set()  # release the startup barrier on an immediate failure
 
     def start(self) -> "ProcessMemorySampler":
         self.bind()
         self._thread = threading.Thread(target=self._run, name="r2-memory-sampler", daemon=True)
         self._thread.start()
+        # An observer handshake must mean the sampler has actually read the
+        # process, even if the worker's startup phase is very short.
+        if not self._first_read.wait(timeout=5.0) or self.error or self._terminal:
+            self._stop.set()
+            raise MemoryProbeError(self.error or "observer failed to acquire first live memory sample")
         return self
 
     def stop(self, *, final_read: bool = True, timeout_s: float = 5.0) -> list[dict[str, Any]]:
@@ -1110,6 +1158,7 @@ def analyze_trace(
     *,
     requested_interval_ms: float | None = None,
     expected_pid: int | None = None,
+    expected_start_ticks: int | None = None,
     required_phases: Sequence[str] = MODEL_REQUIRED_PHASES,
     interval_tolerance: float = 2.0,
     gap_factor: float = 10.0,
@@ -1173,6 +1222,14 @@ def analyze_trace(
 
     gone = [r for r in rows if _truthy(r.get("proc_gone"))]
     live = [r for r in rows if not _truthy(r.get("proc_gone")) and _truthy(r.get("pid_ok", 1))]
+    ticks = {_positive_int(r.get("start_ticks")) for r in live}
+    if (len(ticks) > 1 or (expected_start_ticks is not None and ticks != {expected_start_ticks})
+            or any(_to_int(r.get("pid")) != pid for r in live)):
+        fail(F_PID_MISMATCH, "inconsistent PID or start_ticks")
+    invalid_reads = [r for r in live if sample_coverage(r, 0, 2**63) == "invalid"]
+    if invalid_reads:
+        fail(F_MISSING_FIELD, {"invalid_read_interval": len(invalid_reads)})
+        live = [r for r in live if sample_coverage(r, 0, 2**63) != "invalid"]
     regular = [r for r in live if not _truthy(r.get("final_read"))]
     finals = [r for r in live if _truthy(r.get("final_read"))]
 
@@ -1311,9 +1368,14 @@ def analyze_trace(
 
     # Per-phase sampled maxima
     phase_stats: dict[str, dict[str, Any]] = {}
+    boundaries = [int(e["t_mono_ns"]) for e in events]
+    crossing = []
     for r in regular + finals:
         rss = _to_int(r.get("vm_rss_bytes"))
         if rss is None:
+            continue
+        if any(int(r["t_mono_ns"]) < b < int(r["t_mono_ns"]) + int(r["read_ns"]) for b in boundaries):
+            crossing.append(int(r["t_mono_ns"]))
             continue
         ph = _phase_of(int(r["t_mono_ns"]), events)
         st = phase_stats.setdefault(ph, {"n_samples": 0, "rss_max_bytes": 0, "rss_first_t_mono_ns": int(r["t_mono_ns"])})
@@ -1327,25 +1389,32 @@ def analyze_trace(
         st["rss_max_mib"] = _mib(st["rss_max_bytes"])
         st["rss_max_is_sampling_lower_bound"] = True
     out["phase_sampled_max"] = phase_stats
+    out["partial_phase_read_starts_ns"] = crossing
 
     ev_t: dict[str, int] = {}  # first occurrence of each phase wins
     for e in events:
         ev_t.setdefault(str(e["phase"]), int(e["t_mono_ns"]))
     t_ready = ev_t.get("ready_for_input")
-    start_rows = [r for r in regular + finals if t_ready is not None and int(r["t_mono_ns"]) < t_ready and _to_int(r.get("vm_rss_bytes")) is not None]
+    # Startup includes observations while the worker waits for observer attach.
+    start_rows = [r for r in live if t_ready is not None and sample_coverage(r, 0, t_ready) == "complete"
+                  and _to_int(r.get("vm_rss_bytes")) is not None]
+    out["startup_coverage"] = coverage_counts(rows, 0, t_ready) if t_ready is not None else None
+    out["startup_max_is_sampling_lower_bound"] = True
     out["startup_sampled_max_bytes"] = max((_to_int(r["vm_rss_bytes"]) for r in start_rows), default=None)
+    if "ready_for_input" in required_phases and not start_rows:
+        fail(F_NO_SAMPLES, "no complete startup read")
 
     # Steady state (incorporates both regular samples and finals, plus smaps_rollup RSS/PSS)
     t_steady = ev_t.get("steady_start")
     t_pre = ev_t.get("pre_exit")
     steady: dict[str, Any] | None = None
-    if t_steady is not None:
+    if t_steady is not None and t_pre is not None:
+        out["steady_coverage"] = coverage_counts(rows, t_steady, t_pre)
         srows = sorted(
             (
                 r
                 for r in (regular + finals)
-                if int(r["t_mono_ns"]) >= t_steady
-                and (t_pre is None or int(r["t_mono_ns"]) <= t_pre)
+                if sample_coverage(r, t_steady, t_pre) == "complete"
                 and _to_int(r.get("vm_rss_bytes")) is not None
             ),
             key=lambda r: int(r["t_mono_ns"]),
@@ -1371,6 +1440,25 @@ def analyze_trace(
                 "smaps_pss_last_bytes": smaps_pss[-1] if smaps_pss else None,
             }
     out["steady_state"] = steady
+    # A fixed-size inference burst can finish before the end of the observation.
+    # Keep the full steady interval and report the active subset independently.
+    active_end = ev_t.get("x_active_end")
+    if active_end is not None:
+        if t_steady is None or t_pre is None or not t_steady < active_end <= t_pre:
+            fail(F_NO_SAMPLES, "invalid active observation bounds")
+        else:
+            active = [int(r["vm_rss_bytes"]) for r in regular + finals
+                      if sample_coverage(r, t_steady, active_end) == "complete"
+                      and _to_int(r.get("vm_rss_bytes")) is not None]
+            out["active_burst"] = {
+                "duration_ns": active_end - t_steady,
+                "post_burst_ns": t_pre - active_end,
+                "complete": len(active),
+                "rss_median_bytes": quantile_r7(active, 0.5) if active else None,
+                "rss_p95_bytes": quantile_r7(active, 0.95) if active else None,
+            }
+    if "steady_start" in required_phases and steady is None:
+        fail(F_NO_SAMPLES, "no complete steady read")
 
     last_rss = [_to_int(r.get("vm_rss_bytes")) for r in (valid_finals or live) if _to_int(r.get("vm_rss_bytes")) is not None]
     out["rss_last_bytes"] = last_rss[-1] if last_rss else None
@@ -1490,12 +1578,15 @@ while time.monotonic_ns() < t_end:
     time.sleep(0.0005)
 emit("pulse_release")
 del buf
+emit("pulse_release_done")
 time.sleep(POST_S)
 emit("pre_exit")
 deadline = time.monotonic() + 2.0
 while time.monotonic() < deadline and not os.path.exists(ACK):
     time.sleep(0.005)
 os.close(fd)
+if not os.path.exists(ACK):
+    sys.exit(2)
 '''
 
 
@@ -1607,7 +1698,9 @@ class TorchCudaGpuPulseAdapter:
     def release(self, token: int, *, clear_cache: bool | None = None) -> dict[str, dict[str, int | None]]:
         torch = self._import_torch()
         dev = torch.device(self.device)
-        buf = self._allocations.pop(token, None)
+        if token not in self._allocations:
+            raise MemoryProbeError(f"Unknown or already released CUDA pulse token {token}")
+        buf = self._allocations.pop(token)
         del buf
         torch.cuda.synchronize(dev)
         after_del = self.snapshot()
@@ -1897,9 +1990,11 @@ class PulseCalibrator:
         required_obs = (
             "allocated_before_bytes",
             "allocated_during_bytes",
+            "allocated_after_del_bytes",
             "allocated_after_release_bytes",
             "reserved_before_bytes",
             "reserved_during_bytes",
+            "reserved_after_del_bytes",
             "reserved_after_release_bytes",
             "max_allocated_during_bytes",
             "max_reserved_during_bytes",
@@ -1931,16 +2026,22 @@ class PulseCalibrator:
                 f"|increment_error_pct|={abs(inc_err):.3f}% > {self.max_bias_pct:.3f}%",
             )
         alloc_before = _to_int(res.get("allocated_before_bytes"))
+        alloc_deleted = _to_int(res.get("allocated_after_del_bytes"))
         alloc_after = _to_int(res.get("allocated_after_release_bytes"))
-        if alloc_before is not None and alloc_after is not None:
+        # Retained reserved blocks are allowed. Live tensor bytes must already
+        # return to baseline before releasing unused allocator cache.
+        if alloc_before is not None and alloc_deleted is not None and alloc_after is not None:
+            delete_residual = alloc_deleted - alloc_before
             residual = alloc_after - alloc_before
-            released_ok = abs(residual) <= int(release_tolerance_bytes)
+            released_ok = max(abs(delete_residual), abs(residual)) <= int(release_tolerance_bytes)
+            res["delete_residual_bytes"] = delete_residual
             res["release_residual_bytes"] = residual
             res["released_ok"] = released_ok
             if not released_ok:
                 _fail(
                     F_RELEASE_NOT_VERIFIED,
-                    f"allocated residual {residual} bytes exceeds tolerance {release_tolerance_bytes} bytes",
+                    f"allocated residual after del / release {delete_residual} / {residual} bytes "
+                    f"exceeds tolerance {release_tolerance_bytes} bytes",
                 )
         else:
             res["released_ok"] = False
@@ -1996,6 +2097,12 @@ class PulseCalibrator:
             )
             return base_record
 
+        # Keep CUDA initialization out of the pre-allocation observation window.
+        # The external sampler uses these monotonic bounds for each pulse.
+        adapter.snapshot()
+        t_pre_idle_ns = int(clock_ns())
+        if spec.pre_idle_ms > 0:
+            sleep_fn(spec.pre_idle_ms / 1000.0)
         before = adapter.snapshot()
         if phase_reporter is not None:
             phase_reporter.emit("pulse_alloc_begin", size_bytes=spec.size_bytes, kind=spec.kind)
@@ -2012,6 +2119,10 @@ class PulseCalibrator:
         if phase_reporter is not None:
             phase_reporter.emit("pulse_release", size_bytes=spec.size_bytes, kind=spec.kind)
         rel = adapter.release(token, clear_cache=clear_cache)
+        t_release_done_ns = int(clock_ns())
+        if spec.post_idle_ms > 0:
+            sleep_fn(spec.post_idle_ms / 1000.0)
+        t_post_idle_end_ns = int(clock_ns())
         after_del = rel["after_del"]
         after_release = rel["after_release"]
 
@@ -2041,9 +2152,12 @@ class PulseCalibrator:
             else 100.0 * (peak_delta_bytes - spec.size_bytes) / float(spec.size_bytes)
         )
         base_record.update(
+            t_pre_idle_ns=t_pre_idle_ns,
             t_alloc_ns=t_alloc_ns,
             t_hold_ns=t_hold_ns,
             t_release_ns=t_release_ns,
+            t_release_done_ns=t_release_done_ns,
+            t_post_idle_end_ns=t_post_idle_end_ns,
             actual_hold_ms=(t_release_ns - t_hold_ns) / 1e6,
             allocated_before_bytes=alloc_before,
             allocated_during_bytes=alloc_during,
@@ -2055,8 +2169,12 @@ class PulseCalibrator:
             reserved_after_release_bytes=after_release.get("reserved_bytes"),
             max_allocated_before_bytes=before.get("max_allocated_bytes"),
             max_allocated_during_bytes=max_alloc_during,
+            max_allocated_after_del_bytes=after_del.get("max_allocated_bytes"),
+            max_allocated_after_release_bytes=after_release.get("max_allocated_bytes"),
             max_reserved_before_bytes=before.get("max_reserved_bytes"),
             max_reserved_during_bytes=max_res_during,
+            max_reserved_after_del_bytes=after_del.get("max_reserved_bytes"),
+            max_reserved_after_release_bytes=after_release.get("max_reserved_bytes"),
             device_free_before_bytes=before.get("device_free_bytes"),
             device_free_during_bytes=during.get("device_free_bytes"),
             device_free_after_release_bytes=after_release.get("device_free_bytes"),
@@ -2238,8 +2356,18 @@ class PulseCalibrator:
             res["reason"] = "pulse events missing"
             return res
         live = [r for r in rows if not _truthy(r.get("proc_gone")) and _truthy(r.get("pid_ok", 1)) and _to_int(r.get("vm_rss_bytes")) is not None]
-        pre = [_to_int(r["vm_rss_bytes"]) for r in live if t.get("interpreter_ready", 0) <= int(r["t_mono_ns"]) < t["pulse_alloc_begin"]]
-        win = [_to_int(r["vm_rss_bytes"]) for r in live if t["pulse_hold_begin"] <= int(r["t_mono_ns"]) <= t["pulse_release"]]
+        limits = {"baseline": (t.get("interpreter_ready", 0), t["pulse_alloc_begin"]),
+                  "hold": (t["pulse_hold_begin"], t["pulse_release"])}
+        if "pulse_release_done" in t and "pre_exit" in t:
+            limits["post"] = (t["pulse_release_done"], t["pre_exit"])
+        res["coverage"] = {name: coverage_counts(rows, *bounds) for name, bounds in limits.items()}
+        if (len(live) != len(rows) or any(c["invalid"] for c in res["coverage"].values())
+                or len({_positive_int(r.get("start_ticks")) for r in rows}) > 1
+                or len({_to_int(r.get("pid")) for r in (*rows, *events)}) > 1):
+            res["reason"] = "invalid read or process binding"
+            return res
+        pre = [int(r["vm_rss_bytes"]) for r in live if sample_coverage(r, *limits["baseline"]) == "complete"]
+        win = [int(r["vm_rss_bytes"]) for r in live if sample_coverage(r, *limits["hold"]) == "complete"]
         res["window_ms"] = (t["pulse_release"] - t["pulse_hold_begin"]) / 1e6
         res["n_samples_in_window"] = len(win)
         if not pre:
@@ -2375,7 +2503,7 @@ class PulseCalibrator:
         events_path = wd / f"pulse_{spec.hold_ms}ms_{spec.repeat_index}.phase_events.jsonl"
         for stale in (events_path, final_ack_path_for(events_path)):
             if stale.exists():
-                stale.unlink()
+                raise FileExistsError(f"Refusing to overwrite an earlier CPU pulse: {stale}")
         script = self.cpu_pulse_script(spec, events_path)
         proc = subprocess.Popen([python or sys.executable, "-c", script])
         sampler = ProcessMemorySampler(
@@ -2397,7 +2525,11 @@ class PulseCalibrator:
         return {
             "spec": spec.as_dict(),
             "interval_ms": interval_ms,
+            "pid": proc.pid,
+            "start_ticks": sampler.start_ticks,
             "returncode": proc.returncode,
+            "sampler_error": sampler.error,
+            "final_ack": final_ack_path_for(events_path).is_file(),
             "rows": rows,
             "events": events,
             "malformed_event_lines": bad,
@@ -2429,6 +2561,8 @@ _BYTE_METRICS = (
     "swap_free_last",
     "payload_file",
     "ru_maxrss_crosscheck_only",
+    "torch_cuda_allocated",
+    "torch_cuda_reserved",
     "torch_cuda_allocated_peak",
     "torch_cuda_reserved_peak",
     "trt_context_requested",
@@ -2516,7 +2650,8 @@ def memory_startup_row(
     if row_type not in ROW_TYPES:
         raise ValueError(f"row_type must be one of {ROW_TYPES}")
     dev = dict(device_fields or {})
-    unknown = set(dev) - {"torch_cuda_allocated_peak", "torch_cuda_reserved_peak", "trt_context_requested", "device_free"}
+    unknown = set(dev) - {"torch_cuda_allocated", "torch_cuda_reserved", "torch_cuda_allocated_peak",
+                          "torch_cuda_reserved_peak", "trt_context_requested", "device_free"}
     if unknown:
         raise ValueError(f"unknown device fields {sorted(unknown)}")
     steady = analysis.get("steady_state") or {}
@@ -2544,6 +2679,8 @@ def memory_startup_row(
         "swap_free_last": analysis.get("swap_free_last_bytes"),
         "payload_file": payload_file_bytes,
         "ru_maxrss_crosscheck_only": ru_maxrss_crosscheck_bytes,
+        "torch_cuda_allocated": dev.get("torch_cuda_allocated"),
+        "torch_cuda_reserved": dev.get("torch_cuda_reserved"),
         "torch_cuda_allocated_peak": dev.get("torch_cuda_allocated_peak"),
         "torch_cuda_reserved_peak": dev.get("torch_cuda_reserved_peak"),
         "trt_context_requested": dev.get("trt_context_requested"),
@@ -2594,7 +2731,11 @@ def memory_startup_row(
     return row
 
 
-MEMORY_BY_BACKEND_METRICS = ("vmhwm_final", "sampled_rss_max", "startup_sampled_rss_max", "steady_rss_median", "steady_rss_p95", "steady_rss_last")
+MEMORY_BY_BACKEND_METRICS = (
+    "vmhwm_final", "sampled_rss_max", "startup_sampled_rss_max",
+    "steady_rss_median", "steady_rss_p95", "steady_rss_last", "mem_available_min",
+    "torch_cuda_allocated", "torch_cuda_reserved", "torch_cuda_allocated_peak", "torch_cuda_reserved_peak",
+)
 GROUP_KEYS = ("row_type", "power_mode", "backend", "config_id", "variant", "loader_variant")
 
 MEMORY_BY_BACKEND_COLUMNS = (
@@ -2607,6 +2748,7 @@ MEMORY_BY_BACKEND_COLUMNS = (
         "distinct_pid_starts",
         "duplicate_pid_detected",
         "single_observation",
+        "startup_max_is_sampling_lower_bound",
         "group_status",
         "group_failure_codes",
         "rounds",
@@ -2687,6 +2829,7 @@ def memory_by_backend_rows(
             distinct_pid_starts=len(distinct_idents),
             duplicate_pid_detected=int(len(rs) > 1 and has_dup_pid),
             single_observation=int(len(rs) == 1),
+            startup_max_is_sampling_lower_bound=1,
             group_status=gstatus,
             group_failure_codes=";".join(group_failures),
             rounds=json.dumps([_to_int(r.get("round")) for r in rs]),
@@ -2697,7 +2840,7 @@ def memory_by_backend_rows(
             vals = [_to_int(r.get(f"{m}_bytes")) for r in ok if _to_int(r.get(f"{m}_bytes")) is not None]
             if vals:
                 typical = quantile_r7(vals, 0.5)
-                worst = max(vals)
+                worst = min(vals) if m == "mem_available_min" else max(vals)
                 row[f"{m}_typical_bytes"] = int(round(typical))
                 row[f"{m}_worst_bytes"] = int(worst)
                 row[f"{m}_typical_mib"] = round(typical / _MIB, 6)

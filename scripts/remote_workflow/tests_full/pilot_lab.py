@@ -117,7 +117,9 @@ def _child():
                  loader=req.get("loader_variant"), observer=req.get("observer"),
                  cuda_visible=os.getenv("CUDA_VISIBLE_DEVICES") != "",
                  requested_windows=len(req.get("window_indices", [])),
-                 loaded=[], forward_calls=0)
+                 loaded=[], forward_calls=0, virtual_clock=req.get("virtual_clock"),
+                 OMP_NUM_THREADS=os.getenv("OMP_NUM_THREADS"), **{
+                     k: v for k, v in jr._current_process_identity().items() if k in ("start_ticks", "boot_id")})
     equivalence = "equivalence_" in str(req.get("attempt_dir"))
     if req.get("shell_kind") == "trt_shell":
         class Logger:

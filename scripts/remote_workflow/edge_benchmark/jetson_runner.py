@@ -59,6 +59,7 @@ from scripts.remote_workflow.edge_benchmark import (
     ROUNDS,
     SLOW_PROBE_THRESHOLD_MS,
     WINDOW_COUNT,
+    atomic_write_bytes,
     atomic_write_json,
     atomic_write_text,
     build_expected_keys,
@@ -382,6 +383,8 @@ def verify_power_mode_contract(
         failures.append(f"mode_name={actual['mode_name']!r} != expected {contract['mode_name']!r}")
     if actual["mode_id"] != contract["mode_id"]:
         failures.append(f"mode_id={actual['mode_id']!r} != expected {contract['mode_id']!r}")
+    if actual["etc_nvpmodel_conf_resolved"] != actual["active_conf_resolved"]:
+        failures.append("default and active nvpmodel template differ")
     if actual["active_conf_basename"] != contract["conf_basename"]:
         failures.append(
             f"active_conf_basename={actual['active_conf_basename']!r} != expected {contract['conf_basename']!r} "
@@ -436,10 +439,10 @@ def _probe_runtime_packages_subprocess(*, timeout_s: int = 15) -> tuple[dict[str
         "    cuda_info['cudnn_version'] = torch.backends.cudnn.version()\n"
         "    if torch.cuda.is_available():\n"
         "        props = torch.cuda.get_device_properties(0)\n"
-        "        cuda_info['device_name'] = str(props.name)\n"
+        "        cuda_info['cuda_sm_count'] = int(props.multi_processor_count)\n"
         "        cuda_info['compute_capability'] = list(torch.cuda.get_device_capability(0))\n"
         "        cuda_info['total_memory_bytes'] = int(props.total_memory)\n"
-        "        cuda_info['cuda_sm_count'] = int(props.multi_processor_count)\n"
+        "        cuda_info['device_name'] = str(props.name)\n"
         "except Exception as exc:\n"
         "    cuda_info['error'] = f'{type(exc).__name__}: {exc}'\n"
         "print(json.dumps({'packages': pkgs, 'cuda': cuda_info}))\n"
@@ -1187,6 +1190,8 @@ def _load_config_runner(
     else:
         if not torch.cuda.is_available():
             raise RuntimeError(f"CUDA unavailable for GPU/TRT backend {backend}; CPU fallback forbidden!")
+        if backend in ("gpu_static", "trt_accel"):
+            torch.set_num_threads(1)
         device = torch.device("cuda")
         fp32_info = disable_tf32_ieee(process_role=f"worker_{backend}")
         fp32_info["torch_num_threads"] = int(torch.get_num_threads())
@@ -3908,11 +3913,14 @@ def _infer_one_window_timed(
     pressure: Any,
     window_idx: int,
     timer: tcore.WindowTimer,
+    *,
+    functional_inputs: list[Any] | None = None,
 ) -> float:
     """Execute one window with properly decomposed Stage A / B / C timing around WindowTimer.
 
-    Guarantees ``begin_ns <= mark_A <= mark_B <= mark_C <= end_ns`` on CPU and
-    ``gap_ns = (end_ns - mark_A) - (h2d_ns + d2h_ns + c_device_ns) >= 0`` on CUDA.
+    CPU uses ordered host marks. On CUDA the device event interval has its own
+    clock. Keep its measured duration even if it exceeds host accounting.
+    TimingResult.validate rejects negative residuals before publication.
     """
     mode = str(ctx["mode"])
 
@@ -3932,17 +3940,15 @@ def _infer_one_window_timed(
             t_h2d0 = time.perf_counter_ns()
             x_dev = ctx["stage_b_h2d"](fe_out)
             t_h2d1 = time.perf_counter_ns()
-            h2d_ns = max(0, t_h2d1 - t_h2d0)
+            h2d_ns = t_h2d1 - t_h2d0
 
-            t_c0 = time.perf_counter_ns()
             out_dev, c_dev_ns_raw = ctx["stage_c_cuda"](x_dev)
-            t_c1 = time.perf_counter_ns()
-            c_dev_ns = max(0, min(int(c_dev_ns_raw), max(0, t_c1 - t_c0)))
+            c_dev_ns = int(c_dev_ns_raw)
 
             t_d2h0 = time.perf_counter_ns()
             pred_km = float(ctx["stage_b_d2h"](out_dev))
             t_d2h1 = time.perf_counter_ns()
-            d2h_ns = max(0, t_d2h1 - t_d2h0)
+            d2h_ns = t_d2h1 - t_d2h0
 
             timer.end_window(
                 pred_range_km=pred_km,
@@ -4002,6 +4008,9 @@ def _infer_one_window_timed(
                     pred_km = pred_norm * float(asset.target_std_km) + float(asset.target_mean_km)
             timer.mark("C")
             timer.end_window(pred_range_km=pred_km, window_center_s=FIRST_WINDOW_CENTER_S + window_idx)
+            if functional_inputs is not None:
+                # Q3 allocates a fresh float32 array per step. Retain only P0 inputs.
+                functional_inputs.append(fe_out)
         else:
             stream = torch.cuda.current_stream()
             ev_c0 = torch.cuda.Event(enable_timing=True)
@@ -4018,9 +4027,8 @@ def _infer_one_window_timed(
             else:
                 x_gpu = torch.from_numpy(fe_out).to(dev)
             t_h2d1 = time.perf_counter_ns()
-            h2d_ns = max(0, t_h2d1 - t_h2d0)
+            h2d_ns = t_h2d1 - t_h2d0
 
-            t_c0 = time.perf_counter_ns()
             ev_c0.record(stream)
             if mode == "trt":
                 tr = ctx["trt_runner"]
@@ -4053,15 +4061,12 @@ def _infer_one_window_timed(
                     out_km_gpu = m(x_gpu) * float(asset.target_std_km) + float(asset.target_mean_km)
             ev_c1.record(stream)
             ev_c1.synchronize()
-            t_c1 = time.perf_counter_ns()
-            c_raw_ns = int(round(max(0.0, float(ev_c0.elapsed_time(ev_c1))) * 1.0e6))
-            # Bound by host wall span around sync to prevent GPU-clock rounding from making gap_ns < 0
-            c_dev_ns = max(0, min(c_raw_ns, max(0, t_c1 - t_c0)))
+            c_dev_ns = int(round(float(ev_c0.elapsed_time(ev_c1)) * 1.0e6))
 
             t_d2h0 = time.perf_counter_ns()
             pred_km = float(out_km_gpu.item())
             t_d2h1 = time.perf_counter_ns()
-            d2h_ns = max(0, t_d2h1 - t_d2h0)
+            d2h_ns = t_d2h1 - t_d2h0
 
             timer.end_window(
                 pred_range_km=pred_km,
@@ -4239,6 +4244,15 @@ def _fixture_manifest_pair(loader_variant: str = "slim_deploy") -> tuple[dl.Tens
 # ---------------------------------------------------------------------------
 
 
+def _cuda_memory_snapshot(torch):
+    torch.cuda.synchronize()
+    return {"torch_cuda_allocated": int(torch.cuda.memory_allocated()),
+            "torch_cuda_reserved": int(torch.cuda.memory_reserved()),
+            "torch_cuda_allocated_peak": int(torch.cuda.max_memory_allocated()),
+            "torch_cuda_reserved_peak": int(torch.cuda.max_memory_reserved()),
+            "device_free": int(torch.cuda.mem_get_info()[0])}
+
+
 def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
     """R2 fresh single-backend memory & startup worker (memory_probe + deploy_loader + precision_audit).
 
@@ -4305,6 +4319,20 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
     owns_local_sampler = bool(req.get("local_sampler", fixture_mode or empty_shell))
 
     if owns_local_sampler:
+        # Fail before the first read if the required recovery reference is
+        # unavailable. Do not start a worker that cannot establish a baseline.
+        if post_exit_recheck and not fixture_mode and not req.get("pre_baseline") and pre_observed is None:
+            code = "E_MISSING_POST_EXIT_BASELINE"
+            failed = {
+                "status": "FAIL", "error_code": code, "config_id": config_id, "backend": backend,
+                "n_rows": 0, "prediction_ok": False, "post_exit_recheck": True,
+                "post_exit_recovery": {
+                    "recovered": False, "pause_next_round": True, "error_code": code,
+                    "failure_codes": [code], "reasons": ["Missing initial /proc/meminfo or thermal reading"],
+                },
+            }
+            atomic_write_json(out_dir / "memory_startup_summary.json", failed)
+            return failed
         st_ticks = mp.read_start_ticks(pid, proc_root=proc_root)
         sampler = mp.ProcessMemorySampler(
             pid,
@@ -4333,6 +4361,10 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
     with mp.PhaseReporter(phase_path, pid=pid, strict=True, evidence=tag) as reporter:
         reporter.emit("process_start", backend=backend, loader_variant=loader_variant, config_id=config_id)
         reporter.emit("interpreter_ready", shell_kind=shell_kind)
+        if sampler is not None:
+            sampler.sample_once(boundary_phase="interpreter_ready")
+        elif fixture_mode:
+            time.sleep(external_steady_hold)
         if fixture_mode:
             full_m, slim_m = _fixture_manifest_pair(loader_variant)
             if loader_variant == "slim_deploy":
@@ -4396,9 +4428,11 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
             if shell_kind == "cpu_shell":
                 import torch
 
-                if torch.cuda.is_available():
-                    raise RuntimeError("E_GPU_VISIBLE_IN_CPU_SHELL: CUDA visible in cpu_shell!")
-                reporter.emit("framework_import", framework="torch_cpu", torch_version=torch.__version__)
+                cuda_available = bool(torch.cuda.is_available())
+                reporter.emit("framework_import", framework="torch_cpu", torch_version=torch.__version__,
+                              CUDA_VISIBLE_DEVICES=os.environ.get("CUDA_VISIBLE_DEVICES"), cuda_available=cuda_available)
+                if cuda_available or os.environ.get("CUDA_VISIBLE_DEVICES") != "":
+                    raise RuntimeError("E_GPU_VISIBLE_IN_CPU_SHELL: CUDA must be masked and unavailable in cpu_shell!")
                 prec_rec = pa.read_effective_precision(
                     torch,
                     pa.API_CPU_ONLY,
@@ -4442,6 +4476,8 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
                 reporter.emit("framework_import", framework="tensorrt", tensorrt_version=str(getattr(trt, "__version__", "unknown")))
                 _logger = trt.Logger(trt.Logger.WARNING)
                 _rt = trt.Runtime(_logger)
+                if _rt is None:
+                    raise RuntimeError("E_TRT_RUNTIME: TensorRT runtime creation failed")
                 reporter.emit("device_init", runtime="tensorrt")
                 precision_info = {
                     "api": "tensorrt_shell",
@@ -4449,8 +4485,9 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
                     "single_backend_enforced": True,
                     "loaded_backends": [shell_kind],
                 }
-                device_fields = {"trt_context_requested": 0}
-                del _rt
+                # No engine or execution context in this control. Keep the runtime
+                # and its logger alive through the observation and final RSS read.
+                device_fields = {"trt_context_requested": None}
             else:
                 precision_info = {
                     "api": pa.API_CPU_ONLY,
@@ -4490,7 +4527,9 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
 
             reporter.emit("framework_import", framework="torch", torch_version=torch.__version__)
             art_path = bundle_dir / row["artifact_relpath"]
-            if loader_variant == "slim_deploy":
+            if loader_variant == "trt_host":
+                payload_bytes = Path(req["engine_path"]).stat().st_size
+            elif loader_variant == "slim_deploy":
                 payload_bytes = Path(str(slim_p)).stat().st_size
             else:
                 payload_bytes = int(art_path.stat().st_size) if art_path.is_file() else None
@@ -4522,24 +4561,11 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
             pressure = np.load(bundle_dir / "supplementary" / "s5_pressure_3598_4306_f64.npy", mmap_mode="r")
             reporter.emit("ready_for_input", loader_variant=loader_variant, payload_bytes=payload_bytes)
 
-            # Warmup respecting warmup_n and warmup_min_s
-            if warmup_n > 0 or warmup_min_s > 0.0:
-                ctx["frontend"].reset()
-                w_t0 = time.monotonic()
-                w_i = 0
-                while w_i < warmup_n or (not virtual_clock and (time.monotonic() - w_t0) < warmup_min_s):
-                    _ = _infer_one_window(ctx, pressure, (window_start + w_i) % WINDOW_COUNT)
-                    w_i += 1
-                    if w_i >= max(warmup_n, 1) and virtual_clock:
-                        break
-                ctx["frontend"].reset()
-
-            if ctx["frontend_kind"] == "q3_scm":
-                from scripts.remote_workflow.edge_benchmark.streaming_frontends import slice_bounds_local
-
-                s0, e0 = slice_bounds_local("q3_scm", window_start)
-                ctx["frontend"].prefill_15_snapshots(pressure[:, s0:e0], window_idx=window_start)
-
+            # Cold output first. process_buffer_window fills all Q3 snapshots on an empty ring.
+            ctx["frontend"].reset()
+            cuda_worker = ctx["device"].type == "cuda"
+            if cuda_worker:
+                reporter.emit("x_device_ready", **_cuda_memory_snapshot(torch))
             reporter.emit("first_window_start", window_idx=window_start)
             out0 = _infer_one_window(ctx, pressure, window_start)
             p0_val = float(out0["pred_range_km"])
@@ -4557,7 +4583,21 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
             )
             reporter.emit("first_window_end", window_idx=window_start, pred_range_km=p0_val)
             n_steady = max(1, window_count)
-            reporter.emit("steady_start", steady_windows=n_steady)
+            if cuda_worker:
+                reporter.emit("x_device_first", **_cuda_memory_snapshot(torch))
+            ctx["frontend"].reset()
+            reporter.emit("x_warmup_start")
+            w_t0, w_i = time.monotonic(), 0
+            while w_i < warmup_n or (not virtual_clock and time.monotonic() - w_t0 < warmup_min_s):
+                _infer_one_window(ctx, pressure, (window_start + w_i) % WINDOW_COUNT)
+                w_i += 1
+            reporter.emit("x_warmup_end", windows=w_i)
+            ctx["frontend"].reset()
+            if ctx["frontend_kind"] == "q3_scm":
+                ctx["frontend"].process_buffer_window(pressure, window_start)
+            if cuda_worker:
+                reporter.emit("x_device_warm", **_cuda_memory_snapshot(torch))
+            reporter.emit("steady_start", steady_windows=n_steady - 1)
             t_steady0 = time.monotonic()
             for i in range(1, n_steady):
                 k = (window_start + i) % WINDOW_COUNT
@@ -4567,7 +4607,9 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
                     ctx["frontend"].reset()
                     s0, e0 = slice_bounds_local("q3_scm", 0)
                     ctx["frontend"].prefill_15_snapshots(pressure[:, s0:e0], window_idx=0)
+                reporter.emit("x_predict_start", seq_idx=i, window_idx=k)
                 out_k = _infer_one_window(ctx, pressure, k)
+                reporter.emit("x_predict_end", seq_idx=i, window_idx=k)
                 pk = float(out_k["pred_range_km"])
                 if not math.isfinite(pk):
                     pred_ok = False
@@ -4582,6 +4624,9 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
                         "config_id": config_id,
                     }
                 )
+            # Keep the fixed window count and observation duration. Mark any
+            # residual wait explicitly so active and idle samples remain separable.
+            reporter.emit("x_active_end")
             rem_hold = (
                 external_steady_hold
                 if virtual_clock
@@ -4589,12 +4634,9 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
             )
             if rem_hold > 0.0:
                 time.sleep(rem_hold)
-            if torch.cuda.is_available() and not backend.startswith("cpu"):
-                torch.cuda.synchronize()
-                device_fields = {
-                    "torch_cuda_allocated_peak": int(torch.cuda.max_memory_allocated()),
-                    "torch_cuda_reserved_peak": int(torch.cuda.max_memory_reserved()),
-                }
+            if cuda_worker:
+                device_fields = _cuda_memory_snapshot(torch)
+                reporter.emit("x_device_end", **device_fields)
                 if ctx.get("trt_context_requested_bytes") is not None:
                     device_fields["trt_context_requested"] = int(ctx["trt_context_requested_bytes"])
 
@@ -4603,7 +4645,17 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
             final_ack = mp.final_ack_path_for(phase_path)
             sampler.sample_once(boundary_phase="pre_exit", final=True)
             atomic_write_json(final_ack, {"pid": pid, "ack_utc": utc_now_iso()})
+        if not empty_shell and not fixture_mode:
+            precision_info.update(process_identity=ident, CUDA_VISIBLE_DEVICES=os.environ.get("CUDA_VISIBLE_DEVICES"))
+        if empty_shell and not fixture_mode:
+            precision_info.update(process_identity=ident, CUDA_VISIBLE_DEVICES=os.environ.get("CUDA_VISIBLE_DEVICES"))
+            if shell_kind == "cpu_shell":
+                precision_info["cuda_available"] = cuda_available
+            elif shell_kind == "trt_shell":
+                precision_info["runtime_alive_at_pre_exit"] = _rt is not None
         reporter.pre_exit(ack_timeout_s=0.2 if owns_local_sampler else 5.0)
+        if empty_shell and not fixture_mode and shell_kind == "trt_shell":
+            del _rt
 
     rss_rows: list[dict[str, Any]] = []
     if sampler is not None:
@@ -4617,6 +4669,7 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
             events,
             requested_interval_ms=interval_ms,
             expected_pid=pid,
+            expected_start_ticks=st_ticks,
         )
         if rss_rows
         else {"status": "OBSERVER_EXTERNAL", "n_rows": 0, "phase_durations_ms": mp.phase_durations_ms(events)}
@@ -4826,6 +4879,49 @@ def _worker_gpu_pulse(req: dict[str, Any]) -> dict[str, Any]:
     return _run_body(None)
 
 
+def _record_pilot_q3_inputs(
+    out_dir: Path, pressure: Any, indices: Sequence[int], inputs: Sequence[Any],
+) -> dict[str, Any]:
+    """Compare the actual P0 CPU inputs with a fresh 17-snapshot reduction per window."""
+    import numpy as np
+
+    from scripts.remote_workflow.edge_benchmark import streaming_frontends as sf
+
+    if not indices or len(indices) != len(inputs):
+        raise ValueError("E_Q3_CAPTURE_COUNT: missing functional inputs")
+    ring = np.stack(inputs)
+    if ring.shape != (len(indices), 1, 2, 231, 64) or ring.dtype != np.float32:
+        raise ValueError(f"E_Q3_CAPTURE_SHAPE: {ring.shape}, {ring.dtype}")
+    cold = sf.Q3ScmFrontend()
+    refs = []
+    for k in indices:
+        start, end = sf.slice_bounds_local("q3_scm", k)
+        refs.append(cold.cold_start_9s(pressure[:, start:end], window_idx=k))
+    reference = np.stack(refs)
+    raw_path = out_dir / "q3_inputs.npz"
+    with io.BytesIO() as buf:
+        np.savez(buf, window_indices=np.asarray(indices, dtype=np.int64), ring=ring, cold=reference)
+        atomic_write_bytes(raw_path, buf.getvalue())
+    transitions = ["init", *tcore.classify_transitions(indices, WINDOW_COUNT)]
+    steps = [
+        {"step": i, "window_idx": k, "prev_window_idx": indices[i - 1] if i else None,
+         "transition": transitions[i], "ulp": sf._float32_ulp_distance(ring[i], reference[i]),
+         "max_abs_diff": float(np.max(np.abs(ring[i].astype(np.float64) - reference[i])))}
+        for i, k in enumerate(indices)
+    ]
+    maximum = max(step["ulp"] for step in steps)
+    return {
+        "comparison_scope": "same_environment_ring_vs_cold",
+        "sequence": list(indices), "num_steps": len(steps), "steps": steps,
+        "tested_last_window": WINDOW_COUNT - 1 in indices,
+        "tested_wraparound": "wrap" in transitions,
+        "tested_699_to_0_wraparound": "wrap" in transitions,
+        "tested_jump": "jump" in transitions,
+        "max_ulp": maximum, "max_abs_diff": max(step["max_abs_diff"] for step in steps),
+        "q3_inputs_sha256": sha256_file(raw_path), "status": "PASS" if maximum <= 1 else "FAIL",
+    }
+
+
 def _worker_r2_latency(req: dict[str, Any]) -> dict[str, Any]:
     """R2 pure-latency worker using timing_core.WindowTimer (integer ns hot loop, CSV outside loop).
 
@@ -4886,7 +4982,10 @@ def _worker_r2_latency(req: dict[str, Any]) -> dict[str, Any]:
     handle = tc.TelemetryCollectorHandle(spec, observer="off" if vclock is not None else observer)
     start_res = handle.start()
     warmup_executed = 0
+    warmup_bounds = []
     q3_func_res: dict[str, Any] | None = None
+    functional_inputs: list[Any] | None = None
+    worker_status = "PASS"
     func_run_val: dict[str, Any] | None = None
     try:
         ctx: dict[str, Any] | None = None
@@ -4907,9 +5006,12 @@ def _worker_r2_latency(req: dict[str, Any]) -> dict[str, Any]:
 
                 pressure = np.load(bundle_dir / "supplementary" / "s5_pressure_3598_4306_f64.npy", mmap_mode="r")
                 if func_seq_len > 0 and check_q3_ring and str(row.get("protocol", "")).upper() == "Q3":
-                    from scripts.remote_workflow.edge_benchmark.streaming_frontends import verify_q3_functional_sequence
+                    if kind == "pilot" and backend == "cpu1":
+                        functional_inputs = []
+                    else:
+                        from scripts.remote_workflow.edge_benchmark.streaming_frontends import verify_q3_functional_sequence
 
-                    q3_func_res = verify_q3_functional_sequence(pressure, sequence=selected_indices[:func_seq_len])
+                        q3_func_res = verify_q3_functional_sequence(pressure, sequence=selected_indices[:func_seq_len])
                 ctx = _load_config_runner(
                     row,
                     bundle_dir,
@@ -4921,12 +5023,39 @@ def _worker_r2_latency(req: dict[str, Any]) -> dict[str, Any]:
                 )
                 fp32_info = dict(ctx["fp32_info"])
                 is_cuda = ctx["device"].type == "cuda"
+                if functional_inputs is not None:
+                    if (is_cuda or os.environ.get("CUDA_VISIBLE_DEVICES") != ""
+                            or fp32_info["torch_num_threads"] != 1 or fp32_info["torch_num_interop_threads"] != 1):
+                        raise RuntimeError("E_PILOT_CPU1: expected one CPU thread and masked CUDA")
+                    asset = ctx["asset"]
+                    worker_info = {
+                        "process_identity": _current_process_identity(), "fp32_info": fp32_info,
+                        "CUDA_VISIBLE_DEVICES": os.environ.get("CUDA_VISIBLE_DEVICES"),
+                        "config_id": asset.config_id, "model": asset.model_key, "run_id": row["run_id"],
+                        "loader_variant": loader_variant, "backend": backend,
+                        "checkpoint_sha256": asset.artifact_sha256, "input_signature": asset.input_signature,
+                        "input_normalized_per_sample": asset.raw_checkpoint["input_normalized_per_sample"],
+                        "target_mean_km": asset.target_mean_km, "target_std_km": asset.target_std_km,
+                        "pressure_sha256": sha256_file(bundle_dir / "supplementary" / "s5_pressure_3598_4306_f64.npy"),
+                    }
+                    atomic_write_json(out_dir / "functional_worker.json", worker_info)
+                    if not isinstance(worker_info["process_identity"]["start_ticks"], int):
+                        raise RuntimeError("E_PILOT_CPU1: missing worker start_ticks")
                 ctx["frontend"].reset()
-                w_t0 = time.monotonic()
                 w_i = 0
-                while w_i < warmup_n or (warmup_min_s > 0.0 and (time.monotonic() - w_t0) < warmup_min_s):
+                warm_elapsed_ns = 0
+                while w_i < warmup_n or warm_elapsed_ns < round(warmup_min_s * 1e9):
+                    before = time.monotonic_ns()
+                    if w_i == 0:
+                        first_before = before
                     _ = _infer_one_window(ctx, pressure, (first_window + w_i) % WINDOW_COUNT)
+                    after = time.monotonic_ns()
+                    if req.get("record_warmup_trajectory"):
+                        warmup_bounds.append([before, after])
+                    warm_elapsed_ns = after - first_before
                     w_i += 1
+                    if vclock is not None and w_i >= warmup_n:
+                        break
                 warmup_executed = w_i
                 ctx["frontend"].reset()
                 if ctx["frontend_kind"] == "q3_scm":
@@ -4954,15 +5083,18 @@ def _worker_r2_latency(req: dict[str, Any]) -> dict[str, Any]:
 
         stages = ("A",) if is_cuda else ("A", "B", "C")
         if vclock is not None:
+            virtual_now = vclock.now_ns
             timer = tcore.WindowTimer(
                 capacity=max(1, len(selected_indices)),
                 stages=stages,
-                clock_ns=vclock.now_ns,
-                mono_ns=vclock.now_ns,
+                clock_ns=virtual_now,
+                mono_ns=virtual_now,
+                shared_boundaries=True,
                 window_count=WINDOW_COUNT,
             )
         else:
-            timer = tcore.WindowTimer(capacity=max(1, len(selected_indices)), stages=stages, window_count=WINDOW_COUNT)
+            timer = tcore.WindowTimer(capacity=max(1, len(selected_indices)), stages=stages,
+                                      window_count=WINDOW_COUNT)
         timer.install_gc_hook()
         try:
             if fixture_mode:
@@ -4990,11 +5122,17 @@ def _worker_r2_latency(req: dict[str, Any]) -> dict[str, Any]:
             else:
                 assert ctx is not None
                 for k in selected_indices:
-                    _infer_one_window_timed(ctx, pressure, k, timer)
+                    _infer_one_window_timed(ctx, pressure, k, timer, functional_inputs=functional_inputs)
         finally:
             timer.remove_gc_hook()
 
         result = timer.finalize()
+        if functional_inputs is not None:
+            q3_func_res = _record_pilot_q3_inputs(out_dir, pressure, result.win_idx, functional_inputs)
+            q3_func_res["worker_sha256"] = sha256_file(out_dir / "functional_worker.json")
+            if (q3_func_res["status"] != "PASS" or list(result.win_idx) != selected_indices or not result.pred_range_km
+                    or any(v is None or not math.isfinite(v) for v in result.pred_range_km)):
+                worker_status = "FAIL"
         if func_seq_len > 0 and result.n >= func_seq_len:
             prefix_seq = result.win_idx[:func_seq_len]
             prefix_wraps = [i for i, f in enumerate(result.wrap_flags(window_count=WINDOW_COUNT)[:func_seq_len]) if f]
@@ -5037,12 +5175,15 @@ def _worker_r2_latency(req: dict[str, Any]) -> dict[str, Any]:
         file_shas["telemetry/samples.csv"] = sha256_file(Path(stop_res.samples_path))
 
     return {
-        "status": "PASS",
+        "status": worker_status,
         "worker_pid": os.getpid(),
         "backend": backend,
         "loader_variant": loader_variant,
         "observer": observer,
         "warmup_executed": warmup_executed,
+        "warmup_bounds_ns": warmup_bounds,
+        "start_ticks": _current_process_identity()["start_ticks"],
+        "precision_info": fp32_info,
         "telemetry_start_status": start_res.status,
         "telemetry_status": stop_res.status,
         "telemetry_analysis": tel_analysis,
@@ -5208,11 +5349,13 @@ def _worker_r2_power(req: dict[str, Any]) -> dict[str, Any]:
             w_i += 1
 
         max_windows = int(req.get("max_windows", max(replay_count, 50000)))
+        virtual_now = vclock.now_ns
         timer = tcore.WindowTimer(
             capacity=max_windows,
             stages=stages,
-            clock_ns=vclock.now_ns,
-            mono_ns=vclock.now_ns,
+            clock_ns=virtual_now,
+            mono_ns=virtual_now,
+            shared_boundaries=True,
             window_count=WINDOW_COUNT,
         )
         t_sample_start_ns = vclock.now_ns()
@@ -5515,15 +5658,20 @@ def _worker_timing_resolution(req: dict[str, Any]) -> dict[str, Any]:
                 return time.perf_counter_ns()
 
     results_by_bs: dict[str, dict[str, Any]] = {}
+    warmup_span = None
     with guard:
         if not fixture_mode:
+            w_start = timer()
             w_t0 = time.monotonic()
             w_i = 0
             while w_i < warmup_n or (not virtual_clock and time.monotonic() - w_t0 < warmup_min_s):
-                retrieve(w_i % query_count)
+                output = retrieve(w_i % query_count)
+                if w_i < query_count and any(not torch.isfinite(v).all().item() for v in output if v is not None):
+                    raise ValueError("E_RETRIEVAL_OUTPUT_NONFINITE")
                 w_i += 1
                 if backend.startswith("gpu") and w_i % query_count == 0:
                     torch.cuda.synchronize()
+            warmup_span = [w_start, timer()]
         for bs in block_sizes:
             if not fixture_mode:
                 cursor = 0
@@ -5546,6 +5694,11 @@ def _worker_timing_resolution(req: dict[str, Any]) -> dict[str, Any]:
         "query_sha256": None if fixture_mode else query_sha,
         "query_count": None if fixture_mode else query_count,
         "warmup_executed": None if fixture_mode else w_i,
+        "warmup_span_ns": warmup_span,
+        "start_ticks": _current_process_identity()["start_ticks"],
+        "precision_info": {} if fixture_mode else ctx["fp32_info"],
+        "timer": "perf_counter_ns",
+        "synchronize_cuda": not fixture_mode and backend.startswith("gpu"),
     }
     atomic_write_json(out_dir / "timing_resolution_worker.json", out_doc)
     return out_doc
@@ -6293,6 +6446,21 @@ def _worker_r2_run(req: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def _check_p1_files(bundle: Path, bindings: Mapping[str, Any]) -> dict[str, str]:
+    """Read the deployed bytes, including the engine, before the P0 prefix."""
+    root = bundle.expanduser().resolve(strict=True)
+    actual = {}
+    for name, spec in bindings["files"].items():
+        path = root / spec["relpath"]
+        if (path.resolve(strict=True).relative_to(root).as_posix() != spec["relpath"]
+                or not path.is_file() or path.stat().st_size != spec["size_bytes"]):
+            raise ValueError(f"wrong asset path or size: {name}")
+        actual[name] = sha256_file(path)
+        if actual[name] != spec["sha256"]:
+            raise ValueError(f"wrong asset digest: {name}")
+    return actual
+
+
 def _live_bundle_digests(bundle_dir: Path) -> dict[str, str]:
     """Validate actual bundle bytes. Freeze each group as {relative path: SHA256}."""
     root = bundle_dir.expanduser().resolve()
@@ -6325,6 +6493,22 @@ def _live_bundle_digests(bundle_dir: Path) -> dict[str, str]:
     if not all(groups.values()) or len(seen) != doc["total_bundle_files"]:
         raise ValueError("E_INCOMPLETE_BUNDLE")
     return {name: ep.canonical_sha256(entries) for name, entries in groups.items()}
+
+
+def _online_cpu_max_khz(nvp: Mapping[str, Any]) -> int | None:
+    """Offline cores can expose stale cpufreq ceilings. Keep them in the raw probe only."""
+    try:
+        indices = set()
+        for part in nvp["cpu_online"].split(","):
+            first, _, last = part.partition("-")
+            lo, hi = int(first), int(last or first)
+            if not 0 <= lo <= hi < 8:
+                return None
+            indices.update(range(lo, hi + 1))
+        limits = [nvp["cpu_freqs"][f"cpu{i}"]["scaling_max_freq_khz"] for i in indices]
+        return max(limits) if all(type(v) is int and v > 0 for v in limits) else None
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
 
 
 def cmd_r2_probe(req: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -6416,8 +6600,16 @@ def cmd_r2_probe(req: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
         try:
             layers = ep.code_digest_layers(proj_root_p)
             observed_digests["code"] = ep.layer_digests(layers)
+            if req.get("pilot_inventory"):
+                observed_digests["source_files"] = layers["snapshot"]["files"]
         except Exception as exc:
             failures.append(f"code_digest_error:{exc}")
+
+    if req.get("p1_bindings"):
+        try:
+            observed_digests["p1_files"] = _check_p1_files(Path(req["bundle_dir"]), req["p1_bindings"])
+        except (ValueError, KeyError, OSError, TypeError) as exc:
+            failures.append(f"E_P1_ASSET: {exc}")
 
     # Real live board digests for device, runtime, inputs, weights, references, and engines (SIB-08)
     device_fp = {
@@ -6509,11 +6701,9 @@ def cmd_r2_probe(req: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
         observed_digests["engines"] = eng_sha_dig
         observed_digests["engine"] = eng_sha_dig
 
-    cpu_max_vals = [
-        v["scaling_max_freq_khz"]
-        for v in (nvp.get("cpu_freqs") or {}).values()
-        if isinstance(v, Mapping) and v.get("scaling_max_freq_khz") is not None
-    ]
+    online_max = _online_cpu_max_khz(nvp)
+    if requested_mode in POWER_MODE_CONTRACTS and online_max != POWER_MODE_CONTRACTS[requested_mode]["cpu_max_khz"]:
+        failures.append(f"E_ONLINE_CPU_MAX: observed {online_max} kHz for {nvp.get('cpu_online')}")
     reply = {
         "status": "PASS" if not failures else "FAIL",
         "host": platform.node(),
@@ -6523,7 +6713,7 @@ def cmd_r2_probe(req: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
         "cuda_sm_count": cuda_probe.get("cuda_sm_count"),
         "boot_id": ep.DEFAULT_PROBE.boot_id(),
         "online_cpus": nvp.get("cpu_online"),
-        "cpu_max_khz": max(cpu_max_vals) if cpu_max_vals else None,
+        "cpu_max_khz": online_max,
         "gpu_max_freq_hz": nvp.get("gpu_max_freq_hz"),
         "gpu_cur_freq_hz": nvp.get("gpu_cur_freq_hz"),
         "lock_busy": bool(lock_info["lock_busy"]),
@@ -7646,6 +7836,27 @@ def cmd_r2_pilot_collect(req: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
         task_dir = work_dir / "pilot" / pilot_id / tid
         task_dir.mkdir(parents=True, exist_ok=True)
         pilot_kind = _infer_pilot_kind(task)
+        if req.get("physical_pilot"):
+            if (fixture or req.get("virtual_clock") or req.get("execution_env") != "pilot"
+                    or any(k in req for k in ("mock_probe", "_runner_ctx", "_pressure", "sysfs_root", "_clock",
+                                             "etc_nvpmodel_conf", "var_conf_file_path",
+                                             "proc_root", "nvpmodel_query_output", "config_row"))):
+                raise ValueError("E_PILOT_SIMULATED_INPUT")
+            if task.get("phase") == "P1":
+                bindings = req["p1_bindings"]
+                root = Path(req["bundle_dir"]).expanduser().resolve()
+                actual = _check_p1_files(root, bindings)
+                backend = task["backend"]
+                if backend:
+                    cid = task["config_id"]
+                    row = _resolve_config_row(req, root, cid)
+                    if row["artifact_relpath"] != bindings["files"][cid]["relpath"]:
+                        raise ValueError("E_P1_CONFIG_BINDING")
+                    if backend == "trt_accel":
+                        if cid != bindings["engine"]["config_id"]:
+                            raise ValueError("E_P1_ENGINE_BINDING")
+                        req = dict(req, engine_path=str(root / bindings["files"][backend]["relpath"]),
+                                   engine_sha256=actual[backend])
 
         exec_res = pe.execute_pilot_task(
             req,
@@ -7698,6 +7909,9 @@ def cmd_r2_pilot_collect(req: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
             "output_payloads": output_payloads,
             "execution_env": "pilot",
             "pilot_dir": str(task_dir),
+            "done": json.loads((task_dir / "pilot_task.done.json").read_text(encoding="utf-8")),
+            "physical_pilot": bool(req.get("physical_pilot")),
+            "p1_files": actual if req.get("physical_pilot") and task.get("phase") == "P1" else None,
         }
         if exec_res.get("artifact_validation") is not None:
             reply_out["artifact_validation"] = exec_res["artifact_validation"]
