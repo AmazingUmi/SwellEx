@@ -747,7 +747,7 @@ class Topic11SummaryAuditorAndEndToEndTests(unittest.TestCase):
             plan_rows = load_asset_plan(ASSET_PLAN_CSV)
             plan_by_id = {r["config_id"]: r for r in plan_rows}
             cpk_row = plan_by_id["cpk_Q3_sparse"]
-            fid_ok = {("cpk_Q3_sparse", "cpu4"): {"status": "PASS", "engine_sha256": None}}
+            fid_ok = {("cpk_Q3_sparse", "cpu_fp32"): {"status": "PASS", "engine_sha256": None}}
             b_info = {"bundle_manifest_sha256": None}
 
             # 1. Missing 1 window (699 rows instead of 700) fails latency recomputation
@@ -760,6 +760,7 @@ class Topic11SummaryAuditorAndEndToEndTests(unittest.TestCase):
             p_csv.write_text("\n".join(lines) + "\n", encoding="utf-8")
             meta_lat = {
                 "sampling_mode": "full_700",
+                "fp32_info": {"api": "cpu_fp32"},
                 "file_sha256s": {"per_window.csv": sha256_file(p_csv)},
             }
             _, errs = _recompute_latency_attempt(
@@ -775,10 +776,12 @@ class Topic11SummaryAuditorAndEndToEndTests(unittest.TestCase):
                 bundle_info=b_info,
             )
             self.assertTrue(any("699" in e or "700" in e for e in errs), errs)
+            self.assertFalse(any("failed_fidelity_referenced" in e for e in errs), errs)
 
             # 2. Tampered per_window.csv vs file_sha256s fails
             meta_bad_sha = {
                 "sampling_mode": "full_700",
+                "fp32_info": {"api": "cpu_fp32"},
                 "file_sha256s": {"per_window.csv": "0" * 64},
             }
             _, errs_sha = _recompute_latency_attempt(
@@ -818,6 +821,7 @@ class Topic11SummaryAuditorAndEndToEndTests(unittest.TestCase):
                 "steady_stop_mono_s": 160.0,
                 "replay_1hz_skipped": True,
                 "baseline_id": "b1",
+                "fp32_info": {"api": "cpu_fp32"},
                 "file_sha256s": {
                     "sustained_ina3221.csv": sha256_file(ina),
                     "sustained_windows.csv": sha256_file(sw),
@@ -841,12 +845,15 @@ class Topic11SummaryAuditorAndEndToEndTests(unittest.TestCase):
                         "vdd_cpu_gpu_cv_w_mean": 1.0,
                         "vdd_soc_w_mean": 1.2,
                         "tj_c_mean": 42.0,
+                        "stop_mono_s": 90.0,
                     }
                 },
                 formal_fidelity_by_key=fid_ok,
                 bundle_info=b_info,
             )
-            self.assertTrue(len(p_errs) >= 2, p_errs)
+            self.assertFalse(any("failed_fidelity_referenced" in e for e in p_errs), p_errs)
+            self.assertTrue(any("sustained_ina3221" in e or "vdd_in_w" in e for e in p_errs), p_errs)
+            self.assertTrue(any("steady-state" in e or "fast_check" in e for e in p_errs), p_errs)
 
             # 4. Exact CV == 0.10 must FAIL strictly (< 0.10 required)
             cv_failures: list[str] = []
@@ -1085,8 +1092,12 @@ class Topic11DualReferenceIeeeGateTests(unittest.TestCase):
                 verified_origin: bool,
                 repro_max_m: float = 0.0005,
                 gap_flag: bool = True,
+                author_exceptions: list[dict[str, object]] | None = None,
             ) -> tuple[list[dict[str, object]], list[str]]:
-                case_raw = raw / f"case_{verified_origin}_{repro_max_m}_{gap_flag}_{jetson_preds[0]:.6f}"
+                case_raw = raw / (
+                    f"case_{verified_origin}_{repro_max_m}_{gap_flag}_{jetson_preds[0]:.6f}_"
+                    f"{len(author_exceptions or [])}"
+                )
                 fid_dir = case_raw / "fidelity"
                 (fid_dir / "frontend_checks.json").parent.mkdir(parents=True, exist_ok=True)
                 (fid_dir / "frontend_checks.json").write_text(
@@ -1107,6 +1118,11 @@ class Topic11DualReferenceIeeeGateTests(unittest.TestCase):
                     psha = _write_pred_csv(pcsv, jetson_preds, refs_km=hist_preds)
                     rpath = fid_dir / "records" / f"{target_cid}__{be}.json"
                     rpath.parent.mkdir(parents=True, exist_ok=True)
+                    fp32_info = (
+                        {"api": "cpu_fp32"}
+                        if be == "cpu_fp32"
+                        else {"api": "allow_tf32_false", "matmul_allow_tf32": False, "cudnn_allow_tf32": False}
+                    )
                     rpath.write_text(
                         json.dumps(
                             {
@@ -1114,7 +1130,7 @@ class Topic11DualReferenceIeeeGateTests(unittest.TestCase):
                                 "backend": be,
                                 "pred_csv_sha256": psha,
                                 "precision_actual": "fp32_no_tf32",
-                                "fp32_info": {"matmul_allow_tf32": False, "cudnn_allow_tf32": False},
+                                "fp32_info": fp32_info,
                             }
                         ),
                         encoding="utf-8",
@@ -1137,50 +1153,1274 @@ class Topic11DualReferenceIeeeGateTests(unittest.TestCase):
                 }
                 fails: list[str] = []
                 rows_out, _, _, _ = t11_sum._audit_fidelity(
-                    case_raw, bundle, full_plan, full_by_id, bundle_info, fails
+                    case_raw,
+                    bundle,
+                    full_plan,
+                    full_by_id,
+                    bundle_info,
+                    fails,
+                    author_exceptions=author_exceptions,
                 )
                 target_rows = [
                     r
                     for r in rows_out
                     if r["config_id"] == target_cid and r["backend"] in ("cpu_fp32", "gpu_native_fp32")
                 ]
-                target_fails = [f for f in fails if f"fidelity:{target_cid}/cpu_fp32" in f or f"fidelity:{target_cid}/gpu_native_fp32" in f]
+                target_fails = [
+                    f
+                    for f in fails
+                    if f"fidelity:{target_cid}/cpu_fp32" in f or f"fidelity:{target_cid}/gpu_native_fp32" in f
+                ]
                 return target_rows, target_fails
 
-            # Case 1: Verified TF32 gap + exact Jetson IEEE match (0.001 m diff) -> PASS via dual_ref, hist FAIL preserved
+            # Case 1 (F05c): NO auto-waiver! Even with verified_origin=True & exact IEEE match,
+            # strict historical gate MUST FAIL (never silently turn FAIL -> PASS via bundle_manifest!)
             jetson_good = list(ieee_preds)
-            jetson_good[0] += 1.0e-6  # +0.001 m
-            r_ok, f_ok = _run_case(jetson_preds=jetson_good, verified_origin=True)
-            self.assertEqual(len(r_ok), 2)
-            self.assertEqual(f_ok, [])
-            for r in r_ok:
-                self.assertEqual(r["status"], "PASS")
-                self.assertEqual(r["gate_basis"], "haiqin_ieee_fp32_dual_ref")
+            jetson_good[0] += 1.0e-6  # +0.001 m vs IEEE, +1.701 m vs hist CSV
+            r_no_waive, f_no_waive = _run_case(jetson_preds=jetson_good, verified_origin=True)
+            self.assertEqual(len(r_no_waive), 2)
+            self.assertEqual(len(f_no_waive), 2)
+            self.assertTrue(all("[CHK-FID-HIST-FAIL]" in f for f in f_no_waive), f_no_waive)
+            for r in r_no_waive:
+                self.assertEqual(r["status"], "FAIL")
+                self.assertEqual(r["gate_basis"], "historical_csv")
                 self.assertEqual(r["status_vs_historical_csv"], "FAIL")
                 self.assertEqual(r["status_vs_haiqin_ieee_fp32"], "PASS")
+                self.assertEqual(r["r2_scope_status"], "FAIL")
                 self.assertLess(float(r["max_abs_diff_vs_ieee_m"]), 0.01)
                 self.assertGreater(float(r["max_abs_diff_m"]), 1.5)
 
-            # Case 2: Verified TF32 gap + genuine Jetson error (+0.8 m vs haiqin IEEE) -> MUST FAIL
+            # Case 2: Valid manual AuthorException upgrades ONLY r2_scope_status while keeping strict status=FAIL
+            valid_exc = t11_sum.validate_author_exception(
+                {
+                    "exception_id": "EXC-T11-MTCL-001",
+                    "decided_date": "2026-12-15",
+                    "asset_ids": [target_cid],
+                    "backends": ["cpu_fp32", "gpu_native_fp32"],
+                    "reference_sha256": ieee_sha,
+                    "original_failure": {"max_abs_diff_m": 1.701},
+                    "rationale": "Historical CSV generated under TF32; verified IEEE FP32 match on haiqin.",
+                    "scope": "r2_frozen_scope_only",
+                    "authored_by": "project_lead",
+                    "origin": "author_manual",
+                }
+            )
+            r_exc, f_exc = _run_case(
+                jetson_preds=jetson_good, verified_origin=True, author_exceptions=[valid_exc]
+            )
+            self.assertEqual(len(f_exc), 2)  # Strict R1 failure MUST still be recorded!
+            for r in r_exc:
+                self.assertEqual(r["status"], "FAIL")
+                self.assertEqual(r["status_vs_historical_csv"], "FAIL")
+                self.assertEqual(r["status_vs_haiqin_ieee_fp32"], "PASS")
+                self.assertEqual(r["r2_scope_status"], "PASS_UNDER_EXCEPTION")
+                self.assertEqual(r["author_exception_id"], "EXC-T11-MTCL-001")
+
+            # Case 3: Genuine Jetson error (+0.8 m vs haiqin IEEE) MUST FAIL both strict AND r2_scope_status
             jetson_bad = list(ieee_preds)
-            jetson_bad[0] += 0.0008  # +0.8 m
-            r_bad, f_bad = _run_case(jetson_preds=jetson_bad, verified_origin=True)
+            jetson_bad[0] += 0.0008  # +0.8 m vs IEEE
+            r_bad, f_bad = _run_case(
+                jetson_preds=jetson_bad, verified_origin=True, author_exceptions=[valid_exc]
+            )
             self.assertEqual(len(f_bad), 2)
             for r in r_bad:
                 self.assertEqual(r["status"], "FAIL")
                 self.assertEqual(r["status_vs_haiqin_ieee_fp32"], "FAIL")
+                self.assertEqual(r["r2_scope_status"], "FAIL")
 
-            # Case 3: Unverified TF32 origin -> MUST FAIL even if Jetson matches haiqin IEEE
-            r_unv, f_unv = _run_case(jetson_preds=jetson_good, verified_origin=False)
-            self.assertEqual(len(f_unv), 2)
-            for r in r_unv:
-                self.assertEqual(r["status"], "FAIL")
+            # Case 4: Forged / automated / wildcard AuthorException MUST be rejected
+            for bad_exc in (
+                {"origin": "auto", "exception_id": "e1"},
+                {
+                    "exception_id": "e2",
+                    "decided_date": "2026-12-15",
+                    "asset_ids": [target_cid],
+                    "backends": ["cpu_fp32"],
+                    "reference_sha256": ieee_sha,
+                    "original_failure": "1.7m",
+                    "rationale": "auto",
+                    "scope": "r2",
+                    "authored_by": "agent",
+                    "origin": "author_manual",
+                },
+                {
+                    "exception_id": "e3",
+                    "decided_date": "2026-12-15",
+                    "asset_ids": ["*"],
+                    "backends": ["cpu_fp32"],
+                    "reference_sha256": ieee_sha,
+                    "original_failure": "1.7m",
+                    "rationale": "wild",
+                    "scope": "r2",
+                    "authored_by": "project_lead",
+                    "origin": "author_manual",
+                },
+            ):
+                with self.assertRaises(ValueError):
+                    t11_sum.validate_author_exception(bad_exc)
 
-            # Case 4: TF32 reproduction exceeded 0.005 m -> MUST FAIL even if flag claims True
-            r_hi, f_hi = _run_case(jetson_preds=jetson_good, verified_origin=True, repro_max_m=0.02)
-            self.assertEqual(len(f_hi), 2)
-            for r in r_hi:
-                self.assertEqual(r["status"], "FAIL")
+
+class Topic11R2AuditorBlindspotTests(unittest.TestCase):
+    """Fast deterministic unit tests covering all R2 auditor blindspot check IDs and §7 upgrades."""
+
+    def test_exact_decimal_cv_strict_less_than_10_percent_f08c(self) -> None:
+        from scripts.remote_workflow.topic11_jetson_edge_summary import exact_sample_cv_check
+
+        # F08c: (2.7, 3.0, 3.3) has exact mathematical CV == 0.10 despite float64 rounding to 0.09999999999999994
+        cv_edge, ok_edge = exact_sample_cv_check([2.7, 3.0, 3.3], threshold_str="0.10")
+        self.assertAlmostEqual(cv_edge, 0.10, places=12)
+        self.assertFalse(ok_edge)
+
+        # Control: (9.001, 10.0, 10.999) has exact CV = 0.0999 < 0.10 -> PASS
+        cv_pass, ok_pass = exact_sample_cv_check([9.001, 10.0, 10.999], threshold_str="0.10")
+        self.assertLess(cv_pass, 0.10)
+        self.assertTrue(ok_pass)
+
+    def test_sealed_manifest_mandatory_and_env_isolation_f01c(self) -> None:
+        from scripts.remote_workflow.topic11_jetson_edge_summary import _audit_manifests_and_env
+
+        plan_rows = load_asset_plan(ASSET_PLAN_CSV)
+        with tempfile.TemporaryDirectory(prefix="t11-f01c-") as td:
+            raw = Path(td)
+            atomic_write_json(
+                raw / "bundle_manifest.json",
+                {"schema": "topic11_jetson_batch_v1", "batch_id": "b1", "execution_env": "pilot", "simulated": True},
+            )
+            atomic_write_json(raw / "env_manifest.json", {"hostname": "jetson"})
+            fails: list[str] = []
+            _audit_manifests_and_env(raw, None, plan_rows, fails)
+            self.assertTrue(any("[CHK-SEAL-MANIFEST-MISSING]" in f for f in fails), fails)
+            self.assertTrue(any("[CHK-ENV-ISOLATION]" in f for f in fails), fails)
+
+    def test_hidden_dot_attempt_f02c_and_window_order_pred_recon_f03_f04_f06_f07(self) -> None:
+        from scripts.remote_workflow.topic11_jetson_edge_summary import (
+            EXPECTED_EQUIDISTANT_100,
+            _audit_mode_records,
+            _parse_fidelity_prediction_csv,
+            _recompute_latency_attempt,
+        )
+
+        plan_rows = load_asset_plan(ASSET_PLAN_CSV)
+        plan_by_id = {r["config_id"]: r for r in plan_rows}
+        cpk_row = plan_by_id["cpk_Q3_sparse"]
+        fid_preds = {("cpk_Q3_sparse", "cpu_fp32"): [2.5] * 700}
+        fid_ok = {
+            ("cpk_Q3_sparse", "cpu_fp32"): {"status": "PASS", "engine_sha256": None, "_engineering_failed": False},
+            ("cpk_Q3_sparse", "trt_accel"): {"status": "PASS", "engine_sha256": "a" * 64, "_engineering_failed": False},
+        }
+        b_info = {"bundle_manifest_sha256": None}
+
+        with tempfile.TemporaryDirectory(prefix="t11-f03-") as td:
+            root = Path(td)
+
+            # F03b: reversed 699..0 latency per_window.csv caught by [CHK-LAT-WIN-ORDER]
+            d_rev = root / "lat_rev"
+            d_rev.mkdir()
+            p_rev = d_rev / "per_window.csv"
+            hdr = "window_idx,window_center_s,stage_a_ms,stage_b_ms,stage_c_ms,wall_ms,overhead_gap_ms,rtf,overrun,pred_range_km"
+            p_rev.write_text(
+                "\n".join([hdr] + [f"{i},{3602.5+i},1.0,0.0,4.0,5.0,0.0,0.005,0,2.5" for i in range(699, -1, -1)]) + "\n",
+                encoding="utf-8",
+            )
+            _, errs = _recompute_latency_attempt(
+                d_rev,
+                {"sampling_mode": "full_700", "fp32_info": {"api": "cpu_fp32"}, "file_sha256s": {"per_window.csv": sha256_file(p_rev)}},
+                mode="15W",
+                rnd=1,
+                backend="cpu4",
+                cid="cpk_Q3_sparse",
+                prow=cpk_row,
+                slow_probe_info={"probes": {}, "equidistant_100_indices": []},
+                formal_fidelity_by_key=fid_ok,
+                bundle_info=b_info,
+                formal_fidelity_preds_by_key=fid_preds,
+            )
+            self.assertTrue(any("[CHK-LAT-WIN-ORDER]" in e for e in errs), errs)
+
+            # F03c: reversed equidistant_100 on eligible heavy cpu1 asset (aca_Q3_full) caught by [CHK-LAT-WIN-ORDER]
+            aca_row = plan_by_id["aca_Q3_full"]
+            fid_ok[("aca_Q3_full", "cpu_fp32")] = {"status": "PASS", "engine_sha256": None, "_engineering_failed": False}
+            fid_preds[("aca_Q3_full", "cpu_fp32")] = [2.5] * 700
+            d_s100 = root / "lat_s100"
+            d_s100.mkdir()
+            p_s100 = d_s100 / "per_window.csv"
+            p_s100.write_text(
+                "\n".join(
+                    [hdr] + [f"{i},{3602.5+i},1.0,0.0,150.0,151.0,0.0,0.151,0,2.5" for i in reversed(EXPECTED_EQUIDISTANT_100)]
+                ) + "\n",
+                encoding="utf-8",
+            )
+            _, errs_s100 = _recompute_latency_attempt(
+                d_s100,
+                {"sampling_mode": "equidistant_100", "fp32_info": {"api": "cpu_fp32"}, "file_sha256s": {"per_window.csv": sha256_file(p_s100)}},
+                mode="15W",
+                rnd=1,
+                backend="cpu1",
+                cid="aca_Q3_full",
+                prow=aca_row,
+                slow_probe_info={
+                    "probes": {"aca_Q3_full": {"use_equidistant_100": True, "probe_10win_mean_ms": 151.0}},
+                    "equidistant_100_indices": list(EXPECTED_EQUIDISTANT_100),
+                },
+                formal_fidelity_by_key=fid_ok,
+                bundle_info=b_info,
+                formal_fidelity_preds_by_key=fid_preds,
+            )
+            self.assertTrue(any("[CHK-LAT-WIN-ORDER]" in e for e in errs_s100), errs_s100)
+
+            # F04b & F07e: tampered pred_range_km=999.999 and NaN caught by [CHK-PRED-RECON] / [CHK-PRED-FINITE]
+            d_tamper = root / "lat_tamper"
+            d_tamper.mkdir()
+            p_tamper = d_tamper / "per_window.csv"
+            rows_t = [hdr] + [
+                f"{i},{3602.5+i},1.0,0.0,4.0,5.0,0.0,0.005,0,{999.999 if i == 5 else 2.5}" for i in range(700)
+            ]
+            p_tamper.write_text("\n".join(rows_t) + "\n", encoding="utf-8")
+            _, errs_t = _recompute_latency_attempt(
+                d_tamper,
+                {"sampling_mode": "full_700", "fp32_info": {"api": "cpu_fp32"}, "file_sha256s": {"per_window.csv": sha256_file(p_tamper)}},
+                mode="15W",
+                rnd=1,
+                backend="cpu4",
+                cid="cpk_Q3_sparse",
+                prow=cpk_row,
+                slow_probe_info={"probes": {}, "equidistant_100_indices": []},
+                formal_fidelity_by_key=fid_ok,
+                bundle_info=b_info,
+                formal_fidelity_preds_by_key=fid_preds,
+            )
+            self.assertTrue(any("[CHK-PRED-RECON]" in e for e in errs_t), errs_t)
+
+            d_nan = root / "lat_nan"
+            d_nan.mkdir()
+            p_nan = d_nan / "per_window.csv"
+            rows_n = [hdr] + [
+                f"{i},{3602.5+i},1.0,0.0,4.0,5.0,0.0,0.005,0,{'nan' if i == 10 else '2.5'}" for i in range(700)
+            ]
+            p_nan.write_text("\n".join(rows_n) + "\n", encoding="utf-8")
+            _, errs_n = _recompute_latency_attempt(
+                d_nan,
+                {"sampling_mode": "full_700", "fp32_info": {"api": "cpu_fp32"}, "file_sha256s": {"per_window.csv": sha256_file(p_nan)}},
+                mode="15W",
+                rnd=1,
+                backend="cpu4",
+                cid="cpk_Q3_sparse",
+                prow=cpk_row,
+                slow_probe_info={"probes": {}, "equidistant_100_indices": []},
+                formal_fidelity_by_key=fid_ok,
+                bundle_info=b_info,
+                formal_fidelity_preds_by_key=fid_preds,
+            )
+            self.assertTrue(any("[CHK-PRED-FINITE]" in e for e in errs_n), errs_n)
+
+            # F06c: missing/null engine_sha256 on trt_accel latency caught by [CHK-TRT-ENGINE-SHA-MISSING]
+            d_good = root / "lat_trt_null"
+            d_good.mkdir()
+            p_good = d_good / "per_window.csv"
+            p_good.write_text(
+                "\n".join([hdr] + [f"{i},{3602.5+i},1.0,0.2,2.0,3.2,0.0,0.0032,0,2.5" for i in range(700)]) + "\n",
+                encoding="utf-8",
+            )
+            _, errs_trt = _recompute_latency_attempt(
+                d_good,
+                {
+                    "sampling_mode": "full_700",
+                    "engine_sha256": None,
+                    "fp32_info": {"api": "allow_tf32_false", "matmul_allow_tf32": False, "cudnn_allow_tf32": False},
+                    "file_sha256s": {"per_window.csv": sha256_file(p_good)},
+                },
+                mode="15W",
+                rnd=1,
+                backend="trt_accel",
+                cid="cpk_Q3_sparse",
+                prow=cpk_row,
+                slow_probe_info={"probes": {}, "equidistant_100_indices": []},
+                formal_fidelity_by_key=fid_ok,
+                bundle_info=b_info,
+                formal_fidelity_preds_by_key={("cpk_Q3_sparse", "trt_accel"): [2.5] * 700},
+            )
+            self.assertTrue(any("[CHK-TRT-ENGINE-SHA-MISSING]" in e for e in errs_trt), errs_trt)
+
+            # F03d: swapped fidelity prediction rows caught by [CHK-FID-WIN-ORDER]
+            f_swap = root / "fid_swap.csv"
+            f_rows = [
+                "window_idx,source_segment_idx,window_center_s,true_range_km,pred_range_km,ref_range_km,abs_err_true_m,abs_diff_ref_m"
+            ]
+            for i in range(700):
+                wi = 1 if i == 0 else (0 if i == 1 else i)
+                f_rows.append(f"{wi},1,{3602.5+wi:.1f},2.0,2.1,2.1,100.0,0.0")
+            f_swap.write_text("\n".join(f_rows) + "\n", encoding="utf-8")
+            with self.assertRaises(ValueError) as ctx:
+                _parse_fidelity_prediction_csv(f_swap)
+            self.assertIn("[CHK-FID-WIN-ORDER]", str(ctx.exception))
+
+            # F02c: hidden .attempt_2 dir caught by [CHK-DUP-ATTEMPT]
+            m_dir = root / "15W"
+            (m_dir / "markers").mkdir(parents=True)
+            kdir = m_dir / "records" / "latency" / "1_cpu4_cpk_Q3_sparse"
+            (kdir / "attempt_1").mkdir(parents=True)
+            (kdir / ".attempt_2").mkdir(parents=True)
+            (m_dir / "records" / "power").mkdir(parents=True)
+            atomic_write_json(kdir / "attempt_1" / "meta.json", {"key": ["15W", 1, "latency", "cpu4", "cpk_Q3_sparse"], "valid": True, "status": "VALID"})
+            atomic_write_json(kdir / ".attempt_2" / "meta.json", {"key": ["15W", 1, "latency", "cpu4", "cpk_Q3_sparse"], "valid": True, "status": "VALID"})
+            m_fails: list[str] = []
+            _audit_mode_records(root, "15W", plan_rows, plan_by_id, fid_ok, {}, {"probes": {}, "equidistant_100_indices": []}, b_info, m_fails)
+            self.assertTrue(any("[CHK-DUP-ATTEMPT]" in f and ".attempt_2" in f for f in m_fails), m_fails)
+
+    def test_power_telemetry_baseline_cooldown_1hz_and_gates_f05e_f10c_f11_f12c_f14(self) -> None:
+        from scripts.remote_workflow.topic11_jetson_edge_summary import (
+            _audit_frontend_checks,
+            _audit_mode_baselines,
+            _check_tf32_disabled,
+            _recompute_power_attempt,
+            _verify_single_gate,
+            parse_tegrastats_txt,
+        )
+
+        plan_rows = load_asset_plan(ASSET_PLAN_CSV)
+        plan_by_id = {r["config_id"]: r for r in plan_rows}
+        cpk_row = plan_by_id["cpk_Q3_sparse"]
+        fid_ok = {("cpk_Q3_sparse", "cpu_fp32"): {"status": "PASS", "engine_sha256": None, "_engineering_failed": False}}
+        b_info = {"bundle_manifest_sha256": None}
+
+        with tempfile.TemporaryDirectory(prefix="t11-f10-") as td:
+            root = Path(td)
+
+            # F10c: truncated 2-sample 0.2s idle baseline caught by [CHK-BASELINE-COVERAGE]
+            m_dir = root / "15W"
+            b_dir = m_dir / "baselines"
+            b_dir.mkdir(parents=True)
+            b_ina = b_dir / "b_short_ina3221.csv"
+            b_ina.write_text(
+                "mono_s,vdd_in_w,vdd_cpu_gpu_cv_w,vdd_soc_w\n10.0,5.0,1.0,1.2\n10.2,5.0,1.0,1.2\n",
+                encoding="utf-8",
+            )
+            atomic_write_json(
+                b_dir / "b_short.json",
+                {
+                    "baseline_id": "b_short",
+                    "power_mode": "15W",
+                    "vdd_in_w_mean": 5.0,
+                    "vdd_cpu_gpu_cv_w_mean": 1.0,
+                    "vdd_soc_w_mean": 1.2,
+                    "tj_c_mean": 42.0,
+                    "file_sha256s": {"b_short_ina3221.csv": sha256_file(b_ina)},
+                },
+            )
+            b_fails: list[str] = []
+            _audit_mode_baselines(m_dir, "15W", b_fails)
+            self.assertTrue(any("[CHK-BASELINE-COVERAGE]" in f for f in b_fails), b_fails)
+
+            # F11f: comment-only tegrastats caught by [CHK-TEGRASTATS-EMPTY]
+            t_empty = root / "empty_tegra.txt"
+            t_empty.write_text("# comment only\n# another comment\n", encoding="utf-8")
+            with self.assertRaises(ValueError) as ctx_tg:
+                parse_tegrastats_txt(t_empty)
+            self.assertIn("[CHK-TEGRASTATS-EMPTY]", str(ctx_tg.exception))
+
+            # F05e + F11d + F11e + F11f + F12c + F04c on power attempt
+            pdir = root / "pwr_faults"
+            pdir.mkdir()
+            s_ina = pdir / "sustained_ina3221.csv"
+            s_ina.write_text(
+                "mono_s,vdd_in_w,vdd_cpu_gpu_cv_w,vdd_soc_w\n115.0,6.0,1.5,1.2\n160.0,6.0,1.5,1.2\n",
+                encoding="utf-8",
+            )
+            s_win = pdir / "sustained_windows.csv"
+            s_win.write_text("seq_idx,window_idx,start_mono_s,stop_mono_s,wall_ms,pred_range_km\n0,0,120.0,120.01,10.0,999.999\n", encoding="utf-8")
+            s_gpu = pdir / "sustained_gpufreq.csv"
+            s_gpu.write_text("mono_s,gpu_cur_freq_hz,tj_c,cpu_max_cur_khz\n120.0,612000000,50.0,1420800\n", encoding="utf-8")
+            s_tg = pdir / "sustained_tegrastats.txt"
+            s_tg.write_text("12-13-2026 12:00:00 RAM 1000/15655MB CPU [10%@1420] GR3D_FREQ 50%@612 tj@50C VDD_IN 6000mW/6000mW\n", encoding="utf-8")
+            r_ina = pdir / "replay_1hz_ina3221_50ms.csv"
+            r_ina.write_text(
+                "mono_s,vdd_in_w,vdd_cpu_gpu_cv_w,vdd_soc_w\n215.0,5.2,1.1,1.2\n260.0,5.2,1.1,1.2\n",
+                encoding="utf-8",
+            )
+            r_win = pdir / "replay_1hz_windows.csv"
+            r_win.write_text("seq_idx,window_idx,start_mono_s,stop_mono_s,wall_ms,pred_range_km\n0,0,220.0,220.01,10.0,nan\n", encoding="utf-8")
+            r_gpu = pdir / "replay_1hz_gpufreq.csv"
+            r_gpu.write_text("mono_s,gpu_cur_freq_hz,tj_c,cpu_max_cur_khz\n220.0,612000000,48.0,1420800\n", encoding="utf-8")
+            r_tg = pdir / "replay_1hz_tegrastats.txt"
+            r_tg.write_text("12-13-2026 12:01:00 RAM 1000/15655MB CPU [5%@1420] GR3D_FREQ 10%@612 tj@48C VDD_IN 5200mW/5200mW\n", encoding="utf-8")
+            cd_csv = pdir / "cooldown_thermal.csv"
+            cd_csv.write_text("mono_s,elapsed_s,tj_c,vdd_in_w\n300.0,0.0,50.0,5.0\n500.0,200.0,43.0,5.0\n", encoding="utf-8")
+            meta_p = {
+                "sustained_start_mono_s": 100.0,
+                "sustained_stop_mono_s": 160.0,
+                "steady_start_mono_s": 115.0,
+                "steady_stop_mono_s": 160.0,
+                "replay_start_mono_s": 200.0,
+                "replay_stop_mono_s": 260.0,
+                "replay_steady_start_mono_s": 259.0,  # F11e: 1 s shrunk steady window!
+                "replay_steady_stop_mono_s": 260.0,
+                "replay_1hz_skipped": False,
+                "baseline_id": "b_future",
+                "fp32_info": {"api": "cpu_fp32"},
+                "file_sha256s": {
+                    "sustained_ina3221.csv": sha256_file(s_ina),
+                    "sustained_windows.csv": sha256_file(s_win),
+                    "sustained_gpufreq.csv": sha256_file(s_gpu),
+                    "sustained_tegrastats.txt": sha256_file(s_tg),
+                    "replay_1hz_ina3221_50ms.csv": sha256_file(r_ina),
+                    "replay_1hz_windows.csv": sha256_file(r_win),
+                    "replay_1hz_gpufreq.csv": sha256_file(r_gpu),
+                    "replay_1hz_tegrastats.txt": sha256_file(r_tg),
+                    "cooldown_thermal.csv": sha256_file(cd_csv),
+                },
+            }
+            _, pe = _recompute_power_attempt(
+                pdir,
+                meta_p,
+                mode="15W",
+                rnd=1,
+                backend="cpu4",
+                cid="cpk_Q3_sparse",
+                prow=cpk_row,
+                baselines_by_id={
+                    "b_future": {
+                        "baseline_id": "b_future",
+                        "power_mode": "15W",
+                        "vdd_in_w_mean": 4.8,
+                        "vdd_cpu_gpu_cv_w_mean": 1.0,
+                        "vdd_soc_w_mean": 1.2,
+                        "tj_c_mean": 42.0,
+                        "start_mono_s": 90000.0,  # F05e: future baseline!
+                    }
+                },
+                formal_fidelity_by_key=fid_ok,
+                bundle_info=b_info,
+                formal_fidelity_preds_by_key={("cpk_Q3_sparse", "cpu_fp32"): [2.5] * 700},
+            )
+            self.assertTrue(any("[CHK-BASELINE-TIME]" in e for e in pe), pe)
+            self.assertTrue(any("[CHK-TELEMETRY-GAP]" in e for e in pe), pe)
+            self.assertTrue(any("[CHK-PRED-RECON]" in e for e in pe), pe)
+            self.assertTrue(any("[CHK-PRED-FINITE]" in e for e in pe), pe)
+            self.assertTrue(any("[CHK-COOLDOWN-MAX]" in e for e in pe), pe)
+
+            # F11e (1 s shrunk steady window) caught by [CHK-STEADY-DURATION]
+            r_win_ok = pdir / "replay_1hz_windows.csv"
+            r_win_ok.write_text("seq_idx,window_idx,start_mono_s,stop_mono_s,wall_ms,pred_range_km\n0,0,220.0,220.01,10.0,2.5\n", encoding="utf-8")
+            meta_p["steady_start_mono_s"] = 159.0  # F11e: 1 s shrunk sustained steady window!
+            meta_p["replay_steady_start_mono_s"] = 215.0
+            meta_p["replay_steady_stop_mono_s"] = 260.0
+            meta_p["file_sha256s"]["replay_1hz_windows.csv"] = sha256_file(r_win_ok)
+            base_ok = {
+                "b_future": {
+                    "baseline_id": "b_future",
+                    "power_mode": "15W",
+                    "vdd_in_w_mean": 4.8,
+                    "vdd_cpu_gpu_cv_w_mean": 1.0,
+                    "vdd_soc_w_mean": 1.2,
+                    "tj_c_mean": 42.0,
+                    "start_mono_s": 50.0,
+                }
+            }
+            _, pe2 = _recompute_power_attempt(
+                pdir,
+                meta_p,
+                mode="15W",
+                rnd=1,
+                backend="cpu4",
+                cid="cpk_Q3_sparse",
+                prow=cpk_row,
+                baselines_by_id=base_ok,
+                formal_fidelity_by_key=fid_ok,
+                bundle_info=b_info,
+                formal_fidelity_preds_by_key={("cpk_Q3_sparse", "cpu_fp32"): [2.5] * 700},
+            )
+            self.assertTrue(any("[CHK-STEADY-DURATION]" in e for e in pe2), pe2)
+
+            # F12c (1-window 0.022 Hz fake 1 Hz replay) caught by [CHK-1HZ-CADENCE]
+            meta_p["steady_start_mono_s"] = 115.0
+            _, pe3 = _recompute_power_attempt(
+                pdir,
+                meta_p,
+                mode="15W",
+                rnd=1,
+                backend="cpu4",
+                cid="cpk_Q3_sparse",
+                prow=cpk_row,
+                baselines_by_id=base_ok,
+                formal_fidelity_by_key=fid_ok,
+                bundle_info=b_info,
+                formal_fidelity_preds_by_key={("cpk_Q3_sparse", "cpu_fp32"): [2.5] * 700},
+            )
+            self.assertTrue(any("[CHK-1HZ-CADENCE]" in e for e in pe3), pe3)
+
+            # F14a: fabricated inline-only gates.json caught by [CHK-GATES-DISK-EVIDENCE]
+            g_fails: list[str] = []
+            _verify_single_gate(
+                "wave0_quick",
+                "quick",
+                {
+                    "run_id": "fake_inline",
+                    "pack": "base_pack",
+                    "suite": "quick",
+                    "status": "PASS",
+                    "exit_code": 0,
+                    "source_sha256": "a" * 64,
+                    "code_sha256": "b" * 64,
+                },
+                root,
+                g_fails,
+            )
+            self.assertTrue(any("[CHK-GATES-DISK-EVIDENCE]" in f for f in g_fails), g_fails)
+
+            # F14b: PyTorch missing 'api' + allow_tf32=True AND TRT missing --noTF32/no_tf32
+            err_pt = _check_tf32_disabled(
+                "gpu_native_fp32",
+                {"fp32_info": {"matmul_allow_tf32": True, "cudnn_allow_tf32": True}},
+                "ctx_pt",
+            )
+            self.assertIsNotNone(err_pt)
+            self.assertIn("[CHK-TF32-PYTORCH]", err_pt)
+
+            err_trt = _check_tf32_disabled(
+                "trt_fp32",
+                {
+                    "fp32_info": {"api": "allow_tf32_false", "matmul_allow_tf32": False, "cudnn_allow_tf32": False},
+                    "engine_sha256": "c" * 64,
+                },
+                "ctx_trt",
+                trt_builds_by_sha={},
+                require_trt_build_evidence=True,
+            )
+            self.assertIsNotNone(err_trt)
+            self.assertIn("[CHK-TRT-NOTF32]", err_trt)
+
+            # Positive control: TRT build_meta.json with no_tf32=True & --noTF32 PASSES
+            ok_trt = _check_tf32_disabled(
+                "trt_fp32",
+                {
+                    "fp32_info": {"api": "allow_tf32_false", "matmul_allow_tf32": False, "cudnn_allow_tf32": False},
+                    "engine_sha256": "c" * 64,
+                },
+                "ctx_trt_ok",
+                trt_builds_by_sha={"c" * 64: {"no_tf32": True, "command": ["trtexec", "--noTF32", "--onnx=m.onnx"]}},
+                require_trt_build_evidence=True,
+            )
+            self.assertIsNone(ok_trt)
+
+            # F14c: missing q3_ring_1ulp in frontend_checks.json caught by [CHK-FRONTEND-Q3-ULP]
+            fc_dir = root / "fid_fc"
+            (fc_dir / "fidelity").mkdir(parents=True)
+            atomic_write_json(
+                fc_dir / "fidelity" / "frontend_checks.json",
+                {
+                    "status": "PASS",
+                    "frontends": {
+                        k: {"status": "PASS", "max_abs_diff": 0.0, "num_windows": 700}
+                        for k in ("q1_scm", "q3_scm", "aca_author", "ld_native", "mtcl_native")
+                    },
+                },
+            )
+            fc_fails: list[str] = []
+            _audit_frontend_checks(fc_dir, fc_fails)
+            self.assertTrue(any("[CHK-FRONTEND-Q3-ULP]" in f for f in fc_fails), fc_fails)
+
+    def test_markdown_pipe_escaping_and_pooled_r7_and_trapezoid_integral(self) -> None:
+        from scripts.remote_workflow.topic11_jetson_edge_summary import (
+            _aggregate_latency_and_cv,
+            trapezoid_integral_power_joules,
+            write_csv_and_md,
+        )
+
+        # M-BLK-07: pipe characters in headers and cells MUST be escaped as \|
+        with tempfile.TemporaryDirectory(prefix="t11-md-") as td:
+            _, md_p = write_csv_and_md(
+                Path(td),
+                "tbl",
+                ["metric", "|ΔMAE| (m)"],
+                [{"metric": "a|b", "|ΔMAE| (m)": "0.05|PASS"}],
+                title="Test",
+            )
+            txt = md_p.read_text(encoding="utf-8")
+            self.assertIn("\\|ΔMAE\\| (m)", txt)
+            self.assertIn("a\\|b", txt)
+            self.assertIn("0.05\\|PASS", txt)
+
+        # Pooled R7 P99 vs mean-of-rounds P99 + tail-300 sensitivity
+        plan_rows = load_asset_plan(ASSET_PLAN_CSV)
+        plan_by_id = {r["config_id"]: r for r in plan_rows}
+        fake_recs = []
+        for rnd, base in ((1, 10.0), (2, 10.2), (3, 10.1)):
+            vals = [base] * 695 + [base + 40.0 if rnd == 3 else base + 2.0] * 5
+            fake_recs.append(
+                {
+                    "power_mode": "15W",
+                    "round": rnd,
+                    "backend": "cpu4",
+                    "config_id": "cpk_Q3_sparse",
+                    "method": "CPK-Net",
+                    "protocol": "Q3",
+                    "density": "12.5%",
+                    "asset_kind": "neural",
+                    "model": "complex_BridgeProtoNet",
+                    "run_id": plan_by_id["cpk_Q3_sparse"]["run_id"],
+                    "sampling_mode": "full_700",
+                    "n_windows": 700,
+                    "mean_wall_ms": sum(vals) / 700.0,
+                    "median_wall_ms": base,
+                    "p95_wall_ms": base,
+                    "p99_wall_ms": base + (40.0 if rnd == 3 else 2.0),
+                    "max_wall_ms": max(vals),
+                    "stage_a_mean_ms": 1.0,
+                    "stage_b_mean_ms": 0.0,
+                    "stage_c_mean_ms": base - 1.0,
+                    "rtf_mean": 0.01,
+                    "rtf_max": 0.05,
+                    "overrun_count": 0,
+                    "zero_overrun_full_replay": True,
+                    "_wall_ms_values": vals,
+                }
+            )
+        agg, _ = _aggregate_latency_and_cv(fake_recs, plan_rows, plan_by_id, ("15W",), [])
+        self.assertEqual(len(agg), 1)
+        self.assertIsNotNone(agg[0]["pooled_p99_wall_ms"])
+        self.assertIsNotNone(agg[0]["tail900_p99_wall_ms"])
+        self.assertAlmostEqual(agg[0]["mor_p99_wall_ms"], agg[0]["p99_wall_ms"], places=9)
+
+        # Trapezoid power integral: continuous 0.5 s samples -> exact 80 J total, 30 J incremental; 5 s gap rejected!
+        ina_dense = [{"mono_s": 0.5 * i, "vdd_in_w": 8.0} for i in range(21)]
+        tot_j, inc_j = trapezoid_integral_power_joules(ina_dense, 0.0, 10.0, idle_w=5.0)
+        self.assertAlmostEqual(tot_j, 80.0, places=9)
+        self.assertAlmostEqual(inc_j, 30.0, places=9)
+        ina_gapped = [{"mono_s": 0.0, "vdd_in_w": 8.0}, {"mono_s": 5.0, "vdd_in_w": 8.0}, {"mono_s": 10.0, "vdd_in_w": 8.0}]
+        self.assertEqual(trapezoid_integral_power_joules(ina_gapped, 0.0, 10.0, idle_w=5.0), (None, None))
+
+    def test_fidelity_seg_idx_discrete_argmax_missing_bundle_and_shared_trt_engine_f03f_f04f_f05b_f06d(self) -> None:
+        from scripts.remote_workflow import topic11_jetson_edge_summary as t11_sum
+        from scripts.remote_workflow.edge_benchmark import FIRST_WINDOW_CENTER_S, WINDOW_COUNT
+
+        plan_rows = load_asset_plan(ASSET_PLAN_CSV)
+        plan_by_id = {r["config_id"]: r for r in plan_rows}
+
+        def _write_csv(p: Path, rows_data: list[list[object]], header: list[str]) -> str:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with p.open("w", encoding="utf-8", newline="") as f:
+                w = csv.writer(f, lineterminator="\n")
+                w.writerow(header)
+                w.writerows(rows_data)
+            return sha256_file(p)
+
+        with tempfile.TemporaryDirectory(prefix="t11-fid-blinds-") as td:
+            root = Path(td)
+            bundle = root / "bundle"
+            raw = root / "raw"
+            fid_dir = raw / "fidelity"
+            (fid_dir / "records").mkdir(parents=True)
+            (fid_dir / "predictions").mkdir(parents=True)
+            (fid_dir / "scores").mkdir(parents=True)
+            atomic_write_json(
+                fid_dir / "frontend_checks.json",
+                {
+                    "status": "PASS",
+                    "frontends": {
+                        k: {"status": "PASS", "max_abs_diff": 0.0, "num_windows": WINDOW_COUNT}
+                        for k in ("q1_scm", "q3_scm", "aca_author", "ld_native", "mtcl_native")
+                    },
+                    "q3_ring_1ulp": {"status": "PASS", "max_ulp": 0},
+                },
+            )
+
+            full_plan = [dict(r) for r in plan_rows]
+            # 1. F03f: corrupt source_segment_idx on cpk_Q3_sparse
+            cpk_row = next(r for r in full_plan if r["config_id"] == "cpk_Q3_sparse")
+            hist_cpk_sha = _write_csv(
+                bundle / cpk_row["prediction_relpath"],
+                [[k, 1, f"{FIRST_WINDOW_CENTER_S + k:.1f}", "2.0", "2.1"] for k in range(WINDOW_COUNT)],
+                ["window_idx", "source_segment_idx", "window_center_s", "true_range_km", "pred_range_km"],
+            )
+            cpk_row["prediction_sha256"] = hist_cpk_sha
+            psha_cpk = _write_csv(
+                fid_dir / "predictions" / "cpk_Q3_sparse__cpu_fp32.csv",
+                [
+                    [k, 9999 if k == 0 else 1, f"{FIRST_WINDOW_CENTER_S + k:.1f}", "2.0", "2.1", "2.1", "100.0", "0.0"]
+                    for k in range(WINDOW_COUNT)
+                ],
+                ["window_idx", "source_segment_idx", "window_center_s", "true_range_km", "pred_range_km", "ref_range_km", "abs_err_true_m", "abs_diff_ref_m"],
+            )
+            atomic_write_json(
+                fid_dir / "records" / "cpk_Q3_sparse__cpu_fp32.json",
+                {"config_id": "cpk_Q3_sparse", "backend": "cpu_fp32", "pred_csv_sha256": psha_cpk, "fp32_info": {"api": "cpu_fp32"}},
+            )
+
+            # 2. F04f: discrete ld_Q3_full off-grid pred_range_km disagreeing with 0-flip NPY argmax
+            ld_row = next(r for r in full_plan if r["config_id"] == "ld_Q3_full")
+            hist_ld_sha = _write_csv(
+                bundle / ld_row["prediction_relpath"],
+                [[k, 1, f"{FIRST_WINDOW_CENTER_S + k:.1f}", "2.0", "2.0"] for k in range(WINDOW_COUNT)],
+                ["window_idx", "source_segment_idx", "window_center_s", "true_range_km", "pred_range_km"],
+            )
+            ld_row["prediction_sha256"] = hist_ld_sha
+            grid_path = bundle / "supplementary" / "discrete_refs" / "ld_Q3_full_grid.json"
+            grid_path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_json(grid_path, {"range_grid_km": [1.0, 2.0, 3.0]})
+            # 700 x 3 logits with bin 1 (2.0 km) winning every window
+            logits_bytes = struct.pack(f"<{WINDOW_COUNT * 3}f", *([0.1, 0.9, 0.2] * WINDOW_COUNT))
+            write_npy_v1_f32(bundle / "supplementary" / "discrete_refs" / "ld_Q3_full_scores.npy", (WINDOW_COUNT, 3), logits_bytes)
+            ld_score_p = fid_dir / "scores" / "ld_Q3_full__cpu_fp32.npy"
+            write_npy_v1_f32(ld_score_p, (WINDOW_COUNT, 3), logits_bytes)
+            psha_ld = _write_csv(
+                fid_dir / "predictions" / "ld_Q3_full__cpu_fp32.csv",
+                [
+                    [k, 1, f"{FIRST_WINDOW_CENTER_S + k:.1f}", "2.0", "2.025" if k == 0 else "2.0", "2.0", "25.0" if k == 0 else "0.0", "25.0" if k == 0 else "0.0"]
+                    for k in range(WINDOW_COUNT)
+                ],
+                ["window_idx", "source_segment_idx", "window_center_s", "true_range_km", "pred_range_km", "ref_range_km", "abs_err_true_m", "abs_diff_ref_m"],
+            )
+            atomic_write_json(
+                fid_dir / "records" / "ld_Q3_full__cpu_fp32.json",
+                {
+                    "config_id": "ld_Q3_full",
+                    "backend": "cpu_fp32",
+                    "pred_csv_sha256": psha_ld,
+                    "score_npy_sha256": sha256_file(ld_score_p),
+                    "fp32_info": {"api": "cpu_fp32"},
+                },
+            )
+
+            # 3. F05b: cpk_Q3_full intentionally missing historical CSV in bundle_dir
+            psha_miss = _write_csv(
+                fid_dir / "predictions" / "cpk_Q3_full__cpu_fp32.csv",
+                [[k, 1, f"{FIRST_WINDOW_CENTER_S + k:.1f}", "2.0", "3.0", "3.0", "1000.0", "0.0"] for k in range(WINDOW_COUNT)],
+                ["window_idx", "source_segment_idx", "window_center_s", "true_range_km", "pred_range_km", "ref_range_km", "abs_err_true_m", "abs_diff_ref_m"],
+            )
+            atomic_write_json(
+                fid_dir / "records" / "cpk_Q3_full__cpu_fp32.json",
+                {"config_id": "cpk_Q3_full", "backend": "cpu_fp32", "pred_csv_sha256": psha_miss, "fp32_info": {"api": "cpu_fp32"}},
+            )
+
+            # 4. F06d: shared TRT engine_sha256 across cpk_Q3_full and cpk_Q3_sparse
+            shared_sha = "d" * 64
+            for cid in ("cpk_Q3_full", "cpk_Q3_sparse"):
+                p_trt = _write_csv(
+                    fid_dir / "predictions" / f"{cid}__trt_fp32.csv",
+                    [[k, 1, f"{FIRST_WINDOW_CENTER_S + k:.1f}", "2.0", "2.1", "2.1", "100.0", "0.0"] for k in range(WINDOW_COUNT)],
+                    ["window_idx", "source_segment_idx", "window_center_s", "true_range_km", "pred_range_km", "ref_range_km", "abs_err_true_m", "abs_diff_ref_m"],
+                )
+                atomic_write_json(
+                    fid_dir / "records" / f"{cid}__trt_fp32.json",
+                    {
+                        "config_id": cid,
+                        "backend": "trt_fp32",
+                        "pred_csv_sha256": p_trt,
+                        "engine_sha256": shared_sha,
+                        "no_tf32": True,
+                        "command": ["trtexec", "--noTF32"],
+                        "fp32_info": {"api": "allow_tf32_false", "matmul_allow_tf32": False, "cudnn_allow_tf32": False},
+                    },
+                )
+
+            full_by_id = {r["config_id"]: r for r in full_plan}
+            fails: list[str] = []
+            t11_sum._audit_fidelity(
+                raw,
+                bundle,
+                full_plan,
+                full_by_id,
+                {
+                    "bundle_manifest_sha256": None,
+                    "discrete_references": {
+                        "ld_Q3_full": {
+                            "grid_relpath": "supplementary/discrete_refs/ld_Q3_full_grid.json",
+                            "grid_sha256": sha256_file(grid_path),
+                        }
+                    },
+                },
+                fails,
+            )
+            self.assertTrue(any("[CHK-FID-SEG-IDX]" in f for f in fails), fails[:15])
+            self.assertTrue(any("[CHK-FID-DISC-GRID-ARGMAX]" in f for f in fails), fails[:15])
+            self.assertTrue(any("[CHK-BUNDLE-HIST-MISSING]" in f and "cpk_Q3_full" in f for f in fails), fails[:15])
+            self.assertTrue(any("[CHK-TRT-ENGINE-SHARED]" in f for f in fails), fails[:15])
+
+    def test_bundle_dir_none_and_missing_bundle_manifest_fail_closed(self) -> None:
+        from scripts.remote_workflow import topic11_jetson_edge_summary as t11_sum
+        from scripts.remote_workflow.edge_benchmark import BATCH_SCHEMA_VERSION, FIRST_WINDOW_CENTER_S, WINDOW_COUNT
+
+        plan_rows = load_asset_plan(ASSET_PLAN_CSV)
+        plan_by_id = {r["config_id"]: r for r in plan_rows}
+
+        with tempfile.TemporaryDirectory(prefix="t11-nobundle-") as td:
+            root = Path(td)
+            raw = root / "raw"
+            bm_obj = {
+                "schema": BATCH_SCHEMA_VERSION,
+                "batch_id": "b-test",
+                "configs": [{"config_id": r["config_id"]} for r in plan_rows],
+            }
+            atomic_write_json(raw / "bundle_manifest.json", bm_obj)
+            atomic_write_json(raw / "env_manifest.json", {"hostname": "jetson"})
+            bm_sha = sha256_file(raw / "bundle_manifest.json")
+
+            # 1. bundle_dir=None emits [CHK-BUNDLE-DIR-REQUIRED]
+            f_none: list[str] = []
+            t11_sum._audit_manifests_and_env(raw, None, plan_rows, f_none)
+            self.assertTrue(any("[CHK-BUNDLE-DIR-REQUIRED]" in f for f in f_none), f_none)
+
+            # 2. bundle_dir without bundle_manifest.json emits [CHK-BUNDLE-MANIFEST-MISSING]
+            empty_b = root / "empty_bundle"
+            empty_b.mkdir()
+            f_miss_bm: list[str] = []
+            t11_sum._audit_manifests_and_env(raw, empty_b, plan_rows, f_miss_bm)
+            self.assertTrue(any("[CHK-BUNDLE-MANIFEST-MISSING]" in f for f in f_miss_bm), f_miss_bm)
+
+            # 3. bundle_dir with manifests/bundle_manifest.json matching SHA passes manifest check
+            alt_b = root / "alt_bundle"
+            atomic_write_json(alt_b / "manifests" / "bundle_manifest.json", bm_obj)
+            f_alt: list[str] = []
+            t11_sum._audit_manifests_and_env(raw, alt_b, plan_rows, f_alt)
+            self.assertFalse(any("[CHK-BUNDLE-MANIFEST-MISSING]" in f for f in f_alt), f_alt)
+            self.assertFalse(any("[CHK-BUNDLE-SHA-MISMATCH]" in f for f in f_alt), f_alt)
+
+            # 4. Continuous FP32 model (cpk_Q3_sparse/cpu_fp32) MUST NOT trust Jetson ref_range_km when bundle_dir=None
+            fid_dir = raw / "fidelity"
+            (fid_dir / "records").mkdir(parents=True)
+            (fid_dir / "predictions").mkdir(parents=True)
+            atomic_write_json(
+                fid_dir / "frontend_checks.json",
+                {
+                    "bundle_manifest_sha256": bm_sha,
+                    "status": "PASS",
+                    "frontends": {
+                        k: {"status": "PASS", "max_abs_diff": 0.0, "num_windows": WINDOW_COUNT}
+                        for k in ("q1_scm", "q3_scm", "aca_author", "ld_native", "mtcl_native")
+                    },
+                    "q3_ring_1ulp": {"status": "PASS", "max_ulp": 0},
+                },
+            )
+            pcsv = fid_dir / "predictions" / "cpk_Q3_sparse__cpu_fp32.csv"
+            with pcsv.open("w", encoding="utf-8", newline="") as f:
+                w = csv.writer(f, lineterminator="\n")
+                w.writerow(["window_idx", "source_segment_idx", "window_center_s", "true_range_km", "pred_range_km", "ref_range_km", "abs_err_true_m", "abs_diff_ref_m"])
+                for k in range(WINDOW_COUNT):
+                    w.writerow([k, 1, f"{FIRST_WINDOW_CENTER_S + k:.1f}", "2.0", "3.0", "3.0", "1000.0", "0.0"])
+            atomic_write_json(
+                fid_dir / "records" / "cpk_Q3_sparse__cpu_fp32.json",
+                {
+                    "config_id": "cpk_Q3_sparse",
+                    "backend": "cpu_fp32",
+                    "bundle_manifest_sha256": bm_sha,
+                    "pred_csv_sha256": sha256_file(pcsv),
+                    "fp32_info": {"api": "cpu_fp32"},
+                },
+            )
+            f_fid: list[str] = []
+            rows_out, formal_map, _, _ = t11_sum._audit_fidelity(
+                raw, None, plan_rows, plan_by_id, {"bundle_manifest_sha256": bm_sha}, f_fid
+            )
+            self.assertTrue(any("[CHK-BUNDLE-DIR-REQUIRED]" in f for f in f_fid), f_fid[:5])
+            cpk_row = formal_map[("cpk_Q3_sparse", "cpu_fp32")]
+            self.assertEqual(cpk_row["status"], "FAIL")
+            self.assertEqual(cpk_row["r2_scope_status"], "FAIL")
+            self.assertIn("[CHK-BUNDLE-HIST-MISSING]", cpk_row["fail_reason"])
+            self.assertEqual(len(cpk_row["_pred_range_km"]), WINDOW_COUNT)
+
+    def test_power_non_short_circuiting_cooldown_and_replay_on_bad_tegrastats(self) -> None:
+        from scripts.remote_workflow.topic11_jetson_edge_summary import _recompute_power_attempt
+
+        plan_rows = load_asset_plan(ASSET_PLAN_CSV)
+        plan_by_id = {r["config_id"]: r for r in plan_rows}
+        cpk_row = plan_by_id["cpk_Q3_sparse"]
+        fid_ok = {("cpk_Q3_sparse", "cpu_fp32"): {"status": "PASS", "engine_sha256": None, "_engineering_failed": False}}
+        b_sha = "a" * 64
+        b_info = {"bundle_manifest_sha256": b_sha}
+
+        with tempfile.TemporaryDirectory(prefix="t11-nonsc-") as td:
+            pdir = Path(td)
+            s_ina = pdir / "sustained_ina3221.csv"
+            s_ina.write_text(
+                "\n".join(
+                    ["mono_s,vdd_in_w,vdd_cpu_gpu_cv_w,vdd_soc_w"]
+                    + [f"{100.0 + 0.2 * i:.3f},8.0,1.5,1.2" for i in range(301)]
+                ) + "\n",
+                encoding="utf-8",
+            )
+            s_win = pdir / "sustained_windows.csv"
+            s_win.write_text("seq_idx,window_idx,start_mono_s,stop_mono_s,wall_ms,pred_range_km\n0,0,120.0,120.05,50.0,2.5\n", encoding="utf-8")
+            s_gpu = pdir / "sustained_gpufreq.csv"
+            s_gpu.write_text("mono_s,gpu_cur_freq_hz,tj_c,cpu_max_cur_khz\n120.0,612000000,50.0,1420800\n", encoding="utf-8")
+            # Bad comment-only tegrastats (previously short-circuited replay + cooldown!)
+            s_tg = pdir / "sustained_tegrastats.txt"
+            s_tg.write_text("# tegrastats unavailable\n", encoding="utf-8")
+            r_ina = pdir / "replay_1hz_ina3221_50ms.csv"
+            r_ina.write_text(
+                "\n".join(
+                    ["mono_s,vdd_in_w,vdd_cpu_gpu_cv_w,vdd_soc_w"]
+                    + [f"{165.0 + 0.05 * i:.3f},5.5,1.1,1.2" for i in range(1201)]
+                ) + "\n",
+                encoding="utf-8",
+            )
+            # NaN in replay_1hz_windows.csv
+            r_win = pdir / "replay_1hz_windows.csv"
+            r_win.write_text("seq_idx,window_idx,start_mono_s,stop_mono_s,wall_ms,pred_range_km\n0,0,180.0,180.05,50.0,nan\n", encoding="utf-8")
+            r_gpu = pdir / "replay_1hz_gpufreq.csv"
+            r_gpu.write_text("mono_s,gpu_cur_freq_hz,tj_c,cpu_max_cur_khz\n180.0,612000000,47.0,1420800\n", encoding="utf-8")
+            r_tg = pdir / "replay_1hz_tegrastats.txt"
+            r_tg.write_text("12-15-2026 00:00:00 RAM 1000/15655MB CPU [5%@1420] GR3D_FREQ 10%@612 tj@47C VDD_IN 5500mW/5500mW\n", encoding="utf-8")
+            # 200 s cooldown (> 120.5 s max!)
+            cd_csv = pdir / "cooldown_thermal.csv"
+            cd_csv.write_text("mono_s,elapsed_s,tj_c,vdd_in_w\n230.0,0.0,55.0,5.0\n430.0,200.0,44.0,5.0\n", encoding="utf-8")
+
+            meta_p = {
+                "bundle_manifest_sha256": b_sha,
+                "sustained_start_mono_s": 100.0,
+                "sustained_stop_mono_s": 160.0,
+                "steady_start_mono_s": 115.0,
+                "steady_stop_mono_s": 160.0,
+                "replay_start_mono_s": 165.0,
+                "replay_stop_mono_s": 225.0,
+                "replay_steady_start_mono_s": 180.0,
+                "replay_steady_stop_mono_s": 225.0,
+                "replay_1hz_skipped": False,
+                "baseline_id": "b1",
+                "fp32_info": {"api": "cpu_fp32"},
+                "file_sha256s": {
+                    fn: sha256_file(pdir / fn)
+                    for fn in (
+                        "sustained_ina3221.csv", "sustained_windows.csv", "sustained_gpufreq.csv", "sustained_tegrastats.txt",
+                        "replay_1hz_ina3221_50ms.csv", "replay_1hz_windows.csv", "replay_1hz_gpufreq.csv", "replay_1hz_tegrastats.txt",
+                        "cooldown_thermal.csv",
+                    )
+                },
+            }
+            rec_out, errs = _recompute_power_attempt(
+                pdir,
+                meta_p,
+                mode="15W",
+                rnd=1,
+                backend="cpu4",
+                cid="cpk_Q3_sparse",
+                prow=cpk_row,
+                baselines_by_id={
+                    "b1": {
+                        "baseline_id": "b1",
+                        "power_mode": "15W",
+                        "vdd_in_w_mean": 4.8,
+                        "vdd_cpu_gpu_cv_w_mean": 1.0,
+                        "vdd_soc_w_mean": 1.2,
+                        "tj_c_mean": 45.0,
+                        "start_mono_s": 10.0,
+                        "stop_mono_s": 40.0,
+                    }
+                },
+                formal_fidelity_by_key=fid_ok,
+                bundle_info=b_info,
+                formal_fidelity_preds_by_key={("cpk_Q3_sparse", "cpu_fp32"): [2.5] * 700},
+            )
+            self.assertIsNone(rec_out)
+            self.assertTrue(any("[CHK-TEGRASTATS-EMPTY]" in e for e in errs), errs)
+            self.assertTrue(any("[CHK-PRED-FINITE]" in e for e in errs), errs)
+            self.assertTrue(any("[CHK-COOLDOWN-MAX]" in e for e in errs), errs)
+
+    def test_omitted_hashes_corrupt_trt_build_meta_and_q3_ulp_fail_closed(self) -> None:
+        from scripts.remote_workflow import topic11_jetson_edge_summary as t11_sum
+        from scripts.remote_workflow.edge_benchmark import FIRST_WINDOW_CENTER_S, WINDOW_COUNT
+
+        plan_rows = load_asset_plan(ASSET_PLAN_CSV)
+        plan_by_id = {r["config_id"]: r for r in plan_rows}
+        b_sha = "b" * 64
+
+        with tempfile.TemporaryDirectory(prefix="t11-new14-") as td:
+            root = Path(td)
+            raw = root / "raw"
+            bundle = root / "bundle"
+            fid_dir = raw / "fidelity"
+            (fid_dir / "records").mkdir(parents=True)
+            (fid_dir / "predictions").mkdir(parents=True)
+            (fid_dir / "scores").mkdir(parents=True)
+            (fid_dir / "trt_builds" / "cpk_Q3_sparse__fp32").mkdir(parents=True)
+
+            # 1. Corrupt trt_builds/*/build_meta.json MUST emit [CHK-TRT-BUILD-META-CORRUPT]
+            (fid_dir / "trt_builds" / "cpk_Q3_sparse__fp32" / "build_meta.json").write_text("{corrupt", encoding="utf-8")
+            bm_fails: list[str] = []
+            t11_sum._load_trt_build_metas(raw, bm_fails)
+            self.assertTrue(any("[CHK-TRT-BUILD-META-CORRUPT]" in f for f in bm_fails), bm_fails)
+
+            # 2. q3_ring_1ulp max_ulp=2, negative max_ulp, and missing status/passed MUST fail
+            for bad_q3 in (
+                {"max_ulp": 2, "status": "PASS"},
+                {"max_ulp": -1, "status": "PASS"},
+                {"max_ulp": 0},
+            ):
+                atomic_write_json(
+                    fid_dir / "frontend_checks.json",
+                    {
+                        "bundle_manifest_sha256": b_sha,
+                        "status": "PASS",
+                        "frontends": {
+                            k: {"status": "PASS", "max_abs_diff": 0.0, "num_windows": WINDOW_COUNT}
+                            for k in ("q1_scm", "q3_scm", "aca_author", "ld_native", "mtcl_native")
+                        },
+                        "q3_ring_1ulp": bad_q3,
+                    },
+                )
+                q_fails: list[str] = []
+                t11_sum._audit_frontend_checks(raw, q_fails, expected_bundle_sha=b_sha)
+                self.assertTrue(any("[CHK-FRONTEND-Q3-ULP]" in f for f in q_fails), (bad_q3, q_fails))
+
+            # 3. Omitted bundle_manifest_sha256 in frontend_checks.json fails when expected_bundle_sha is set
+            atomic_write_json(
+                fid_dir / "frontend_checks.json",
+                {
+                    "status": "PASS",
+                    "frontends": {
+                        k: {"status": "PASS", "max_abs_diff": 0.0, "num_windows": WINDOW_COUNT}
+                        for k in ("q1_scm", "q3_scm", "aca_author", "ld_native", "mtcl_native")
+                    },
+                    "q3_ring_1ulp": {"max_ulp": 0, "status": "PASS"},
+                },
+            )
+            fe_sha_fails: list[str] = []
+            t11_sum._audit_frontend_checks(raw, fe_sha_fails, expected_bundle_sha=b_sha)
+            self.assertTrue(any("[CHK-BUNDLE-SHA-MISMATCH]" in f for f in fe_sha_fails), fe_sha_fails)
+
+            # 4. Omitted bundle_manifest_sha256, pred_csv_sha256, and score_npy_sha256 in fidelity records fail closed
+            full_plan = [dict(r) for r in plan_rows]
+            for cid in ("cpk_Q3_sparse", "ld_Q3_full"):
+                prow = next(r for r in full_plan if r["config_id"] == cid)
+                hp = bundle / prow["prediction_relpath"]
+                hp.parent.mkdir(parents=True, exist_ok=True)
+                with hp.open("w", encoding="utf-8", newline="") as f:
+                    w = csv.writer(f, lineterminator="\n")
+                    w.writerow(["window_idx", "source_segment_idx", "window_center_s", "true_range_km", "pred_range_km"])
+                    for k in range(WINDOW_COUNT):
+                        w.writerow([k, 1, f"{FIRST_WINDOW_CENTER_S + k:.1f}", "2.0", "2.0"])
+                prow["prediction_sha256"] = sha256_file(hp)
+                pcsv = fid_dir / "predictions" / f"{cid}__cpu_fp32.csv"
+                with pcsv.open("w", encoding="utf-8", newline="") as f:
+                    w = csv.writer(f, lineterminator="\n")
+                    w.writerow(["window_idx", "source_segment_idx", "window_center_s", "true_range_km", "pred_range_km", "ref_range_km", "abs_err_true_m", "abs_diff_ref_m"])
+                    for k in range(WINDOW_COUNT):
+                        w.writerow([k, 1, f"{FIRST_WINDOW_CENTER_S + k:.1f}", "2.0", "2.0", "2.0", "0.0", "0.0"])
+
+            # cpk_Q3_sparse omits BOTH bundle_manifest_sha256 and pred_csv_sha256
+            atomic_write_json(
+                fid_dir / "records" / "cpk_Q3_sparse__cpu_fp32.json",
+                {"config_id": "cpk_Q3_sparse", "backend": "cpu_fp32", "fp32_info": {"api": "cpu_fp32"}},
+            )
+            # ld_Q3_full omits score_npy_sha256
+            logits_bytes = struct.pack(f"<{WINDOW_COUNT * 3}f", *([0.1, 0.9, 0.2] * WINDOW_COUNT))
+            write_npy_v1_f32(bundle / "supplementary" / "discrete_refs" / "ld_Q3_full_scores.npy", (WINDOW_COUNT, 3), logits_bytes)
+            write_npy_v1_f32(fid_dir / "scores" / "ld_Q3_full__cpu_fp32.npy", (WINDOW_COUNT, 3), logits_bytes)
+            atomic_write_json(
+                fid_dir / "records" / "ld_Q3_full__cpu_fp32.json",
+                {
+                    "config_id": "ld_Q3_full",
+                    "backend": "cpu_fp32",
+                    "bundle_manifest_sha256": b_sha,
+                    "pred_csv_sha256": sha256_file(fid_dir / "predictions" / "ld_Q3_full__cpu_fp32.csv"),
+                    "fp32_info": {"api": "cpu_fp32"},
+                },
+            )
+            atomic_write_json(fid_dir / "fidelity_index.json", {"status": "PASS"})  # omits bundle_manifest_sha256
+
+            f_all: list[str] = []
+            t11_sum._audit_fidelity(
+                raw, bundle, full_plan, {r["config_id"]: r for r in full_plan}, {"bundle_manifest_sha256": b_sha}, f_all
+            )
+            self.assertTrue(any("[CHK-TRT-BUILD-META-CORRUPT]" in f for f in f_all), f_all[:10])
+            self.assertTrue(any("[CHK-BUNDLE-SHA-MISMATCH]" in f and "fidelity_index.json" in f for f in f_all), f_all[:10])
+            self.assertTrue(any("[CHK-BUNDLE-SHA-MISMATCH]" in f and "cpk_Q3_sparse/cpu_fp32" in f for f in f_all), f_all[:10])
+            self.assertTrue(any("[CHK-FID-PRED-SHA-MISSING]" in f and "cpk_Q3_sparse/cpu_fp32" in f for f in f_all), f_all[:10])
+            self.assertTrue(any("[CHK-FID-SCORE-SHA-MISSING]" in f and "ld_Q3_full/cpu_fp32" in f for f in f_all), f_all[:10])
+
+            # 5. Latency attempt omitting bundle_manifest_sha256 fails closed when b_sha is known
+            lat_d = root / "lat_miss_bsha"
+            lat_d.mkdir()
+            lp = lat_d / "per_window.csv"
+            hdr = "window_idx,window_center_s,stage_a_ms,stage_b_ms,stage_c_ms,wall_ms,overhead_gap_ms,rtf,overrun,pred_range_km"
+            lp.write_text("\n".join([hdr] + [f"{i},{3602.5+i},1.0,0.0,4.0,5.0,0.0,0.005,0,2.0" for i in range(WINDOW_COUNT)]) + "\n", encoding="utf-8")
+            _, l_errs = t11_sum._recompute_latency_attempt(
+                lat_d,
+                {"sampling_mode": "full_700", "fp32_info": {"api": "cpu_fp32"}, "file_sha256s": {"per_window.csv": sha256_file(lp)}},
+                mode="15W",
+                rnd=1,
+                backend="cpu4",
+                cid="cpk_Q3_sparse",
+                prow=plan_by_id["cpk_Q3_sparse"],
+                slow_probe_info={"probes": {}, "equidistant_100_indices": []},
+                formal_fidelity_by_key={("cpk_Q3_sparse", "cpu_fp32"): {"status": "PASS", "engine_sha256": None, "_engineering_failed": False}},
+                bundle_info={"bundle_manifest_sha256": b_sha},
+                formal_fidelity_preds_by_key={("cpk_Q3_sparse", "cpu_fp32"): [2.0] * WINDOW_COUNT},
+            )
+            self.assertTrue(any("[CHK-BUNDLE-SHA-MISMATCH]" in e for e in l_errs), l_errs)
+
+
+class Topic11R2PlotterHardeningTests(unittest.TestCase):
+    """Verify F13b/F13c/F13d, M-BLK-06/08/09/10, safe output default, and R2 review rendering."""
+
+    def test_f13b_proxy_excluded_even_when_is_proxy_false(self) -> None:
+        pts = [
+            {
+                "config_id": "cpk_Q3_sparse",
+                "protocol": "Q3",
+                "density": "12.5%",
+                "power_mode": "15W",
+                "backend": "cpu4",
+                "latency_ms": 20.0,
+                "mae_m": 80.0,
+                "footprint_mib": 0.65,
+                "point_class": "direct_sparse",
+                "is_proxy": False,
+                "cv_passed": True,
+            },
+            {
+                "config_id": "freq_Q3_full",
+                "protocol": "Q3",
+                "density": "100%",
+                "power_mode": "15W",
+                "backend": "cpu4",
+                "latency_ms": 1.0,  # Dominates cpk_Q3_sparse, but MUST be excluded as proxy!
+                "mae_m": 50.0,
+                "footprint_mib": 5.0,
+                "point_class": "direct_sparse",
+                "is_proxy": False,  # Forged/unflagged!
+                "cv_passed": True,
+            },
+        ]
+        front = t11_plots.compute_empirical_pareto_front(pts)
+        self.assertEqual([p["config_id"] for p in front], ["cpk_Q3_sparse"])
+
+    def test_f13c_fidelity_failed_cpu_gpu_excluded_and_fig3_mapped(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="t11-f13c-") as td:
+            t08, t09, t10 = _write_synthetic_historical_q3_csvs(Path(td))
+            hist = t11_plots.load_q3_sparse_historical_mae(t08, t09, t10)
+
+        lat_rows = [
+            {"power_mode": "15W", "round": 1, "backend": "cpu4", "config_id": "cpk_Q3_sparse", "mean_wall_ms": 15.0},
+            {"power_mode": "15W", "round": 1, "backend": "gpu_static", "config_id": "cpk_Q3_sparse", "mean_wall_ms": 4.0},
+            {"power_mode": "15W", "round": 1, "backend": "gpu_native", "config_id": "cpk_Q3_sparse", "mean_wall_ms": 5.0},
+            {"power_mode": "15W", "round": 1, "backend": "cpu4", "config_id": "base_Q3_sparse", "mean_wall_ms": 12.0},
+        ]
+        fp_rows = [
+            {"config_id": "cpk_Q3_sparse", "fp32_active_deploy_mib": 0.65},
+            {"config_id": "base_Q3_sparse", "fp32_active_deploy_mib": 0.48},
+        ]
+        fid_rows = [
+            {"config_id": "cpk_Q3_sparse", "backend": "cpu_fp32", "is_formal": 1, "status": "FAIL"},
+            {"config_id": "cpk_Q3_sparse", "backend": "gpu_static_fp32", "is_formal": 1, "status": "FAIL"},
+            {"config_id": "cpk_Q3_sparse", "backend": "gpu_native_fp32", "is_formal": 1, "status": "PASS"},
+            {"config_id": "base_Q3_sparse", "backend": "cpu_fp32", "is_formal": 1, "status": "PASS"},
+        ]
+        pts_cpu = t11_plots.build_pareto_points(lat_rows, fp_rows, hist, power_mode="15W", backend="cpu4", fidelity_rows=fid_rows)
+        self.assertEqual([p["config_id"] for p in pts_cpu], ["base_Q3_sparse"])
+        # gpu_static_fp32 FAIL must NOT fall back to gpu_native!
+        pts_gpu = t11_plots.build_pareto_points(lat_rows, fp_rows, hist, power_mode="15W", backend="gpu_fp32", fidelity_rows=fid_rows)
+        self.assertEqual(pts_gpu, [])
+
+        # Fig 3 Panel (a) must preserve cpu_fp32 and map gpu_static_fp32 -> gpu_static
+        f3 = t11_plots.prepare_fidelity_thermal_data(fid_rows, [])
+        bks = [s["backend"] for s in f3["primary_series"]]
+        self.assertIn("cpu_fp32", bks)
+        self.assertIn("gpu_static", bks)
+
+    def test_f13d_cv_failed_point_separated_and_2d_vs_3d_frontiers(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="t11-f13d-") as td:
+            t08, t09, t10 = _write_synthetic_historical_q3_csvs(Path(td))
+            hist = t11_plots.load_q3_sparse_historical_mae(t08, t09, t10)
+
+        # cpk_Q3_sparse fails CV (17.27% >= 10%); base_Q3_sparse & grnn_Q3_sparse pass CV
+        lat_rows = [
+            {"power_mode": "15W", "round": 1, "backend": "cpu4", "config_id": "cpk_Q3_sparse", "mean_wall_ms": 10.0},
+            {"power_mode": "15W", "round": 2, "backend": "cpu4", "config_id": "cpk_Q3_sparse", "mean_wall_ms": 12.0},
+            {"power_mode": "15W", "round": 3, "backend": "cpu4", "config_id": "cpk_Q3_sparse", "mean_wall_ms": 14.0},
+            {"power_mode": "15W", "round": 1, "backend": "cpu4", "config_id": "base_Q3_sparse", "mean_wall_ms": 15.0},
+            {"power_mode": "15W", "round": 2, "backend": "cpu4", "config_id": "base_Q3_sparse", "mean_wall_ms": 15.1},
+            {"power_mode": "15W", "round": 3, "backend": "cpu4", "config_id": "base_Q3_sparse", "mean_wall_ms": 14.9},
+            {"power_mode": "15W", "round": 1, "backend": "cpu4", "config_id": "grnn_Q3_sparse", "mean_wall_ms": 8.0},
+            {"power_mode": "15W", "round": 2, "backend": "cpu4", "config_id": "grnn_Q3_sparse", "mean_wall_ms": 8.1},
+            {"power_mode": "15W", "round": 3, "backend": "cpu4", "config_id": "grnn_Q3_sparse", "mean_wall_ms": 7.9},
+        ]
+        fp_rows = [
+            {"config_id": "cpk_Q3_sparse", "fp32_active_deploy_mib": 0.65},
+            {"config_id": "base_Q3_sparse", "fp32_active_deploy_mib": 0.45},
+            {"config_id": "grnn_Q3_sparse", "fp32_active_deploy_mib": 2.00},
+        ]
+        pts = t11_plots.build_pareto_points(lat_rows, fp_rows, hist, power_mode="15W", backend="cpu4")
+        cpk_pt = next(p for p in pts if p["config_id"] == "cpk_Q3_sparse")
+        self.assertFalse(cpk_pt["cv_passed"])
+        self.assertGreater(cpk_pt["cv"], 0.10)
+
+        frontiers = t11_plots.compute_pareto_frontiers(pts)
+        # Comparable CV-passing 2D front excludes cpk_Q3_sparse; all-measured includes it!
+        self.assertNotIn("cpk_Q3_sparse", [p["config_id"] for p in frontiers["front_2d_comparable_cv_passing"]])
+        self.assertIn("cpk_Q3_sparse", [p["config_id"] for p in frontiers["front_2d_all_measured"]])
+        self.assertIn("base_Q3_sparse", [p["config_id"] for p in frontiers["front_3d_comparable_cv_passing"]])
+
+    def test_signed_delta_no_pure_fp16_real_monotonic_trajectory_and_safe_default(self) -> None:
+        # M-BLK-09 signed delta formatting
+        self.assertEqual(t11_plots._format_signed_delta(-0.001, 2), "+0.00")
+        self.assertEqual(t11_plots._format_signed_delta(-0.02, 2), "-0.02")
+        self.assertEqual(t11_plots._format_signed_delta(0.15, 2), "+0.15")
+
+        # M-BLK-06 no 'pure_fp16'
+        cls_fp16 = t11_plots._classify_trt_precision({"status": "PASS", "precision_actual": "fp16"})
+        self.assertNotIn("pure_fp16", cls_fp16)
+        self.assertEqual(cls_fp16, "fp16_requested_unverified_internal")
+
+        # Safe default output dirs must NEVER point to protected R1 formal report/summary dirs
+        from scripts.remote_workflow import topic11_jetson_edge_summary as t11_summary
+
+        self.assertNotEqual(t11_plots.DEFAULT_OUTPUT_DIR, PROJECT / "doc" / "report" / "figures")
+        self.assertEqual(t11_plots.DEFAULT_OUTPUT_DIR.name, "topic11-r2-review")
+        self.assertNotEqual(t11_summary.DEFAULT_OUTPUT_DIR, PROJECT / "output" / "data" / "topic11-jetson-edge-summary")
+        self.assertEqual(t11_summary.DEFAULT_OUTPUT_DIR.name, "topic11-r2-review")
+        with self.assertRaises(PermissionError):
+            t11_summary.audit_topic11_results(
+                raw_dir=PROJECT / "output" / "data" / "topic11-jetson-edge-summary" / "raw",
+                output_dir=PROJECT / "output" / "data" / "topic11-jetson-edge-summary",
+                project_root=PROJECT,
+            )
+
+        # R2 4-field gate validation & --allow-review-render banner
+        r2_sum = {
+            "status": "FAIL",
+            "r1_strict_original_spec_status": "FAIL",
+            "r2_engineering_status": "PASS",
+            "r2_frozen_scope_status": "FAIL",
+            "paper_eligibility": "FAIL",
+        }
+        with self.assertRaises(ValueError):
+            t11_plots.validate_summary_gate(r2_sum)
+        ok_rev = t11_plots.validate_summary_gate(r2_sum, allow_review_render=True)
+        self.assertTrue(ok_rev["_diagnostic_override"])
+        self.assertIn("REVIEW RENDER", ok_rev["_review_banner"])
+
+        # M-BLK-08 real monotonic elapsed trajectory preserves actual inter-phase gaps
+        with tempfile.TemporaryDirectory(prefix="t11-traj-") as td:
+            raw = Path(td)
+            att = raw / "15W" / "records" / "power" / "1_trt_accel_cpk_Q3_sparse" / "attempt_1"
+            att.mkdir(parents=True)
+            (raw / "15W" / "markers").mkdir(parents=True)
+            atomic_write_json(
+                raw / "15W" / "markers" / "power__r1__trt_accel__cpk_Q3_sparse.done.json",
+                {"attempt_relpath": "records/power/1_trt_accel_cpk_Q3_sparse/attempt_1"},
+            )
+            atomic_write_json(
+                att / "meta.json",
+                {
+                    "sustained_start_mono_s": 1000.0,
+                    "steady_start_mono_s": 1015.0,
+                    "steady_stop_mono_s": 1060.0,
+                    "replay_start_mono_s": 1060.25,
+                    "replay_steady_start_mono_s": 1075.25,
+                    "replay_steady_stop_mono_s": 1120.25,
+                    "cooldown_start_mono_s": 1121.5,
+                    "replay_1hz_skipped": False,
+                },
+            )
+            (att / "sustained_ina3221.csv").write_text("mono_s,vdd_in_w\n1000.0,7.0\n1060.0,7.1\n", encoding="utf-8")
+            (att / "replay_1hz_ina3221_50ms.csv").write_text("mono_s,vdd_in_w\n1060.25,5.1\n1120.25,5.0\n", encoding="utf-8")
+            (att / "cooldown_thermal.csv").write_text("mono_s,elapsed_s,tj_c,vdd_in_w\n1121.5,0.0,52.0,5.0\n1151.5,30.0,45.0,4.8\n", encoding="utf-8")
+            traj = t11_plots._read_jetson_power_attempt_trajectory(raw, "15W", "trt_accel", "cpk_Q3_sparse")
+            self.assertIsNotNone(traj)
+            self.assertEqual(traj["time_axis_mode"], "real_monotonic_elapsed")
+            self.assertAlmostEqual(traj["inter_phase_gaps_s"]["full_load_to_replay_1hz"], 0.25, places=6)
+            self.assertAlmostEqual(traj["inter_phase_gaps_s"]["replay_1hz_to_cooldown"], 1.25, places=6)
+            self.assertEqual(traj["t_s"], [0.0, 60.0, 60.25, 120.25, 121.5, 151.5])
 
 
 if __name__ == "__main__":

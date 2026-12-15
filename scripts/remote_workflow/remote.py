@@ -454,6 +454,16 @@ def make_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = make_parser().parse_args(argv)
+    if args.command == "edge-benchmark":
+        # Topic 11 R2 ({verification,run,status,fetch}): hand over lazily before any config/remote work.
+        from scripts.remote_workflow.edge_dispatch import main as edge_main
+        from scripts.remote_workflow.edge_haiqin_verifier import default_haiqin_verifier
+        is_sim_cli = any(
+            arg == "--simulate-device" or arg.startswith("--simulate-device=")
+            for arg in args.edge_argv
+        )
+        verifier = None if is_sim_cli else default_haiqin_verifier()
+        return edge_main(args.edge_argv, haiqin_verifier=verifier)
     try:
         from scripts.remote_workflow.pack_cli import config_path
         path = config_path(args).resolve()

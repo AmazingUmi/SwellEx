@@ -10,7 +10,7 @@ historical Q3 12.5% MAE reference tables specified in
 - ``output/data/topic10-complete-sparse-summary/aggregated_metrics.csv``
 
 Outputs three verified 300-DPI PNG figures to ``--output-dir`` (default
-``doc/report/figures/``):
+``output/figure/topic11-r2-review/``, isolated from formal report figures):
 1. ``topic11-edge-pareto-accuracy-latency-footprint.png``
 2. ``topic11-cpk-latency-power-breakdown.png``
 3. ``topic11-fidelity-and-thermal-stability.png``
@@ -20,15 +20,22 @@ Engineering & scientific-integrity invariants:
   ``load_*`` / ``build_*`` / ``compute_*`` / ``prepare_*`` helpers (never
   imports ``matplotlib``, ``numpy``, ``scipy``, ``torch``, or ``h5py`` until
   rendering).
-- Enforces the ``summary.json`` gate status in
-  ``{"PASS", "PENDING_CLOSING_GATE", "PROVISIONAL_PASS"}`` unless
-  ``--allow-failed-diagnostic`` is explicitly passed.
+- Enforces the ``summary.json`` gate status (including R2 4-field signoff
+  ``r1_strict_original_spec_status``) unless ``--allow-failed-diagnostic`` or
+  ``--allow-review-render`` is explicitly passed (stamping a review/FAIL banner).
 - Enforces unique 1-row matches for all 10 verified historical Q3 12.5% MAE
-  entries, strictly rejects cross-protocol (Q1) contamination, and excludes all
-  isomorphic full-density proxy points from the empirical Pareto front.
+  entries, strictly rejects cross-protocol (Q1) contamination, enforces
+  authoritative proxy exclusion even if ``is_proxy=False`` is supplied, tracks
+  repeatability ``cv``/``cv_passed``, separates 2D and 3D Pareto frontiers, and
+  exposes both all-measured and comparable CV-passing frontiers.
 - Never plots fake ``0 W`` bars for unmeasured or skipped-overrun 1 Hz power
   combinations (explicitly omits unmeasured entries and annotates skipped 1 Hz
-  overrun combos with ``"N/A (overrun)"``).
+  overrun combos with ``"N/A (overrun)"``), formats signed deltas without
+  ``+-`` or ``-0.00``, and preserves solid/translucent idle-baseline semantics
+  even when 1 Hz power <= idle baseline.
+- Never emits unverified ``"Pure FP16"`` claims; uses factual requested
+  precision + mixed I/O + opaque Myelin disclosure, real monotonic elapsed
+  timestamps preserving inter-phase gaps, and linear inclusive R7 quantiles.
 - Verifies every rendered PNG exists, is non-empty, and embeds 300-DPI ``pHYs``
   metadata using pure stdlib ``struct``.
 """
@@ -36,6 +43,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+from decimal import Decimal, localcontext
 import json
 import math
 from pathlib import Path
@@ -46,7 +54,8 @@ from typing import Any
 
 PROJECT = Path(__file__).resolve().parents[2]
 DEFAULT_SUMMARY_DIR = PROJECT / "output" / "data" / "topic11-jetson-edge-summary"
-DEFAULT_OUTPUT_DIR = PROJECT / "doc" / "report" / "figures"
+DEFAULT_OUTPUT_DIR = PROJECT / "output" / "figure" / "topic11-r2-review"
+CV_MAX_STRICT_LT = 0.10
 DEFAULT_TOPIC08_CSV = (
     PROJECT / "output" / "data" / "topic08-supplemental-summary" / "main_matrix_completed.csv"
 )
@@ -397,11 +406,16 @@ def _canonical_backend(raw: str) -> str:
         "cpu4": "cpu4",
         "cpu_4t": "cpu4",
         "arm_cpu_4t": "cpu4",
+        "cpu_fp32": "cpu4",
+        "cpu": "cpu4",
+        "pytorch_cpu_fp32": "cpu4",
         "gpu_native": "gpu_native",
+        "gpu_native_fp32": "gpu_native",
         "pytorch_gpu_native": "gpu_native",
         "pytorch_gpu_fp32": "gpu_native",
         "gpu_fp32": "gpu_native",
         "gpu_static": "gpu_static",
+        "gpu_static_fp32": "gpu_static",
         "pytorch_gpu_static": "gpu_static",
         "trt_fp32": "trt_fp32",
         "tensorrt_fp32": "trt_fp32",
@@ -414,6 +428,71 @@ def _canonical_backend(raw: str) -> str:
         "tensorrt_accel": "trt_accel",
     }
     return mapping.get(low, low)
+
+
+def _canonical_fidelity_backend(raw: str) -> str:
+    """Canonical backend for fidelity display (preserves cpu_fp32 distinct from cpu4)."""
+    low = raw.strip().lower()
+    if low in {"cpu_fp32", "cpu", "pytorch_cpu_fp32"}:
+        return "cpu_fp32"
+    return _canonical_backend(low)
+
+
+def _quantile_linear_r7(values: list[float], q: float) -> float:
+    """Pure-stdlib linear inclusive quantile (R7, matching NumPy/SciPy default)."""
+    if not values:
+        raise ValueError("Cannot compute quantile of empty sequence")
+    if not (0.0 <= q <= 1.0):
+        raise ValueError(f"Quantile q must be in [0, 1], got {q!r}")
+    s = sorted(values)
+    n = len(s)
+    if n == 1:
+        return float(s[0])
+    pos = q * (n - 1)
+    lo = int(math.floor(pos))
+    hi = int(math.ceil(pos))
+    if lo == hi:
+        return float(s[lo])
+    frac = pos - lo
+    return float(s[lo] + frac * (s[hi] - s[lo]))
+
+
+def _exact_cv_check(
+    values: list[float],
+    *,
+    threshold_str: str = "0.10",
+) -> tuple[float | None, bool | None]:
+    """Compute sample CV (ddof=1) and exact Decimal `< threshold` check (matches auditor CHK-CV-STRICT)."""
+    finite = [v for v in values if math.isfinite(v)]
+    if len(finite) < 2:
+        return None, None
+    mean_v = math.fsum(finite) / len(finite)
+    if mean_v <= 0.0:
+        return None, False
+    sd_v = statistics.stdev(finite)
+    cv_float = sd_v / mean_v
+    with localcontext() as ctx:
+        ctx.prec = 50
+        dvals = [Decimal(repr(v)) for v in finite]
+        n = Decimal(len(dvals))
+        s = sum(dvals)
+        if s <= 0:
+            return cv_float, False
+        t = Decimal(threshold_str)
+        sum_sq = sum(x * x for x in dvals)
+        lhs = n * (n * sum_sq - s * s)
+        rhs = (n - Decimal(1)) * t * t * s * s
+        strictly_lt = bool(lhs < rhs)
+    return cv_float, strictly_lt
+
+
+def _format_signed_delta(val: float, decimals: int = 2) -> str:
+    """Format a signed delta cleanly without '+-' or '-0.00' (M-BLK-09)."""
+    if not math.isfinite(val):
+        return "n/a"
+    half_step = 0.5 * (10.0 ** (-decimals))
+    norm = 0.0 if abs(val) < half_step else float(val)
+    return f"{norm:+.{decimals}f}"
 
 
 def _canonical_mode(raw: str) -> str:
@@ -470,13 +549,19 @@ def _is_fidelity_failed(row: dict[str, Any]) -> bool:
 
 
 def _build_fidelity_fail_set(fidelity_rows: list[dict[str, Any]] | None) -> set[tuple[str, str]]:
-    """Return set of (config_id, canonical_backend) pairs that failed formal fidelity."""
+    """Return set of (config_id, canonical_backend) pairs that failed formal fidelity.
+
+    Explicitly maps fidelity CSV backend identifiers (`cpu_fp32`, `gpu_static_fp32`,
+    `gpu_native_fp32`, `trt_fp32`, `trt_accel`) onto all affected runtime backends
+    (`cpu_fp32` -> both `cpu1` and `cpu4`; F13c / M-BLK-08).
+    """
     failed: set[tuple[str, str]] = set()
     if not fidelity_rows:
         return failed
     for row in fidelity_rows:
         cid = _first_str(row, ("config_id",))
-        backend = _canonical_backend(_first_str(row, ("backend", "runtime_backend", "engine_backend")))
+        raw_bk = _first_str(row, ("backend", "runtime_backend", "engine_backend")).strip().lower()
+        backend = _canonical_backend(raw_bk)
         role = _first_str(row, ("role", "path_kind", "stage")).lower()
         if not cid or not backend:
             continue
@@ -486,6 +571,14 @@ def _build_fidelity_fail_set(fidelity_rows: list[dict[str, Any]] | None) -> set[
             continue
         if _is_fidelity_failed(row):
             failed.add((cid, backend))
+            if raw_bk in {"cpu_fp32", "cpu", "pytorch_cpu_fp32"}:
+                failed.add((cid, "cpu1"))
+                failed.add((cid, "cpu4"))
+                failed.add((cid, "cpu_fp32"))
+            elif raw_bk in {"gpu_static_fp32", "gpu_static"}:
+                failed.add((cid, "gpu_static"))
+            elif raw_bk in {"gpu_native_fp32", "gpu_native"}:
+                failed.add((cid, "gpu_native"))
     return failed
 
 
@@ -522,12 +615,12 @@ def _extract_footprint_mib(row: dict[str, Any]) -> float | None:
 def _bubble_size_pt2(footprint_mib: float) -> float:
     """Deterministic bubble area (pt^2) proportional to FP32 footprint (MiB).
 
-    Uses exact linear area ``5.8 * MiB`` above ~6 MiB and a minimum legible
-    glyph area of ``36 pt^2`` for sub-6 MiB models (explicitly noted in legend).
+    Uses exact linear area ``4.5 * MiB`` above 6 MiB and a minimum legible
+    glyph area of ``27 pt^2`` for sub-6 MiB models (explicitly noted in legend).
     """
     if not math.isfinite(footprint_mib) or footprint_mib <= 0.0:
-        return 36.0
-    return max(36.0, 5.8 * footprint_mib)
+        return 27.0
+    return max(27.0, 4.5 * footprint_mib)
 
 
 # ---------------------------------------------------------------------------
@@ -539,8 +632,9 @@ def validate_summary_gate(
     summary_or_path: dict[str, Any] | Path | str,
     *,
     allow_failed_diagnostic: bool = False,
+    allow_review_render: bool = False,
 ) -> dict[str, Any]:
-    """Validate summary.json status gate before rendering figures."""
+    """Validate summary.json status gate (including R2 4-field signoff) before rendering figures."""
     if isinstance(summary_or_path, dict):
         data = dict(summary_or_path)
     else:
@@ -555,15 +649,31 @@ def validate_summary_gate(
         data = dict(loaded)
 
     status = str(data.get("status", "")).strip()
-    if status in ALLOWED_GATE_STATUSES:
+    r1_strict = str(data.get("r1_strict_original_spec_status", "")).strip()
+    r2_eng = str(data.get("r2_engineering_status", "")).strip()
+    r2_scope = str(data.get("r2_frozen_scope_status", "")).strip()
+    paper_elig = str(data.get("paper_eligibility", "")).strip()
+
+    r1_is_fail = (status == "FAIL") or (r1_strict == "FAIL")
+    if status in ALLOWED_GATE_STATUSES and not r1_is_fail:
         data["_diagnostic_override"] = False
+        data["_review_banner"] = None
         return data
-    if allow_failed_diagnostic:
+    if allow_failed_diagnostic or allow_review_render:
         data["_diagnostic_override"] = True
+        banner_parts = [f"REVIEW RENDER — R1 strict: {r1_strict or status or 'FAIL'}"]
+        if r2_eng:
+            banner_parts.append(f"R2 eng: {r2_eng}")
+        if r2_scope:
+            banner_parts.append(f"R2 scope: {r2_scope}")
+        if paper_elig:
+            banner_parts.append(f"Paper: {paper_elig}")
+        data["_review_banner"] = " | ".join(banner_parts) + " (NOT approved for publication)"
         return data
     raise ValueError(
-        f"Refusing to render figures: summary.json status={status!r} is not in "
-        f"{sorted(ALLOWED_GATE_STATUSES)} (pass --allow-failed-diagnostic to override)"
+        f"Refusing to render figures: summary.json status={status!r}, "
+        f"r1_strict_original_spec_status={r1_strict!r} not in {sorted(ALLOWED_GATE_STATUSES)} "
+        "(pass --allow-review-render or --allow-failed-diagnostic to render with review banner)"
     )
 
 
@@ -899,7 +1009,19 @@ def _aggregate_latency_table(
         p99_vals = [
             v
             for r in grp
-            if (v := _first_float(r, ("p99_wall_ms", "total_p99_ms", "e2e_p99_ms", "wall_p99_ms", "p99_ms")))
+            if (
+                v := _first_float(
+                    r,
+                    (
+                        "pooled_p99_wall_ms",
+                        "p99_wall_ms",
+                        "total_p99_ms",
+                        "e2e_p99_ms",
+                        "wall_p99_ms",
+                        "p99_ms",
+                    ),
+                )
+            )
             is not None
         ]
         max_vals = [
@@ -918,6 +1040,22 @@ def _aggregate_latency_table(
         total_mean = _mean_safe(tot_vals)
         if total_mean is None or total_mean <= 0.0:
             continue
+
+        # Repeatability CV computation (F13d): exact Decimal < 0.10 across rounds, or parse explicit columns
+        if len(tot_vals) >= 2:
+            cv_val, cv_passed = _exact_cv_check(tot_vals, threshold_str="0.10")
+        else:
+            cv_val = _first_float(grp[0], ("cv", "latency_cv"))
+            cv_passed_raw = _first_bool(grp[0], ("cv_passed", "repeatability_passed"))
+            if cv_passed_raw is not None:
+                cv_passed = cv_passed_raw
+            elif cv_val is not None:
+                with localcontext() as ctx:
+                    ctx.prec = 30
+                    cv_passed = bool(Decimal(repr(cv_val)) < Decimal("0.10"))
+            else:
+                cv_passed = None
+
         stage_a = _mean_safe(a_vals) or 0.0
         stage_b = 0.0 if backend in {"cpu1", "cpu4"} else (_mean_safe(b_vals) or 0.0)
         stage_c = _mean_safe(c_vals) or max(0.0, total_mean - stage_a - stage_b)
@@ -941,6 +1079,8 @@ def _aggregate_latency_table(
             "overhead_gap_ms": overhead_gap,
             "total_mean_ms": total_mean,
             "total_sd_ms": _sd_safe(tot_vals),
+            "cv": cv_val,
+            "cv_passed": cv_passed,
             "total_p99_ms": _mean_safe(p99_vals),
             "total_max_ms": max(max_vals) if max_vals else None,
             "overrun_count": sum(overruns) if overruns else 0,
@@ -1037,7 +1177,13 @@ def build_pareto_points(
             continue
         rec = agg_latency.get((mode, actual_backend, cid))
         # For gpu_fp32 logical group, allow gpu_native fallback ONLY if gpu_static wasn't present
-        if rec is None and backend_group == "gpu_fp32" and actual_backend == "gpu_static":
+        # AND gpu_static did NOT fail formal fidelity (F13c guard!)
+        if (
+            rec is None
+            and backend_group == "gpu_fp32"
+            and actual_backend == "gpu_static"
+            and (cid, "gpu_static") not in fidelity_fail_set
+        ):
             actual_backend = "gpu_native"
             rec = agg_latency.get((mode, actual_backend, cid))
         if rec is None:
@@ -1071,6 +1217,8 @@ def build_pareto_points(
                 "latency_ms": float(rec["total_mean_ms"]),
                 "latency_p99_ms": rec.get("total_p99_ms"),
                 "latency_max_ms": lat_max,
+                "cv": rec.get("cv"),
+                "cv_passed": rec.get("cv_passed"),
                 "mae_m": float(mae_m),
                 "mae_sd_m": _parse_optional_float(hist.get("mae_sd_m")),
                 "mae_type": str(hist.get("mae_type", spec["mae_type"])),
@@ -1087,16 +1235,42 @@ def build_pareto_points(
     return points
 
 
-def compute_empirical_pareto_front(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Compute the 2D lower-left empirical Pareto front (min latency_ms, min mae_m).
+def _is_authoritative_proxy_point(pt: dict[str, Any]) -> bool:
+    """Defense-in-depth proxy exclusion (F13b): checks explicit flags AND authoritative PARETO_BY_CONFIG/density."""
+    cid = str(pt.get("config_id", "")).strip()
+    pclass = str(pt.get("point_class", "")).strip().lower()
+    density = str(pt.get("density", "")).strip().lower()
+    if bool(pt.get("is_proxy", False)) or pclass == "isomorphic_proxy" or "proxy" in pclass:
+        return True
+    spec = PARETO_BY_CONFIG.get(cid)
+    if spec is not None and bool(spec.get("is_proxy", False)):
+        return True
+    if density == "100%" or cid.endswith("_full"):
+        return True
+    return False
 
-    Strict invariants:
-    - Rejects any non-Q3 (e.g., Q1) point with ``ValueError``.
-    - Rejects mixed power modes or mixed backend groups with ``ValueError``.
-    - Strictly excludes all isomorphic proxy points (``is_proxy=True`` or
-      ``point_class == "isomorphic_proxy"``) so proxy points NEVER enter the
-      empirical Pareto front even if they dominate direct measured points.
-    """
+
+def _is_cv_failed_point(pt: dict[str, Any]) -> bool:
+    """Return True if a Pareto point explicitly failed repeatability CV < 0.10 (F13d)."""
+    cv_passed = pt.get("cv_passed")
+    if cv_passed is False:
+        return True
+    if cv_passed is True:
+        return False
+    cv_val = _parse_optional_float(pt.get("cv"))
+    if cv_val is not None:
+        with localcontext() as ctx:
+            ctx.prec = 30
+            return not bool(Decimal(repr(cv_val)) < Decimal("0.10"))
+    return False
+
+
+def _validate_and_filter_pareto_candidates(
+    points: list[dict[str, Any]],
+    *,
+    exclude_cv_failed: bool = True,
+    require_footprint: bool = False,
+) -> list[dict[str, Any]]:
     if not points:
         return []
 
@@ -1123,19 +1297,48 @@ def compute_empirical_pareto_front(points: list[dict[str, Any]]) -> list[dict[st
         mae = _parse_optional_float(pt.get("mae_m"))
         if lat is None or lat <= 0.0 or mae is None or mae <= 0.0:
             raise ValueError(f"Non-finite or non-positive Pareto metrics in point: {pt!r}")
+        if require_footprint:
+            fp = _parse_optional_float(pt.get("footprint_mib"))
+            if fp is None or fp <= 0.0:
+                raise ValueError(f"Non-finite or non-positive footprint_mib for 3D Pareto in point: {pt!r}")
 
         pclass = str(pt.get("point_class", "")).strip().lower()
-        is_proxy = bool(pt.get("is_proxy", False)) or pclass == "isomorphic_proxy" or "proxy" in pclass
-        if is_proxy:
+        if _is_authoritative_proxy_point(pt):
             continue
         if pclass and pclass not in {"direct_sparse", "density_independent"}:
             raise ValueError(f"Unsupported Pareto point_class={pclass!r} for {cid!r}")
+        if exclude_cv_failed and _is_cv_failed_point(pt):
+            continue
         eligible.append(pt)
 
     if len(seen_modes) > 1:
         raise ValueError(f"Cannot compute Pareto front across mixed power modes: {sorted(seen_modes)}")
     if len(seen_backends) > 1:
         raise ValueError(f"Cannot compute Pareto front across mixed backends: {sorted(seen_backends)}")
+    return eligible
+
+
+def compute_empirical_pareto_front(
+    points: list[dict[str, Any]],
+    *,
+    exclude_cv_failed: bool = True,
+) -> list[dict[str, Any]]:
+    """Compute the 2D lower-left empirical Pareto front (min latency_ms, min mae_m).
+
+    Strict invariants:
+    - Rejects any non-Q3 (e.g., Q1) point with ``ValueError``.
+    - Rejects mixed power modes or mixed backend groups with ``ValueError``.
+    - Strictly excludes all isomorphic proxy points via BOTH explicit flags AND
+      authoritative ``PARETO_BY_CONFIG`` / ``density=="100%"`` checks (F13b).
+    - Excludes CV-failed points (``cv_passed == False`` / ``cv >= 0.10``) by
+      default (``exclude_cv_failed=True``) for the comparable repeatability-passing
+      frontier (F13d); pass ``exclude_cv_failed=False`` for all measured non-proxy points.
+    """
+    eligible = _validate_and_filter_pareto_candidates(
+        points, exclude_cv_failed=exclude_cv_failed, require_footprint=False
+    )
+    if not eligible:
+        return []
 
     ordered = sorted(eligible, key=lambda p: (float(p["latency_ms"]), float(p["mae_m"])))
     front: list[dict[str, Any]] = []
@@ -1144,12 +1347,56 @@ def compute_empirical_pareto_front(points: list[dict[str, Any]]) -> list[dict[st
         mae = float(pt["mae_m"])
         lat = float(pt["latency_ms"])
         if front and math.isclose(lat, float(front[-1]["latency_ms"]), rel_tol=1e-12, abs_tol=1e-12):
-            # Same latency: only keep if strictly better MAE (already sorted ascending, so skip ties/worse)
             continue
         if mae < best_mae:
             front.append(pt)
             best_mae = mae
     return front
+
+
+def compute_empirical_pareto_front_3d(
+    points: list[dict[str, Any]],
+    *,
+    exclude_cv_failed: bool = True,
+) -> list[dict[str, Any]]:
+    """Compute the 3D empirical Pareto front minimizing (latency_ms, mae_m, footprint_mib) (M-BLK-10)."""
+    eligible = _validate_and_filter_pareto_candidates(
+        points, exclude_cv_failed=exclude_cv_failed, require_footprint=True
+    )
+    if not eligible:
+        return []
+
+    front: list[dict[str, Any]] = []
+    for i, p in enumerate(eligible):
+        p_vec = (float(p["latency_ms"]), float(p["mae_m"]), float(p["footprint_mib"]))
+        dominated = False
+        for j, q in enumerate(eligible):
+            if i == j:
+                continue
+            q_vec = (float(q["latency_ms"]), float(q["mae_m"]), float(q["footprint_mib"]))
+            if all(qv <= pv for qv, pv in zip(q_vec, p_vec)) and any(qv < pv for qv, pv in zip(q_vec, p_vec)):
+                dominated = True
+                break
+        if not dominated:
+            front.append(p)
+    return sorted(front, key=lambda p: (float(p["latency_ms"]), float(p["mae_m"]), float(p["footprint_mib"])))
+
+
+def compute_pareto_frontiers(points: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Compute both 2D and 3D Pareto frontiers under all-measured and comparable CV-passing scopes."""
+    has_fp = all(_parse_optional_float(pt.get("footprint_mib")) not in (None, 0.0) for pt in points)
+    return {
+        "front_2d_all_measured": compute_empirical_pareto_front(points, exclude_cv_failed=False),
+        "front_2d_comparable_cv_passing": compute_empirical_pareto_front(points, exclude_cv_failed=True),
+        "front_3d_all_measured": (
+            compute_empirical_pareto_front_3d(points, exclude_cv_failed=False) if has_fp else []
+        ),
+        "front_3d_comparable_cv_passing": (
+            compute_empirical_pareto_front_3d(points, exclude_cv_failed=True) if has_fp else []
+        ),
+        "cv_failed_points": [pt for pt in points if _is_cv_failed_point(pt)],
+        "proxy_points": [pt for pt in points if _is_authoritative_proxy_point(pt)],
+    }
 
 
 def prepare_breakdown_data(
@@ -1288,28 +1535,47 @@ def prepare_breakdown_data(
         if full_inc_w is None and full_total_w is not None and idle_w is not None:
             full_inc_w = full_total_w - idle_w
 
-        energy_mj = _mean_safe(mj_vals)
-        if energy_mj is None and full_inc_w is not None:
-            fl_ms_vals = [
-                v
-                for r in grp
-                if (
-                    v := _first_float(
-                        r,
-                        (
-                            "sustained_mean_wall_ms",
-                            "full_load_mean_ms",
-                            "full_load_window_ms",
-                            "sustained_mean_ms",
-                        ),
-                    )
+        fl_ms_vals = [
+            v
+            for r in grp
+            if (
+                v := _first_float(
+                    r,
+                    (
+                        "sustained_mean_wall_ms",
+                        "full_load_mean_ms",
+                        "full_load_window_ms",
+                        "sustained_mean_ms",
+                    ),
                 )
-                is not None
-                and v > 0.0
-            ]
-            fl_ms = _mean_safe(fl_ms_vals)
-            if fl_ms is not None:
-                energy_mj = full_inc_w * fl_ms
+            )
+            is not None
+            and v > 0.0
+        ]
+        fl_ms = _mean_safe(fl_ms_vals)
+
+        tot_mj_vals = [
+            v
+            for r in grp
+            if (
+                v := _first_float(
+                    r,
+                    (
+                        "sustained_total_energy_mj_per_window",
+                        "sustained_total_energy_mj_per_window_mean",
+                        "total_energy_mj_per_window",
+                    ),
+                )
+            )
+            is not None
+        ]
+        total_energy_mj = _mean_safe(tot_mj_vals)
+        if total_energy_mj is None and full_total_w is not None and fl_ms is not None:
+            total_energy_mj = full_total_w * fl_ms
+
+        energy_mj = _mean_safe(mj_vals)
+        if energy_mj is None and full_inc_w is not None and fl_ms is not None:
+            energy_mj = full_inc_w * fl_ms
 
         if energy_mj is not None and math.isfinite(energy_mj) and (full_total_w is None or full_total_w > 0.0):
             energy_bars.append(
@@ -1321,6 +1587,7 @@ def prepare_breakdown_data(
                     "protocol": proto,
                     "density": density,
                     "energy_mj_per_window": float(energy_mj),
+                    "total_energy_mj_per_window": float(total_energy_mj) if total_energy_mj is not None else None,
                     "energy_sd_mj": _sd_safe(mj_vals),
                     "full_load_total_w": full_total_w,
                     "idle_baseline_w": idle_w,
@@ -1562,11 +1829,14 @@ def _read_telemetry_trajectory_file(path: Path) -> dict[str, Any] | None:
 
 
 def _classify_trt_precision(row: dict[str, Any]) -> str:
+    """Classify TensorRT engine precision truthfully without claiming unverified 'Pure FP16' (M-BLK-06)."""
     if _is_fidelity_failed(row):
         return "failed"
     all_fin = _first_bool(row, ("all_finite",))
     if all_fin is False:
         return "failed"
+    # Respect explicit precision_audit verdict when attached to row
+    claim_allowed = _first_bool(row, ("precision_claim_allowed",))
     prec = _first_str(
         row, ("precision_actual", "actual_precision", "precision", "trt_precision", "build_mode")
     ).lower()
@@ -1581,11 +1851,11 @@ def _classify_trt_precision(row: dict[str, Any]) -> str:
         prot_cnt = len([tok for tok in prot_raw.split(",") if tok.strip()])
     if fallback_used is True or "mixed" in prec or "protect" in prec or (prot_cnt is not None and prot_cnt > 0):
         return "fp32_protected_mixed"
-    if "fp16" in prec or "half" in prec:
-        return "pure_fp16"
-    if "fp32" in prec:
+    if "fp32" in prec and "fp16" not in prec:
         return "fp32_fallback"
-    return "pure_fp16"
+    if claim_allowed is True and ("fp16" in prec or "half" in prec):
+        return "fp16_verified_io_and_layers"
+    return "fp16_requested_unverified_internal"
 
 
 def _interp_nearest_series(
@@ -1617,7 +1887,11 @@ def _read_jetson_power_attempt_trajectory(
     config_id: str,
     preferred_round: int = 1,
 ) -> dict[str, Any] | None:
-    """Stitch sustained full-load, 1 Hz replay, and cooldown telemetry from jetson_runner.py raw layout."""
+    """Read sustained full-load, 1 Hz replay, and cooldown telemetry on REAL monotonic elapsed time (M-BLK-08).
+
+    Preserves actual inter-phase gaps (no artificial ``max(60.0, ...)`` or
+    ``max(120.0, ...)`` stitching) and records exact steady-state window spans.
+    """
     mode_dir = raw_root / mode
     if not mode_dir.is_dir():
         return None
@@ -1645,16 +1919,26 @@ def _read_jetson_power_attempt_trajectory(
     w_list: list[float] = []
     tj_list: list[float] = []
     phase_list: list[str] = []
+    phase_spans_s: dict[str, tuple[float, float]] = {}
 
-    def _read_phase_pair(
+    # Establish common monotonic origin t0_mono from sustained_start_mono_s or first INA sample
+    t0_mono = _parse_optional_float(meta.get("sustained_start_mono_s"))
+    sust_ina_path = attempt_dir / "sustained_ina3221.csv"
+    if t0_mono is None and sust_ina_path.is_file():
+        for r in _read_csv_rows(sust_ina_path):
+            tm = _first_float(r, ("mono_s",))
+            if tm is not None:
+                t0_mono = tm
+                break
+
+    def _read_phase_pair_real_mono(
         ina_path: Path,
         gpu_path: Path,
-        t_ref_mono: float | None,
-        t_offset_s: float,
         phase_name: str,
-    ) -> float:
+    ) -> tuple[float, float] | None:
+        nonlocal t0_mono
         if not ina_path.is_file():
-            return t_offset_s
+            return None
         ina_rows = _read_csv_rows(ina_path)
         ina_mono: list[float] = []
         ina_w: list[float] = []
@@ -1665,8 +1949,9 @@ def _read_jetson_power_attempt_trajectory(
                 ina_mono.append(tm)
                 ina_w.append(wv)
         if not ina_mono:
-            return t_offset_s
-        base_mono = t_ref_mono if t_ref_mono is not None else ina_mono[0]
+            return None
+        if t0_mono is None:
+            t0_mono = ina_mono[0]
 
         gpu_mono: list[float] = []
         gpu_tj: list[float] = []
@@ -1679,54 +1964,89 @@ def _read_jetson_power_attempt_trajectory(
                     gpu_tj.append(tv)
 
         aligned_tj = _interp_nearest_series(ina_mono, gpu_mono, gpu_tj)
-        last_t = t_offset_s
+        p_start: float | None = None
+        p_end: float | None = None
         for tm, wv, tv in zip(ina_mono, ina_w, aligned_tj):
-            rel_t = max(0.0, tm - base_mono) + t_offset_s
+            rel_t = float(tm - t0_mono)
+            if p_start is None:
+                p_start = rel_t
+            p_end = rel_t
             t_list.append(rel_t)
             w_list.append(wv)
             tj_list.append(tv)
             phase_list.append(phase_name)
-            last_t = max(last_t, rel_t)
-        return last_t
+        if p_start is not None and p_end is not None:
+            phase_spans_s[phase_name] = (p_start, p_end)
+            return (p_start, p_end)
+        return None
 
-    sust_t0 = _parse_optional_float(meta.get("sustained_start_mono_s"))
-    end_sust = _read_phase_pair(
-        attempt_dir / "sustained_ina3221.csv",
+    sust_span = _read_phase_pair_real_mono(
+        sust_ina_path,
         attempt_dir / "sustained_gpufreq.csv",
-        sust_t0,
-        0.0,
         "full_load",
     )
 
     replay_skipped = bool(meta.get("replay_1hz_skipped", False))
-    replay_offset = max(60.0, end_sust)
-    end_replay = replay_offset
+    replay_span: tuple[float, float] | None = None
     if not replay_skipped:
-        rep_t0 = _parse_optional_float(meta.get("replay_start_mono_s"))
-        end_replay = _read_phase_pair(
+        replay_span = _read_phase_pair_real_mono(
             attempt_dir / "replay_1hz_ina3221_50ms.csv",
             attempt_dir / "replay_1hz_gpufreq.csv",
-            rep_t0,
-            replay_offset,
             "replay_1hz",
         )
 
     cd_path = attempt_dir / "cooldown_thermal.csv"
-    cd_offset = max(120.0, end_replay) if not replay_skipped else replay_offset
+    cd_start_mono = _parse_optional_float(meta.get("cooldown_start_mono_s"))
+    cd_span: tuple[float, float] | None = None
     if cd_path.is_file():
+        cd_s: float | None = None
+        cd_e: float | None = None
         for r in _read_csv_rows(cd_path):
+            tm = _first_float(r, ("mono_s",))
             el = _first_float(r, ("elapsed_s",))
             tv = _first_float(r, ("tj_c",))
             wv = _first_float(r, ("vdd_in_w",))
-            if el is None:
+            if tm is not None and t0_mono is not None:
+                rel_t = float(tm - t0_mono)
+            elif el is not None and cd_start_mono is not None and t0_mono is not None:
+                rel_t = float((cd_start_mono - t0_mono) + max(0.0, el))
+            elif el is not None and t_list:
+                rel_t = float(t_list[-1] + max(0.0, el))
+            else:
                 continue
-            t_list.append(cd_offset + max(0.0, el))
+            if cd_s is None:
+                cd_s = rel_t
+            cd_e = rel_t
+            t_list.append(rel_t)
             w_list.append(wv if wv is not None else float("nan"))
             tj_list.append(tv if tv is not None else float("nan"))
             phase_list.append("cooldown")
+        if cd_s is not None and cd_e is not None:
+            cd_span = (cd_s, cd_e)
+            phase_spans_s["cooldown"] = cd_span
 
     if not t_list:
         return None
+
+    # Record actual steady-state windows on the same real monotonic elapsed axis
+    steady_spans_s: dict[str, tuple[float, float]] = {}
+    if t0_mono is not None:
+        st0 = _parse_optional_float(meta.get("steady_start_mono_s"))
+        st1 = _parse_optional_float(meta.get("steady_stop_mono_s"))
+        if st0 is not None and st1 is not None and st1 > st0:
+            steady_spans_s["full_load"] = (float(st0 - t0_mono), float(st1 - t0_mono))
+        rt0 = _parse_optional_float(meta.get("replay_steady_start_mono_s"))
+        rt1 = _parse_optional_float(meta.get("replay_steady_stop_mono_s"))
+        if not replay_skipped and rt0 is not None and rt1 is not None and rt1 > rt0:
+            steady_spans_s["replay_1hz"] = (float(rt0 - t0_mono), float(rt1 - t0_mono))
+
+    inter_phase_gaps_s: dict[str, float] = {}
+    if sust_span is not None and replay_span is not None:
+        inter_phase_gaps_s["full_load_to_replay_1hz"] = float(replay_span[0] - sust_span[1])
+    if replay_span is not None and cd_span is not None:
+        inter_phase_gaps_s["replay_1hz_to_cooldown"] = float(cd_span[0] - replay_span[1])
+    elif sust_span is not None and cd_span is not None:
+        inter_phase_gaps_s["full_load_to_cooldown"] = float(cd_span[0] - sust_span[1])
 
     idle_w: float | None = None
     idle_tj: float | None = None
@@ -1746,6 +2066,10 @@ def _read_jetson_power_attempt_trajectory(
         "vdd_in_w": w_list,
         "tj_c": tj_list,
         "phase": phase_list,
+        "phase_spans_s": phase_spans_s,
+        "steady_spans_s": steady_spans_s,
+        "inter_phase_gaps_s": inter_phase_gaps_s,
+        "time_axis_mode": "real_monotonic_elapsed",
         "replay_1hz_skipped": replay_skipped,
         "idle_vdd_in_w": idle_w,
         "idle_tj_c": idle_tj,
@@ -1768,8 +2092,8 @@ def prepare_fidelity_thermal_data(
 
     Strict invariants:
     - All 24 neural configs tracked for FP16 probe vs final TRT accel ``|ΔMAE|``
-      against the 0.50 m hard threshold, distinguishing pure FP16 vs
-      FP32-protected mixed precision vs failure.
+      against the 0.50 m aggregate threshold, distinguishing requested FP16
+      (unverified internal accumulation) vs FP32-protected mixed precision vs failure.
     - Thermal & power trajectories on 15 W and 10 W MUST come from the SAME
       ``(config_id, backend)`` pair; mismatched pairs raise ``ValueError``.
     - Marks steady-state integration window ``[15 s, 60 s]`` and cooldown
@@ -1784,7 +2108,8 @@ def prepare_fidelity_thermal_data(
 
     for row in fidelity_rows:
         cid = _first_str(row, ("config_id",))
-        backend = _canonical_backend(_first_str(row, ("backend", "runtime_backend", "engine_backend")))
+        raw_bk = _first_str(row, ("backend", "runtime_backend", "engine_backend"))
+        backend = _canonical_fidelity_backend(raw_bk)
         role = _first_str(row, ("role", "path_kind", "stage")).lower()
         if not cid or not backend:
             continue
@@ -1806,13 +2131,18 @@ def prepare_fidelity_thermal_data(
                 break
 
     primary_paths_order = (
-        ("gpu_static" if primary_cid.startswith(PROTOTYPE_CONFIG_PREFIXES) else "gpu_native", "PyTorch GPU FP32"),
-        ("trt_fp32", "TensorRT FP32"),
-        ("trt_fp16_probe", "TRT FP16 Probe"),
-        ("trt_accel", "TRT Final Accel"),
+        ("cpu_fp32", "PyTorch CPU FP32 (vs hist. CSV)", "historical_csv"),
+        (
+            "gpu_static" if primary_cid.startswith(PROTOTYPE_CONFIG_PREFIXES) else "gpu_native",
+            "PyTorch GPU FP32 (vs hist. CSV)",
+            "historical_csv",
+        ),
+        ("trt_fp32", "TensorRT FP32 (vs hist. CSV)", "historical_csv"),
+        ("trt_fp16_probe", "TRT FP16 Probe (vs Jetson GPU)", "jetson_gpu_native_fp32"),
+        ("trt_accel", "TRT Final Accel (vs Jetson GPU)", "jetson_gpu_native_fp32"),
     )
     primary_series: list[dict[str, Any]] = []
-    for bk, label in primary_paths_order:
+    for bk, label, default_ref_basis in primary_paths_order:
         lookup_bk = bk
         row = fid_by_key.get((primary_cid, lookup_bk))
         if row is None and lookup_bk == "gpu_static":
@@ -1821,14 +2151,12 @@ def prepare_fidelity_thermal_data(
         devs: list[float] | None = None
         nonfinite_count = 0
         if per_window_deviations is not None:
-            if (primary_cid, lookup_bk) in per_window_deviations:
-                raw_d = list(per_window_deviations[(primary_cid, lookup_bk)])
-                devs = raw_d
-                nonfinite_count = sum(1 for v in raw_d if not math.isfinite(v))
-            elif (primary_cid, bk) in per_window_deviations:
-                raw_d = list(per_window_deviations[(primary_cid, bk)])
-                devs = raw_d
-                nonfinite_count = sum(1 for v in raw_d if not math.isfinite(v))
+            for cand_bk in (lookup_bk, bk, f"{lookup_bk}_fp32", f"{bk}_fp32"):
+                if (primary_cid, cand_bk) in per_window_deviations:
+                    raw_d = list(per_window_deviations[(primary_cid, cand_bk)])
+                    devs = raw_d
+                    nonfinite_count = sum(1 for v in raw_d if not math.isfinite(v))
+                    break
 
         if devs is None and row is not None and raw_root is not None:
             rel = _first_str(row, ("pred_csv_relpath", "predictions_csv", "per_window_csv", "pred_relpath", "raw_csv_path"))
@@ -1836,14 +2164,15 @@ def prepare_fidelity_thermal_data(
             if rel:
                 p_rel = Path(rel)
                 candidates.append(p_rel if p_rel.is_absolute() else raw_root / p_rel)
-            candidates.extend(
-                [
-                    raw_root / "fidelity" / "predictions" / f"{primary_cid}__{lookup_bk}.csv",
-                    raw_root / "fidelity" / primary_cid / f"{lookup_bk}_predictions.csv",
-                    raw_root / "fidelity" / f"{primary_cid}__{lookup_bk}.csv",
-                    raw_root / "fidelity" / f"{primary_cid}_{lookup_bk}_predictions.csv",
-                ]
-            )
+            for suffix_bk in dict.fromkeys((lookup_bk, f"{lookup_bk}_fp32", bk, f"{bk}_fp32")):
+                candidates.extend(
+                    [
+                        raw_root / "fidelity" / "predictions" / f"{primary_cid}__{suffix_bk}.csv",
+                        raw_root / "fidelity" / primary_cid / f"{suffix_bk}_predictions.csv",
+                        raw_root / "fidelity" / f"{primary_cid}__{suffix_bk}.csv",
+                        raw_root / "fidelity" / f"{primary_cid}_{suffix_bk}_predictions.csv",
+                    ]
+                )
             for cand in candidates:
                 parsed = _read_per_window_deviations_csv(cand)
                 if parsed is not None:
@@ -1871,26 +2200,27 @@ def prepare_fidelity_thermal_data(
                 nonfinite_count = max(nonfinite_count, 1)
             failed = _is_fidelity_failed(row) or nonfinite_count > 0
             precision_cls = _classify_trt_precision(row) if "trt" in lookup_bk else "fp32"
+            ref_basis = _first_str(row, ("gate_basis",), default=default_ref_basis)
         else:
             delta_mae = None
             p99_m = None
             max_m = None
             failed = nonfinite_count > 0
             precision_cls = "unknown"
+            ref_basis = default_ref_basis
 
         if finite_devs:
-            s_devs = sorted(finite_devs)
             if p99_m is None:
-                idx99 = min(len(s_devs) - 1, int(math.floor(0.99 * (len(s_devs) - 1))))
-                p99_m = s_devs[idx99]
+                p99_m = _quantile_linear_r7(finite_devs, 0.99)
             if max_m is None:
-                max_m = s_devs[-1]
+                max_m = max(finite_devs)
 
         primary_series.append(
             {
                 "config_id": primary_cid,
                 "backend": lookup_bk,
                 "label": label,
+                "ref_basis": ref_basis,
                 "deviations_m": devs,
                 "has_per_window_trace": devs is not None and len(devs) > 0,
                 "abs_delta_mae_m": delta_mae,
@@ -1994,7 +2324,7 @@ def prepare_fidelity_thermal_data(
                 "final_delta_mae_m": f_dm,
                 "final_nonfinite_count": f_nf,
                 "final_failed": f_failed,
-                "final_precision_class": f_prec,  # "pure_fp16" | "fp32_protected_mixed" | "failed"
+                "final_precision_class": f_prec,  # "fp16_requested_unverified_internal" | "fp32_protected_mixed" | "fp32_fallback" | "failed"
                 "discrete_flip_count": flips,
             }
         )
@@ -2131,6 +2461,10 @@ def prepare_fidelity_thermal_data(
                     "vdd_in_w": parsed_traj["vdd_in_w"] if parsed_traj else [],
                     "tj_c": parsed_traj["tj_c"] if parsed_traj else [],
                     "phase": parsed_traj.get("phase", []) if parsed_traj else [],
+                    "phase_spans_s": parsed_traj.get("phase_spans_s", {}) if parsed_traj else {},
+                    "steady_spans_s": parsed_traj.get("steady_spans_s", {}) if parsed_traj else {},
+                    "inter_phase_gaps_s": parsed_traj.get("inter_phase_gaps_s", {}) if parsed_traj else {},
+                    "time_axis_mode": parsed_traj.get("time_axis_mode", "summary_only") if parsed_traj else "summary_only",
                 }
                 thermal_pair[cm] = entry
 
@@ -2163,13 +2497,16 @@ def load_summary_inputs(
     topic09_csv: Path | str = DEFAULT_TOPIC09_CSV,
     topic10_csv: Path | str = DEFAULT_TOPIC10_CSV,
     allow_failed_diagnostic: bool = False,
+    allow_review_render: bool = False,
 ) -> dict[str, Any]:
     """Load and gate-check all audited Topic 11 deliverables using pure stdlib."""
     sdir = Path(summary_dir).resolve()
     rdir = Path(raw_dir).resolve() if raw_dir is not None else (sdir / "raw")
 
     summary = validate_summary_gate(
-        sdir / "summary.json", allow_failed_diagnostic=allow_failed_diagnostic
+        sdir / "summary.json",
+        allow_failed_diagnostic=allow_failed_diagnostic,
+        allow_review_render=allow_review_render,
     )
     static_footprint = _read_csv_rows(sdir / "static_footprint.csv")
     fidelity_s5 = _read_csv_rows(sdir / "fidelity_s5_test.csv")
@@ -2189,6 +2526,57 @@ def load_summary_inputs(
     }
 
 
+def assert_figure_self_consistency(
+    pareto_panels: list[dict[str, Any]],
+    fig2_data: dict[str, Any],
+    fig3_data: dict[str, Any],
+) -> None:
+    """Verify scientific & visual self-consistency invariants before rendering any PNG (§7.2)."""
+    # 1. Figure 1: Pareto front strictly excludes proxies & CV-failed points; all points trace to Q3 keys
+    for pnl in pareto_panels:
+        pts = pnl.get("points", [])
+        pt_cids = {str(p.get("config_id", "")) for p in pts}
+        for p in pnl.get("pareto_front", []):
+            if str(p.get("config_id", "")) not in pt_cids:
+                raise ValueError(f"Fig 1 Pareto front member {p.get('config_id')!r} missing from panel points")
+            if _is_authoritative_proxy_point(p):
+                raise ValueError(f"Fig 1 self-consistency VIOLATION: proxy {p.get('config_id')!r} on Pareto front")
+            if _is_cv_failed_point(p):
+                raise ValueError(
+                    f"Fig 1 self-consistency VIOLATION: CV-failed {p.get('config_id')!r} on comparable Pareto front"
+                )
+        for p in pnl.get("pareto_front_all_measured", []):
+            if _is_authoritative_proxy_point(p):
+                raise ValueError(
+                    f"Fig 1 self-consistency VIOLATION: proxy {p.get('config_id')!r} on all-measured Pareto front"
+                )
+
+    # 2. Figure 2: zero-watt prevention & signed delta formatting check
+    for bar in fig2_data.get("power_1hz_bars", []):
+        tot_w = float(bar.get("total_power_w", 0.0))
+        if not math.isfinite(tot_w) or tot_w <= 0.0:
+            raise ValueError(f"Fig 2 self-consistency VIOLATION: non-positive 1 Hz bar {bar!r}")
+        inc_w = bar.get("incremental_power_w")
+        if inc_w is not None:
+            fmt = _format_signed_delta(float(inc_w), 2)
+            if "+-" in fmt or fmt == "-0.00":
+                raise ValueError(f"Fig 2 self-consistency VIOLATION: malformed signed delta {fmt!r}")
+
+    # 3. Figure 3: forbidden 'pure_fp16' precision claims & monotonic real-time trajectory check
+    for d in fig3_data.get("fp16_diagnostics", []):
+        pcls = str(d.get("final_precision_class", "")).lower()
+        if "pure_fp16" in pcls or "pure fp16" in pcls:
+            raise ValueError(f"Fig 3 self-consistency VIOLATION: forbidden precision class {pcls!r}")
+    for mode, entry in (fig3_data.get("thermal_trajectories") or {}).items():
+        ts = entry.get("t_s") or []
+        for idx in range(1, len(ts)):
+            if float(ts[idx]) < float(ts[idx - 1]) - 1e-6:
+                raise ValueError(
+                    f"Fig 3 self-consistency VIOLATION: non-monotonic thermal trajectory t_s in {mode} "
+                    f"({ts[idx]} < {ts[idx - 1]})"
+                )
+
+
 # ---------------------------------------------------------------------------
 # Lazy Matplotlib rendering helpers (NEVER imported at module top level)
 # ---------------------------------------------------------------------------
@@ -2204,63 +2592,187 @@ def _style_axes(ax: Any, *, grid_axis: str = "both") -> None:
     ax.set_axisbelow(True)
 
 
-def _compute_pareto_label_offsets(points: list[dict[str, Any]]) -> dict[str, tuple[float, float, str, str]]:
-    """Deterministic anti-overlap label placement (dx_pt, dy_pt, ha, va) in log-x / linear-y space."""
+def _compute_pareto_label_offsets(
+    points: list[dict[str, Any]],
+    *,
+    x_lo: float | None = None,
+    x_hi: float | None = None,
+    y_lo: float | None = None,
+    y_hi: float | None = None,
+    labels: dict[str, str] | None = None,
+) -> dict[str, tuple[float, float, str, str]]:
+    """Deterministic 2D bounding-box anti-overlap label placement (dx_pt, dy_pt, ha, va)."""
     if not points:
         return {}
     log_xs = [math.log10(max(float(p["latency_ms"]), 1e-3)) for p in points]
     ys = [float(p["mae_m"]) for p in points]
-    x_span = max(max(log_xs) - min(log_xs), 1.0)
-    y_span = max(max(ys) - min(ys), 30.0)
 
-    # Sort by (mae, latency) and assign clean non-overlapping offsets
-    order = sorted(range(len(points)), key=lambda i: (ys[i], log_xs[i]))
-    placed: list[tuple[float, float]] = []
-    offsets: dict[str, tuple[float, float, str, str]] = {}
+    lx_min = math.log10(max(x_lo, 1e-3)) if (x_lo is not None and x_lo > 0.0) else (min(log_xs) - 0.25)
+    lx_max = math.log10(max(x_hi, 1e-3)) if (x_hi is not None and x_hi > 0.0) else (max(log_xs) + 0.35)
+    x_span = max(lx_max - lx_min, 1.0)
+
+    yv_min = float(y_lo) if y_lo is not None else (min(ys) - 30.0)
+    yv_max = float(y_hi) if y_hi is not None else (max(ys) + 42.0)
+    y_span = max(yv_max - yv_min, 30.0)
+
+    # Approximate single-panel inner dimensions in pt (17.6 in / 3 cols, 6.6 in tall)
+    panel_w_pt = 365.0
+    panel_h_pt = 290.0
+
+    def _rect_overlap_area(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+        ix = min(a[2], b[2]) - max(a[0], b[0])
+        iy = min(a[3], b[3]) - max(a[1], b[1])
+        return max(0.0, ix) * max(0.0, iy)
+
+    # Obstacles: bottom-left front disclosure box, 1000 ms deadline header, and plotted markers
+    obstacles: list[tuple[float, float, float, float]] = [
+        (0.0, 0.0, 0.50, 0.165),  # Pareto disclosure box
+    ]
+    nx_dead = (math.log10(REALTIME_DEADLINE_MS) - lx_min) / x_span
+    if 0.0 <= nx_dead <= 1.0:
+        obstacles.append((max(0.0, nx_dead - 0.17), 0.85, min(1.0, nx_dead + 0.03), 1.0))
+
+    marker_boxes: list[tuple[float, float, float, float]] = []
+    for i, pt in enumerate(points):
+        nx_p = (log_xs[i] - lx_min) / x_span
+        ny_p = (ys[i] - yv_min) / y_span
+        r_pt = 0.5 * math.sqrt(_bubble_size_pt2(float(pt.get("footprint_mib", 1.0)))) + 2.5
+        rx = r_pt / panel_w_pt
+        ry = r_pt / panel_h_pt
+        marker_boxes.append((nx_p - rx, ny_p - ry, nx_p + rx, ny_p + ry))
 
     candidate_slots: tuple[tuple[float, float, str, str], ...] = (
-        (8.0, 7.0, "left", "bottom"),
-        (8.0, -9.0, "left", "top"),
-        (-8.0, 7.0, "right", "bottom"),
-        (-8.0, -9.0, "right", "top"),
-        (0.0, 12.0, "center", "bottom"),
-        (0.0, -13.0, "center", "top"),
-        (13.0, 14.0, "left", "bottom"),
-        (-13.0, 14.0, "right", "bottom"),
-        (13.0, -16.0, "left", "top"),
-        (-13.0, -16.0, "right", "top"),
+        (10.0, 8.0, "left", "bottom"),
+        (10.0, -9.0, "left", "top"),
+        (-10.0, 8.0, "right", "bottom"),
+        (-10.0, -9.0, "right", "top"),
+        (0.0, 14.0, "center", "bottom"),
+        (0.0, -15.0, "center", "top"),
+        (16.0, 20.0, "left", "bottom"),
+        (-16.0, 20.0, "right", "bottom"),
+        (16.0, -21.0, "left", "top"),
+        (-16.0, -21.0, "right", "top"),
+        (24.0, 0.0, "left", "center"),
+        (-24.0, 0.0, "right", "center"),
+        (8.0, 32.0, "left", "bottom"),
+        (-8.0, 32.0, "right", "bottom"),
+        (8.0, -32.0, "left", "top"),
+        (-8.0, -32.0, "right", "top"),
+        (30.0, 36.0, "left", "bottom"),
+        (-30.0, 36.0, "right", "bottom"),
+        (30.0, -36.0, "left", "top"),
+        (-30.0, -36.0, "right", "top"),
+        (-12.0, 46.0, "right", "bottom"),
+        (12.0, 46.0, "left", "bottom"),
+        (-40.0, 16.0, "right", "bottom"),
+        (40.0, 16.0, "left", "bottom"),
+        (0.0, 52.0, "center", "bottom"),
+        (0.0, -45.0, "center", "top"),
     )
+
+    # Place dense / multi-line cluster labels first so they get clean slots
+    def _sort_key(i: int) -> tuple[int, float, float]:
+        cid = str(points[i]["config_id"])
+        txt = (labels or {}).get(cid, str(points[i].get("short_label", cid)))
+        has_nl = 0 if ("\n" in txt) else 1
+        return (has_nl, ys[i], log_xs[i])
+
+    order = sorted(range(len(points)), key=_sort_key)
+    placed_boxes: list[tuple[float, float, float, float]] = []
+    offsets: dict[str, tuple[float, float, str, str]] = {}
 
     for idx in order:
         pt = points[idx]
-        lx = log_xs[idx]
-        y = ys[idx]
-        # Prefer right/up for leftmost points, left for rightmost points
-        slots = list(candidate_slots)
-        if lx > min(log_xs) + 0.72 * x_span:
-            slots = [s for s in slots if s[2] == "right"] + [s for s in slots if s[2] != "right"]
+        cid = str(pt["config_id"])
+        txt = (labels or {}).get(cid, str(pt.get("short_label", cid)))
+        lines = txt.split("\n")
+        max_chars = max((len(ln) for ln in lines), default=8)
+        n_lines = max(1, len(lines))
+        box_w = (max_chars * 4.25 + 6.0) / panel_w_pt
+        box_h = (n_lines * 10.5 + 4.0) / panel_h_pt
 
-        best_slot = slots[0]
-        best_score = -1.0
-        for dx, dy, ha, va in slots:
-            # Approximate label anchor center in normalized plot coordinates
-            nx = (lx - min(log_xs)) / x_span + (dx / 300.0)
-            ny = (y - min(ys)) / y_span + (dy / 220.0)
-            if not placed:
+        nx_p = (log_xs[idx] - lx_min) / x_span
+        ny_p = (ys[idx] - yv_min) / y_span
+
+        best_slot = candidate_slots[0]
+        best_cost = float("inf")
+        best_box = (nx_p, ny_p, nx_p + box_w, ny_p + box_h)
+
+        for dx, dy, ha, va in candidate_slots:
+            ax_x = nx_p + dx / panel_w_pt
+            ax_y = ny_p + dy / panel_h_pt
+            if ha == "left":
+                bx0, bx1 = ax_x, ax_x + box_w
+            elif ha == "right":
+                bx0, bx1 = ax_x - box_w, ax_x
+            else:
+                bx0, bx1 = ax_x - 0.5 * box_w, ax_x + 0.5 * box_w
+
+            if va == "bottom":
+                by0, by1 = ax_y, ax_y + box_h
+            elif va == "top":
+                by0, by1 = ax_y - box_h, ax_y
+            else:
+                by0, by1 = ax_y - 0.5 * box_h, ax_y + 0.5 * box_h
+
+            cand_box = (bx0, by0, bx1, by1)
+            cost = 0.0012 * math.hypot(dx, dy)
+
+            # Heavy penalty for crossing any panel boundary
+            if bx0 < 0.015:
+                cost += 50.0 + 400.0 * (0.015 - bx0)
+            if bx1 > 0.985:
+                cost += 50.0 + 400.0 * (bx1 - 0.985)
+            if by0 < 0.025:
+                cost += 50.0 + 400.0 * (0.025 - by0)
+            if by1 > 0.975:
+                cost += 50.0 + 400.0 * (by1 - 0.975)
+
+            # Overlap with already placed labels (with tiny padding)
+            padded = (bx0 - 0.008, by0 - 0.008, bx1 + 0.008, by1 + 0.008)
+            for pb in placed_boxes:
+                ov = _rect_overlap_area(padded, pb)
+                if ov > 0.0:
+                    cost += 20.0 + 5000.0 * ov
+
+            # Overlap with static obstacles (front box, 1000 ms deadline text)
+            for ob in obstacles:
+                ov = _rect_overlap_area(cand_box, ob)
+                if ov > 0.0:
+                    cost += 12.0 + 3000.0 * ov
+
+            # Overlap with plotted data markers
+            for mb in marker_boxes:
+                ov = _rect_overlap_area(cand_box, mb)
+                if ov > 0.0:
+                    cost += 4.0 + 1800.0 * ov
+
+            if cost < best_cost:
+                best_cost = cost
                 best_slot = (dx, dy, ha, va)
-                placed.append((nx, ny))
-                break
-            min_dist = min(math.hypot(nx - px, (ny - py) * 1.45) for px, py in placed)
-            if min_dist > best_score:
-                best_score = min_dist
-                best_slot = (dx, dy, ha, va)
-        else:
-            dx, dy, ha, va = best_slot
-            nx = (lx - min(log_xs)) / x_span + (dx / 300.0)
-            ny = (y - min(ys)) / y_span + (dy / 220.0)
-            placed.append((nx, ny))
-        offsets[str(pt["config_id"])] = best_slot
+                best_box = cand_box
+
+        placed_boxes.append(best_box)
+        offsets[cid] = best_slot
     return offsets
+
+
+def _stamp_review_banner(fig: Any, review_banner: str | None) -> None:
+    """Stamp an unambiguous visual banner when rendering from a FAIL / review-only summary."""
+    if not review_banner:
+        return
+    fig.text(
+        0.5,
+        0.998,
+        review_banner,
+        ha="center",
+        va="top",
+        fontsize=8.8,
+        fontweight="bold",
+        color="white",
+        bbox={"boxstyle": "round,pad=0.28", "facecolor": COLOR_ALERT_RED, "edgecolor": "#5A0A14", "lw": 0.9},
+        zorder=20,
+    )
 
 
 def _render_figure1(
@@ -2269,24 +2781,30 @@ def _render_figure1(
     *,
     pareto_mode: str,
     dpi: int = 300,
+    review_banner: str | None = None,
 ) -> None:
-    """Render Figure 1: Q3 12.5% accuracy-latency-footprint Pareto panels."""
+    """Render Figure 1: Q3 12.5% accuracy-latency-footprint Pareto panels (M-BLK-10, F13b/c/d)."""
     import matplotlib.lines as mlines
     import matplotlib.pyplot as plt
 
     n_panels = max(1, len(panels))
     fig_w = 17.6 if n_panels >= 3 else 13.6
-    fig, axes = plt.subplots(1, n_panels, figsize=(fig_w, 6.2), sharey=True)
+    fig, axes = plt.subplots(1, n_panels, figsize=(fig_w, 6.6), sharey=True)
     if n_panels == 1:
         axes = [axes]
 
     all_maes = [float(pt["mae_m"]) for pnl in panels for pt in pnl["points"]]
-    y_lo = max(0.0, (min(all_maes) - 22.0) if all_maes else 40.0)
-    y_hi = (max(all_maes) + 38.0) if all_maes else 340.0
+    y_lo = max(0.0, (min(all_maes) - 36.0) if all_maes else 40.0)
+    y_hi = (max(all_maes) + 46.0) if all_maes else 340.0
 
     for idx, (ax, pnl) in enumerate(zip(axes, panels)):
         pts: list[dict[str, Any]] = pnl["points"]
-        front: list[dict[str, Any]] = pnl["pareto_front"]
+        front_comp: list[dict[str, Any]] = pnl["pareto_front"]
+        front_all: list[dict[str, Any]] = pnl.get(
+            "pareto_front_all_measured",
+            compute_empirical_pareto_front(pts, exclude_cv_failed=False),
+        )
+        front_3d_comp: list[dict[str, Any]] = pnl.get("pareto_front_3d", [])
         title: str = pnl["title"]
 
         _style_axes(ax, grid_axis="both")
@@ -2335,24 +2853,38 @@ def _render_figure1(
             zorder=6,
         )
 
-        # Empirical Pareto front (STRICTLY excludes proxy points!)
-        if len(front) >= 2:
-            fx = [float(p["latency_ms"]) for p in front]
-            fy = [float(p["mae_m"]) for p in front]
+        # All-measured non-proxy 2D frontier (dashed amber when it differs from CV-passing comparable front)
+        comp_ids = [p["config_id"] for p in front_comp]
+        all_ids = [p["config_id"] for p in front_all]
+        if all_ids != comp_ids and len(front_all) >= 2:
+            ax.plot(
+                [float(p["latency_ms"]) for p in front_all],
+                [float(p["mae_m"]) for p in front_all],
+                color=COLOR_AMBER,
+                linestyle="--",
+                linewidth=1.6,
+                alpha=0.90,
+                zorder=3,
+            )
+
+        # Comparable CV-passing 2D empirical Pareto front (STRICTLY excludes proxies & CV>=10% FAIL!)
+        if len(front_comp) >= 2:
+            fx = [float(p["latency_ms"]) for p in front_comp]
+            fy = [float(p["mae_m"]) for p in front_comp]
             ax.plot(
                 fx,
                 fy,
                 color=COLOR_BLUE,
                 linestyle="-",
-                linewidth=1.8,
-                alpha=0.85,
+                linewidth=1.9,
+                alpha=0.88,
                 zorder=3,
             )
-        elif len(front) == 1:
+        elif len(front_comp) == 1:
             ax.scatter(
-                [float(front[0]["latency_ms"])],
-                [float(front[0]["mae_m"])],
-                s=_bubble_size_pt2(float(front[0]["footprint_mib"])) + 95.0,
+                [float(front_comp[0]["latency_ms"])],
+                [float(front_comp[0]["mae_m"])],
+                s=_bubble_size_pt2(float(front_comp[0]["footprint_mib"])) + 95.0,
                 facecolors="none",
                 edgecolors=COLOR_BLUE,
                 linewidths=1.4,
@@ -2360,7 +2892,7 @@ def _render_figure1(
                 zorder=3,
             )
 
-        # Plot points strictly by point_class
+        # Plot points strictly by point_class + prominent CV-fail halo (F13d)
         for pt in pts:
             lat = float(pt["latency_ms"])
             mae = float(pt["mae_m"])
@@ -2368,6 +2900,7 @@ def _render_figure1(
             col = str(pt["color"])
             pclass = str(pt["point_class"])
             is_cpk = pt["method"] == "CPK-Net"
+            cv_fail = _is_cv_failed_point(pt)
 
             if pclass == "direct_sparse":
                 ax.scatter(
@@ -2407,14 +2940,39 @@ def _render_figure1(
                     zorder=4,
                 )
 
-        # Smart non-overlapping annotations
-        offsets = _compute_pareto_label_offsets(pts)
+            if cv_fail:
+                ax.scatter(
+                    [lat],
+                    [mae],
+                    s=s_pt2 + 125.0,
+                    marker="o",
+                    facecolors="none",
+                    edgecolors=COLOR_ALERT_RED,
+                    linewidths=1.9,
+                    linestyle="--",
+                    zorder=6,
+                )
+
+        # Smart non-overlapping annotations (explicitly tagging CV>=10% FAIL)
+        point_labels: dict[str, str] = {}
         for pt in pts:
-            dx, dy, ha, va = offsets.get(str(pt["config_id"]), (8.0, 6.0, "left", "bottom"))
             fp_mib = float(pt["footprint_mib"])
             fp_txt = f"{fp_mib:.2f}" if fp_mib < 2.0 else f"{fp_mib:.1f}"
-            lbl = f"{pt['short_label']}\n({fp_txt} MiB)"
+            cv_fail = _is_cv_failed_point(pt)
+            cv_val = _parse_optional_float(pt.get("cv"))
+            cv_tag = f"\n[CV={cv_val * 100.0:.1f}% FAIL]" if (cv_fail and cv_val is not None) else ("\n[CV FAIL]" if cv_fail else "")
+            point_labels[str(pt["config_id"])] = f"{pt['short_label']} ({fp_txt} MiB){cv_tag}"
+
+        offsets = _compute_pareto_label_offsets(
+            pts, x_lo=x_lo, x_hi=x_hi, y_lo=y_lo, y_hi=y_hi, labels=point_labels
+        )
+        for pt in pts:
+            cid = str(pt["config_id"])
+            dx, dy, ha, va = offsets.get(cid, (10.0, 8.0, "left", "bottom"))
+            cv_fail = _is_cv_failed_point(pt)
+            lbl = point_labels[cid]
             is_cpk = pt["method"] == "CPK-Net"
+            txt_col = COLOR_ALERT_RED if cv_fail else (COLOR_BLUE if is_cpk else "#222222")
             ax.annotate(
                 lbl,
                 xy=(float(pt["latency_ms"]), float(pt["mae_m"])),
@@ -2422,12 +2980,35 @@ def _render_figure1(
                 textcoords="offset points",
                 ha=ha,
                 va=va,
-                fontsize=7.3 if not is_cpk else 7.9,
-                fontweight="bold" if is_cpk else "normal",
-                color=COLOR_BLUE if is_cpk else "#222222",
-                arrowprops={"arrowstyle": "-", "color": "#999999", "lw": 0.55, "shrinkA": 0, "shrinkB": 3},
+                fontsize=7.0 if not is_cpk else 7.6,
+                fontweight="bold" if (is_cpk or cv_fail) else "normal",
+                color=txt_col,
+                arrowprops={"arrowstyle": "-", "color": COLOR_ALERT_RED if cv_fail else "#999999", "lw": 0.6, "shrinkA": 0, "shrinkB": 3},
                 zorder=7,
             )
+
+        # Explicit 2D vs 3D frontier member disclosure box (M-BLK-10)
+        f2_comp_lbl = ", ".join(p["short_label"] for p in front_comp) or "none"
+        f2_all_lbl = ", ".join(p["short_label"] for p in front_all) or "none"
+        f3_comp_lbl = ", ".join(p["short_label"] for p in front_3d_comp) or "n/a"
+        front_lines = [
+            f"2D CV-pass front: {f2_comp_lbl}",
+            f"3D CV-pass front: {f3_comp_lbl}",
+        ]
+        if all_ids != comp_ids:
+            front_lines.insert(1, f"2D all-meas. front: {f2_all_lbl}")
+        ax.text(
+            0.02,
+            0.025,
+            "\n".join(front_lines),
+            transform=ax.transAxes,
+            ha="left",
+            va="bottom",
+            fontsize=6.5,
+            color="#222222",
+            bbox={"boxstyle": "round,pad=0.25", "facecolor": "#FAFAFA", "edgecolor": "#C0C0C0", "lw": 0.6},
+            zorder=8,
+        )
 
         ax.set_xlim(x_lo, x_hi)
         ax.set_ylim(y_lo, y_hi)
@@ -2436,26 +3017,35 @@ def _render_figure1(
         if idx == 0:
             ax.set_ylabel("Historical Q3 12.5% Sparse MAE (m)", fontsize=9.5)
 
-    # Shared classification + empirical Pareto + footprint bubble-size legend at bottom
+    # Shared classification + dual empirical Pareto + CV warning + footprint bubble-size legend
     class_handles = [
         mlines.Line2D(
             [], [], marker="o", linestyle="None", markersize=8.0,
             markerfacecolor=COLOR_BLUE, markeredgecolor="#111111", markeredgewidth=1.1,
-            label="Direct measured Q3 sparse (CPK-Net, CPK-Base, GRNN)",
+            label="Direct measured Q3 12.5% sparse (CPK-Net, CPK-Base, GRNN)",
         ),
         mlines.Line2D(
             [], [], marker="D", linestyle="None", markersize=7.5,
             markerfacecolor=COLOR_DARK_GRAY, markeredgecolor="#111111", markeredgewidth=1.0,
-            label="Density-independent (Bartlett MFP, 306.6 m)",
+            label="Density-independent (Bartlett MFP, T09 mae_100pct_m)",
         ),
         mlines.Line2D(
             [], [], marker="s", linestyle="None", markersize=8.0,
             markerfacecolor="white", markeredgecolor=COLOR_VERMILION, markeredgewidth=1.7,
-            label="Isomorphic full-density latency proxy (excl. from Pareto front)",
+            label="Isomorphic 100% latency proxy (excl. from all Pareto fronts)",
         ),
         mlines.Line2D(
-            [], [], color=COLOR_BLUE, linestyle="-", linewidth=1.8,
-            label="Empirical Pareto front (non-proxy Q3 points only)",
+            [], [], marker="o", linestyle="None", markersize=9.5,
+            markerfacecolor="none", markeredgecolor=COLOR_ALERT_RED, markeredgewidth=1.8,
+            label="Repeatability FAIL (CV ≥ 10%, excl. from comparable front)",
+        ),
+        mlines.Line2D(
+            [], [], color=COLOR_BLUE, linestyle="-", linewidth=1.9,
+            label="2D Pareto front (comparable CV < 10%, non-proxy)",
+        ),
+        mlines.Line2D(
+            [], [], color=COLOR_AMBER, linestyle="--", linewidth=1.6,
+            label="2D Pareto front (all measured non-proxy, incl. CV FAIL)",
         ),
         mlines.Line2D(
             [], [], color=COLOR_ALERT_RED, linestyle="--", linewidth=1.4,
@@ -2475,33 +3065,37 @@ def _render_figure1(
     fig.legend(
         handles=class_handles,
         loc="lower center",
-        bbox_to_anchor=(0.36, -0.02),
+        bbox_to_anchor=(0.34, -0.06),
         ncol=2,
-        fontsize=8.0,
+        fontsize=7.6,
         frameon=True,
-        title="Point Classification & Frontier (Q3 12.5% MAE: 3-seed neural mean / deterministic non-parametric)",
-        title_fontsize=8.2,
+        title="Point Classification & Frontiers (T08 bs=16 wo_bc_backbone; T09 mae_100pct_m; T10 3-seed mean; 2D & 3D computed separately)",
+        title_fontsize=7.7,
     )
     fig.legend(
         handles=size_handles,
         loc="lower center",
-        bbox_to_anchor=(0.84, -0.005),
+        bbox_to_anchor=(0.83, -0.055),
         ncol=4,
-        fontsize=8.0,
+        fontsize=7.8,
         frameon=True,
-        handletextpad=0.6,
-        columnspacing=1.1,
-        title="FP32 Active Footprint (area ∝ MiB; min glyph ≤6 MiB)",
-        title_fontsize=8.2,
+        borderpad=1.15,
+        labelspacing=1.2,
+        handlelength=2.4,
+        handletextpad=0.95,
+        columnspacing=1.45,
+        title="FP32 Active Footprint (area ∝ MiB; min glyph ≤6 MiB)\n",
+        title_fontsize=7.9,
     )
 
     fig.suptitle(
         f"Topic 11 ({pareto_mode}): Q3 12.5% Sparse Accuracy–Latency–Footprint Pareto Trade-off on Jetson Orin NX",
-        fontsize=12.4,
+        fontsize=12.0,
         fontweight="bold",
-        y=0.985,
+        y=0.955 if review_banner else 0.985,
     )
-    fig.subplots_adjust(left=0.055, right=0.985, top=0.88, bottom=0.22, wspace=0.10)
+    _stamp_review_banner(fig, review_banner)
+    fig.subplots_adjust(left=0.055, right=0.985, top=0.86 if review_banner else 0.88, bottom=0.27, wspace=0.12)
     fig.savefig(out_path, dpi=dpi, bbox_inches="tight", facecolor="white")
     plt.close(fig)
 
@@ -2511,8 +3105,10 @@ def _render_figure2(
     out_path: Path,
     *,
     dpi: int = 300,
+    review_banner: str | None = None,
 ) -> None:
-    """Render Figure 2: 15 W vs 10 W stage latency breakdown, full-load energy, and 1 Hz board power."""
+    """Render Figure 2: 15 W vs 10 W stage latency breakdown, full-load energy, and 1 Hz board power (M-BLK-09)."""
+    import matplotlib.lines as mlines
     import matplotlib.patches as mpatches
     import matplotlib.pyplot as plt
 
@@ -2526,7 +3122,7 @@ def _render_figure2(
         (r["power_mode"], r["backend"], r["config_id"]): r for r in lat_rows
     }
 
-    fig, axes = plt.subplots(2, 2, figsize=(17.2, 11.6))
+    fig, axes = plt.subplots(2, 2, figsize=(17.6, 12.2))
     ax_a, ax_b = axes[0, 0], axes[0, 1]
     ax_c, ax_d = axes[1, 0], axes[1, 1]
 
@@ -2541,6 +3137,9 @@ def _render_figure2(
         ax: Any,
         row_specs: list[tuple[str, str, str]],  # (config_id, backend, y_label)
         title: str,
+        *,
+        divider_before_backend: str | None = None,
+        divider_note: str | None = None,
     ) -> None:
         _style_axes(ax, grid_axis="x")
         active_specs = [
@@ -2559,8 +3158,11 @@ def _render_figure2(
         y_positions = list(range(len(active_specs)))
         bar_h = 0.36
         max_x = 0.0
+        div_y: float | None = None
 
         for idx, (cid, bk, _ylbl) in enumerate(active_specs):
+            if divider_before_backend and div_y is None and bk == divider_before_backend and idx > 0:
+                div_y = idx - 0.5
             for mode, dy, hatch, alpha, m_tag in (
                 ("15W", -0.19, "", 0.92, "15W"),
                 ("10W", +0.19, "///", 0.68, "10W"),
@@ -2593,9 +3195,24 @@ def _render_figure2(
                     f"{tot:.1f} ms ({m_tag})",
                     va="center",
                     ha="left",
-                    fontsize=6.9,
+                    fontsize=6.8,
                     color="#222222",
                     zorder=5,
+                )
+
+        if div_y is not None:
+            ax.axhline(div_y, color=COLOR_NAVY, linestyle="--", linewidth=1.1, zorder=4)
+            if divider_note:
+                ax.text(
+                    0.99,
+                    div_y - 0.08,
+                    divider_note,
+                    transform=ax.get_yaxis_transform(),
+                    ha="right",
+                    va="bottom",
+                    fontsize=6.6,
+                    fontweight="bold",
+                    color=COLOR_NAVY,
                 )
 
         if max_x >= 350.0:
@@ -2618,18 +3235,25 @@ def _render_figure2(
             )
 
         ax.set_yticks(y_positions)
-        ax.set_yticklabels([sp[2] for sp in active_specs], fontsize=8.0)
+        ax.set_yticklabels([sp[2] for sp in active_specs], fontsize=7.8)
         ax.invert_yaxis()
-        ax.set_xlim(0.0, max(max_x * 1.28, 10.0))
+        ax.set_xlim(0.0, max(max_x * 1.35, 10.0))
         ax.set_xlabel("Mean End-to-End Latency Breakdown (ms)", fontsize=9.1)
-        ax.set_title(title, fontsize=10.3, fontweight="bold", pad=8)
+        ax.set_title(title, fontsize=10.1, fontweight="bold", pad=8)
 
-    # Panel (a): CPU 4T breakdown across Q3 & Q1 CPK-Net + Q3 baselines (15 W vs 10 W)
-    cpu4_specs = [(cid, "cpu4", lbl) for cid, lbl in BREAKDOWN_CONFIG_ORDER]
+    # Panel (a): CPU 4T + explicitly separated CPK-Net CPU 1T block (M-BLK-09)
+    cpu_specs = [(cid, "cpu4", f"{lbl} [cpu4]") for cid, lbl in BREAKDOWN_CONFIG_ORDER] + [
+        ("cpk_Q3_sparse", "cpu1", "CPK-Net Q3 12.5% [cpu1]"),
+        ("cpk_Q3_full", "cpu1", "CPK-Net Q3 100% [cpu1]"),
+        ("cpk_Q1_sparse", "cpu1", "CPK-Net Q1 12.5% [cpu1]"),
+        ("cpk_Q1_full", "cpu1", "CPK-Net Q1 100% [cpu1]"),
+    ]
     _draw_stacked_latency_panel(
         ax_a,
-        cpu4_specs,
-        "(a) ARM CPU 4T Stage Latency Breakdown (15 W solid vs 10 W hatched)",
+        cpu_specs,
+        "(a) ARM CPU Stage Latency (cpu4 vs separated CPK cpu1; 15 W solid / 10 W hatched)",
+        divider_before_backend="cpu1",
+        divider_note="Below: CPK cpu1 (1T) — external cpu1 power unmeasured",
     )
 
     # Panel (b): GPU Static/Native & TRT Accel breakdown (15 W vs 10 W)
@@ -2673,45 +3297,56 @@ def _render_figure2(
     ]
     ax_b.legend(handles=stage_handles, loc="lower right", fontsize=7.4, frameon=True, ncol=2)
 
-    # ---- Build canonical slot list for Panels (c) and (d) from ACTUAL measured/skipped entries ONLY ----
+    # ---- Build canonical slot list for Panels (c) and (d) (NO random alphabetical overflow; CPK cpu1 separated!) ----
     energy_idx = {(r["power_mode"], r["backend"], r["config_id"]): r for r in energy_bars}
     hz1_idx = {(r["power_mode"], r["backend"], r["config_id"]): r for r in power_1hz_bars}
     skip_idx = {(r["power_mode"], r["backend"], r["config_id"]): r for r in power_1hz_skipped}
 
-    # Priority ordering of (config_id, backend) slots that actually exist in power telemetry
-    preferred_power_slots: list[tuple[str, str, str]] = [
-        ("cpk_Q3_sparse", "trt_accel", "CPK Q3 12.5%\nTRT"),
-        ("cpk_Q3_sparse", "gpu_static", "CPK Q3 12.5%\nGPU-S"),
-        ("cpk_Q3_sparse", "cpu4", "CPK Q3 12.5%\nCPU4"),
-        ("cpk_Q3_full", "trt_accel", "CPK Q3 100%\nTRT"),
-        ("cpk_Q3_full", "cpu4", "CPK Q3 100%\nCPU4"),
-        ("cpk_Q1_sparse", "trt_accel", "CPK Q1 12.5%\nTRT"),
-        ("cpk_Q1_sparse", "cpu4", "CPK Q1 12.5%\nCPU4"),
-        ("base_Q3_sparse", "trt_accel", "Base Q3 12.5%\nTRT"),
-        ("freq_Q3_full", "trt_accel", "FreqC Q3\nTRT"),
-        ("mtcl_ft_Q3_full", "trt_accel", "MTCL-FT\nTRT"),
-        ("ld_Q3_full", "trt_accel", "LD-FT\nTRT"),
-        ("aca_Q3_full", "trt_accel", "ACA-21\nTRT"),
-        ("aca_Q3_full", "cpu4", "ACA-21\nCPU4"),
-        ("grnn_Q3_sparse", "gpu_native", "GRNN 12.5%\nGPU"),
-        ("bartlett_Q3_fixed", "gpu_native", "Bartlett\nGPU"),
-        ("bartlett_Q3_fixed", "cpu4", "Bartlett\nCPU4"),
+    primary_power_slots: list[tuple[str, str, str]] = [
+        ("cpk_Q3_sparse", "trt_accel", "CPK Q3 12.5% TRT"),
+        ("cpk_Q3_sparse", "gpu_static", "CPK Q3 12.5% GPU-S"),
+        ("cpk_Q3_sparse", "cpu4", "CPK Q3 12.5% CPU4"),
+        ("cpk_Q3_full", "trt_accel", "CPK Q3 100% TRT"),
+        ("cpk_Q3_full", "cpu4", "CPK Q3 100% CPU4"),
+        ("cpk_Q1_sparse", "trt_accel", "CPK Q1 12.5% TRT"),
+        ("cpk_Q1_sparse", "cpu4", "CPK Q1 12.5% CPU4"),
+        ("base_Q3_sparse", "trt_accel", "Base Q3 12.5% TRT"),
+        ("freq_Q3_full", "trt_accel", "FreqC Q3 TRT"),
+        ("mtcl_ft_Q3_full", "trt_accel", "MTCL-FT TRT"),
+        ("ld_Q3_full", "trt_accel", "LD-FT TRT"),
+        ("aca_Q3_full", "trt_accel", "ACA-21 TRT"),
+        ("aca_Q3_full", "cpu4", "ACA-21 CPU4"),
+        ("grnn_Q3_sparse", "gpu_native", "GRNN 12.5% GPU"),
+        ("bartlett_Q3_fixed", "gpu_native", "Bartlett GPU"),
+        ("bartlett_Q3_fixed", "cpu4", "Bartlett CPU4"),
+    ]
+    cpk_cpu1_power_slots: list[tuple[str, str, str]] = [
+        ("cpk_Q3_sparse", "cpu1", "CPK Q3 12.5% CPU1"),
+        ("cpk_Q3_full", "cpu1", "CPK Q3 100% CPU1"),
+        ("cpk_Q1_sparse", "cpu1", "CPK Q1 12.5% CPU1"),
+        ("cpk_Q1_full", "cpu1", "CPK Q1 100% CPU1"),
     ]
     present_slots_set = {
         (cid, bk)
         for (_m, bk, cid) in set(energy_idx.keys()) | set(hz1_idx.keys()) | set(skip_idx.keys())
     }
     power_slots: list[tuple[str, str, str]] = [
-        sp for sp in preferred_power_slots if (sp[0], sp[1]) in present_slots_set
+        sp for sp in primary_power_slots if (sp[0], sp[1]) in present_slots_set
+    ] + [
+        sp for sp in cpk_cpu1_power_slots if (sp[0], sp[1]) in present_slots_set
     ]
-    # Append any additional measured/skipped slots not already in preferred_power_slots (up to 18)
-    included_pairs = {(sp[0], sp[1]) for sp in power_slots}
-    for cid, bk in sorted(present_slots_set):
-        if (cid, bk) not in included_pairs and len(power_slots) < 18:
+    if not power_slots:
+        for cid, bk in sorted(present_slots_set)[:16]:
             short_c = BREAKDOWN_LABEL_MAP.get(cid, cid).replace(" ", "\n", 1)
             power_slots.append((cid, bk, f"{short_c}\n[{bk}]"))
 
-    # ---- Panel (c): Sustained Full-Load Incremental Energy per Window (mJ/window) ----
+    def _find_cpu1_divider(slots: list[tuple[str, str, str]]) -> float | None:
+        for i, sp in enumerate(slots):
+            if sp[1] == "cpu1" and i > 0:
+                return i - 0.5
+        return None
+
+    # ---- Panel (c): Sustained Full-Load Signed Incremental & Total Energy per Window (mJ/window) ----
     _style_axes(ax_c, grid_axis="y")
     e_slots = [
         sp
@@ -2726,14 +3361,18 @@ def _render_figure2(
     else:
         xs = list(range(len(e_slots)))
         bw = 0.36
-        all_e_vals: list[float] = []
+        all_inc_vals: list[float] = []
+        all_tot_vals: list[float] = []
         for i, (cid, bk, _lbl) in enumerate(e_slots):
             for mode, dx, col in (("15W", -0.19, COLOR_BLUE), ("10W", +0.19, COLOR_PURPLE)):
                 rec = energy_idx.get((mode, bk, cid))
                 if rec is None:
                     continue  # Strictly omit unmeasured bars!
                 val = float(rec["energy_mj_per_window"])
-                all_e_vals.append(val)
+                tot_e = rec.get("total_energy_mj_per_window")
+                all_inc_vals.append(val)
+                if tot_e is not None and math.isfinite(float(tot_e)) and float(tot_e) > 0.0:
+                    all_tot_vals.append(float(tot_e))
                 ax_c.bar(
                     i + dx,
                     val,
@@ -2742,39 +3381,102 @@ def _render_figure2(
                     alpha=0.88,
                     edgecolor="#1A1A1A",
                     linewidth=0.6,
-                    label=f"{mode} full-load" if i == 0 else None,
                     zorder=3,
                 )
-                txt = f"{val:.1f}" if val < 100.0 else f"{val:.0f}"
-                ax_c.text(
-                    i + dx,
-                    val,
-                    txt,
-                    ha="center",
-                    va="bottom",
-                    fontsize=6.6,
-                    color="#222222",
-                    rotation=90 if len(e_slots) > 10 else 0,
-                    zorder=5,
+                if tot_e is not None and math.isfinite(float(tot_e)) and float(tot_e) > 0.0:
+                    ax_c.scatter(
+                        [i + dx],
+                        [float(tot_e)],
+                        marker="D",
+                        s=22.0,
+                        facecolor="white",
+                        edgecolor=col,
+                        linewidths=1.1,
+                        zorder=5,
+                    )
+                txt = (
+                    _format_signed_delta(val, 1)
+                    if val < 0.0 or abs(val) < 1.0
+                    else (f"{val:.1f}" if val < 100.0 else f"{val:.0f}")
                 )
-        pos_vals = [v for v in all_e_vals if v > 0.0]
-        if pos_vals and (max(pos_vals) / min(pos_vals) > 25.0) and all(v > 0.0 for v in all_e_vals):
+                tot_close_above = (
+                    val > 0.0
+                    and tot_e is not None
+                    and math.isfinite(float(tot_e))
+                    and float(tot_e) >= val
+                    and (float(tot_e) / val) <= 2.3
+                )
+                if tot_close_above and val >= 20.0:
+                    va_align = "top"
+                    y_off = -4.0
+                    txt_col = "white"
+                    txt_fw = "bold"
+                else:
+                    va_align = "bottom" if val >= 0.0 else "top"
+                    y_off = 3.0 if val >= 0.0 else -3.0
+                    txt_col = "#222222"
+                    txt_fw = "normal"
+                ax_c.annotate(
+                    txt,
+                    xy=(i + dx, val),
+                    xytext=(0.0, y_off),
+                    textcoords="offset points",
+                    ha="center",
+                    va=va_align,
+                    fontsize=6.0,
+                    fontweight=txt_fw,
+                    color=txt_col,
+                    rotation=90 if len(e_slots) > 8 else 0,
+                    zorder=6,
+                )
+
+        has_nonpos = any(v <= 0.0 for v in all_inc_vals)
+        combined_vals = all_inc_vals + all_tot_vals
+        pos_vals = [v for v in combined_vals if v > 0.0]
+        if not has_nonpos and pos_vals and (max(pos_vals) / min(pos_vals) > 25.0):
             ax_c.set_yscale("log")
-            ax_c.set_ylim(min(pos_vals) * 0.55, max(pos_vals) * 2.8)
-        elif all_e_vals:
-            ax_c.set_ylim(0.0, max(all_e_vals) * 1.28)
+            ax_c.set_ylim(min(pos_vals) * 0.55, max(pos_vals) * 3.2)
+        elif combined_vals:
+            lo_e = min(0.0, min(combined_vals) * 1.32)
+            hi_e = max(1.0, max(combined_vals) * 1.32)
+            ax_c.set_ylim(lo_e, hi_e)
+            if has_nonpos:
+                ax_c.axhline(0.0, color="#222222", linewidth=0.9, zorder=2)
+
+        c_div = _find_cpu1_divider(e_slots)
+        if c_div is not None:
+            ax_c.axvline(c_div, color=COLOR_NAVY, linestyle="--", linewidth=1.1, zorder=4)
+            ax_c.text(
+                c_div + 0.15,
+                0.97,
+                "CPK cpu1\n(ext. cpu1 unmeasured)",
+                transform=ax_c.get_xaxis_transform(),
+                ha="left",
+                va="top",
+                fontsize=6.3,
+                fontweight="bold",
+                color=COLOR_NAVY,
+            )
+
         ax_c.set_xticks(xs)
-        ax_c.set_xticklabels([sp[2] for sp in e_slots], fontsize=7.0)
+        ax_c.set_xticklabels(
+            [sp[2] for sp in e_slots],
+            fontsize=6.9,
+            rotation=38,
+            ha="right",
+            rotation_mode="anchor",
+        )
         e_handles = [
-            mpatches.Patch(facecolor=COLOR_BLUE, edgecolor="#1A1A1A", label="15 W mode"),
-            mpatches.Patch(facecolor=COLOR_PURPLE, edgecolor="#1A1A1A", label="10 W mode"),
+            mpatches.Patch(facecolor=COLOR_BLUE, edgecolor="#1A1A1A", label="15 W incremental energy (bar)"),
+            mpatches.Patch(facecolor=COLOR_PURPLE, edgecolor="#1A1A1A", label="10 W incremental energy (bar)"),
+            mlines.Line2D([], [], marker="D", linestyle="None", markersize=5.5, markerfacecolor="white", markeredgecolor="#333333", label="Total energy / window (◇)"),
         ]
-        ax_c.legend(handles=e_handles, loc="upper left", fontsize=8.0, frameon=True)
+        ax_c.legend(handles=e_handles, loc="upper left", fontsize=7.2, frameon=True)
 
-    ax_c.set_ylabel("Full-Load Incremental Energy (mJ / window)", fontsize=9.1)
-    ax_c.set_title("(c) Sustained Full-Load Incremental Energy per Window (unmeasured omitted)", fontsize=10.3, fontweight="bold", pad=8)
+    ax_c.set_ylabel("Full-Load Energy (mJ / window)", fontsize=9.1)
+    ax_c.set_title("(c) Sustained Full-Load Signed Incremental & Total Energy / Window (unmeasured omitted)", fontsize=9.9, fontweight="bold", pad=8)
 
-    # ---- Panel (d): Measured 1 Hz Replay Board Power (Total & Incremental VDD_IN, W) ----
+    # ---- Panel (d): Measured 1 Hz Replay Board Power (Total & Signed Incremental VDD_IN, W) ----
     _style_axes(ax_d, grid_axis="y")
     p_slots = [
         sp
@@ -2800,15 +3502,16 @@ def _render_figure2(
                 rec = hz1_idx.get((mode, bk, cid))
                 sk = skip_idx.get((mode, bk, cid))
                 if rec is not None:
-                    # Strictly measured > 0 W bar: idle translucent base + solid incremental cap
+                    # Strictly measured > 0 W bar: ALWAYS draw min(tot_w, idle_w) translucent; solid cap ONLY when tot_w > idle_w (M-BLK-09!)
                     tot_w = float(rec["total_power_w"])
                     assert tot_w > 0.0
                     idle_w = rec.get("idle_baseline_w")
                     max_w = max(max_w, tot_w)
-                    if idle_w is not None and 0.0 < idle_w < tot_w:
+                    if idle_w is not None and idle_w > 0.0:
+                        base_h = min(tot_w, float(idle_w))
                         ax_d.bar(
                             i + dx,
-                            idle_w,
+                            base_h,
                             width=bw,
                             color=col,
                             alpha=0.28,
@@ -2816,38 +3519,45 @@ def _render_figure2(
                             linewidth=0.5,
                             zorder=3,
                         )
-                        ax_d.bar(
-                            i + dx,
-                            tot_w - idle_w,
-                            bottom=idle_w,
-                            width=bw,
-                            color=col,
-                            alpha=0.92,
-                            edgecolor="#1A1A1A",
-                            linewidth=0.65,
-                            zorder=3,
-                        )
+                        if tot_w > float(idle_w):
+                            ax_d.bar(
+                                i + dx,
+                                tot_w - float(idle_w),
+                                bottom=float(idle_w),
+                                width=bw,
+                                color=col,
+                                alpha=0.92,
+                                edgecolor="#1A1A1A",
+                                linewidth=0.65,
+                                zorder=3,
+                            )
                     else:
                         ax_d.bar(
                             i + dx,
                             tot_w,
                             width=bw,
                             color=col,
-                            alpha=0.88,
-                            edgecolor="#1A1A1A",
-                            linewidth=0.65,
+                            alpha=0.28,
+                            edgecolor="#333333",
+                            linewidth=0.55,
                             zorder=3,
                         )
                     inc_w = rec.get("incremental_power_w")
-                    lbl_w = f"{tot_w:.2f}\n(+{inc_w:.2f})" if inc_w is not None else f"{tot_w:.2f}"
-                    ax_d.text(
-                        i + dx,
-                        tot_w + 0.15,
+                    lbl_w = (
+                        f"{tot_w:.2f} ({_format_signed_delta(float(inc_w), 2)})"
+                        if inc_w is not None
+                        else f"{tot_w:.2f}"
+                    )
+                    ax_d.annotate(
                         lbl_w,
+                        xy=(i + dx, tot_w),
+                        xytext=(0.0, 3.0),
+                        textcoords="offset points",
                         ha="center",
                         va="bottom",
-                        fontsize=6.2,
+                        fontsize=5.8 if len(p_slots) > 10 else 6.3,
                         color="#222222",
+                        rotation=90 if len(p_slots) > 8 else 0,
                         zorder=5,
                     )
                 elif sk is not None:
@@ -2858,7 +3568,7 @@ def _render_figure2(
                         "N/A\n(overrun)",
                         ha="center",
                         va="bottom",
-                        fontsize=6.3,
+                        fontsize=6.0,
                         fontweight="bold",
                         color=COLOR_ALERT_RED,
                         rotation=90,
@@ -2867,6 +3577,21 @@ def _render_figure2(
                     )
                 # Else: unmeasured combo -> strictly omitted (NO bar, NO 0 W)!
 
+        d_div = _find_cpu1_divider(p_slots)
+        if d_div is not None:
+            ax_d.axvline(d_div, color=COLOR_NAVY, linestyle="--", linewidth=1.1, zorder=4)
+            ax_d.text(
+                d_div + 0.15,
+                0.97,
+                "CPK cpu1\n(ext. cpu1 unmeasured)",
+                transform=ax_d.get_xaxis_transform(),
+                ha="left",
+                va="top",
+                fontsize=6.3,
+                fontweight="bold",
+                color=COLOR_NAVY,
+            )
+
         # Idle baseline horizontal reference lines
         for mode, col, ls in (("15W", COLOR_BLUE, "--"), ("10W", COLOR_PURPLE, ":")):
             iv = idle_w_map.get(mode)
@@ -2874,25 +3599,32 @@ def _render_figure2(
                 ax_d.axhline(iv, color=col, linestyle=ls, linewidth=1.2, alpha=0.85, zorder=2)
 
         ax_d.set_xticks(xs)
-        ax_d.set_xticklabels([sp[2] for sp in p_slots], fontsize=7.0)
-        ax_d.set_ylim(0.0, max(max_w * 1.28, 6.0))
+        ax_d.set_xticklabels(
+            [sp[2] for sp in p_slots],
+            fontsize=6.9,
+            rotation=38,
+            ha="right",
+            rotation_mode="anchor",
+        )
+        ax_d.set_ylim(0.0, max(max_w * 1.48, 8.2))
         p_handles = [
-            mpatches.Patch(facecolor=COLOR_BLUE, alpha=0.92, edgecolor="#1A1A1A", label="15 W 1 Hz ΔVDD_IN (solid over idle)"),
-            mpatches.Patch(facecolor=COLOR_PURPLE, alpha=0.92, edgecolor="#1A1A1A", label="10 W 1 Hz ΔVDD_IN (solid over idle)"),
+            mpatches.Patch(facecolor=COLOR_BLUE, alpha=0.28, edgecolor="#333333", label="15 W idle portion (solid cap = ΔVDD_IN > 0)"),
+            mpatches.Patch(facecolor=COLOR_PURPLE, alpha=0.28, edgecolor="#333333", label="10 W idle portion (solid cap = ΔVDD_IN > 0)"),
             mpatches.Patch(facecolor="#FDECEC", edgecolor=COLOR_ALERT_RED, label="N/A (overrun): 1 Hz skipped (no bar)"),
         ]
-        ax_d.legend(handles=p_handles, loc="upper left", fontsize=7.4, frameon=True)
+        ax_d.legend(handles=p_handles, loc="upper left", fontsize=7.0, frameon=True)
 
     ax_d.set_ylabel("Measured 1 Hz Board Power VDD_IN (W)", fontsize=9.1)
-    ax_d.set_title("(d) Measured 1 Hz Replay Board Power — Total & Incremental (no 0 W bars)", fontsize=10.3, fontweight="bold", pad=8)
+    ax_d.set_title("(d) Measured 1 Hz Replay Board Power — Total & Signed ΔVDD_IN (no 0 W bars)", fontsize=9.9, fontweight="bold", pad=8)
 
     fig.suptitle(
         "Topic 11: Jetson Orin NX 15 W vs 10 W Stage Latency Breakdown, Full-Load Energy & 1 Hz Power",
-        fontsize=12.8,
+        fontsize=12.4,
         fontweight="bold",
-        y=0.985,
+        y=0.955 if review_banner else 0.985,
     )
-    fig.subplots_adjust(left=0.10, right=0.98, top=0.915, bottom=0.08, wspace=0.28, hspace=0.34)
+    _stamp_review_banner(fig, review_banner)
+    fig.subplots_adjust(left=0.11, right=0.985, top=0.895 if review_banner else 0.915, bottom=0.14, wspace=0.27, hspace=0.40)
     fig.savefig(out_path, dpi=dpi, bbox_inches="tight", facecolor="white")
     plt.close(fig)
 
@@ -2902,13 +3634,13 @@ def _render_figure3(
     out_path: Path,
     *,
     dpi: int = 300,
+    review_banner: str | None = None,
 ) -> None:
-    """Render Figure 3: Per-window fidelity, 24-config FP16 diagnostics, and thermal/power trajectories."""
+    """Render Figure 3: Per-window fidelity, 24-config FP16 diagnostics, and real-time trajectories (M-BLK-06/08)."""
     import matplotlib.lines as mlines
-    import matplotlib.patches as mpatches
     import matplotlib.pyplot as plt
 
-    fig, axes = plt.subplots(2, 2, figsize=(17.2, 11.4))
+    fig, axes = plt.subplots(2, 2, figsize=(17.6, 12.6))
     ax_a, ax_b = axes[0, 0], axes[0, 1]
     ax_c, ax_d = axes[1, 0], axes[1, 1]
 
@@ -2921,8 +3653,9 @@ def _render_figure3(
     has_any_trace = any(s.get("has_per_window_trace") for s in primary_series)
 
     path_styles = {
-        "gpu_static": (COLOR_BLUE, "-", 1.2, 0.90),
-        "gpu_native": (COLOR_BLUE, "-", 1.2, 0.90),
+        "cpu_fp32": (COLOR_NAVY, "-.", 1.15, 0.85),
+        "gpu_static": (COLOR_BLUE, "-", 1.25, 0.90),
+        "gpu_native": (COLOR_BLUE, "-", 1.25, 0.90),
         "trt_fp32": (COLOR_TEAL, "--", 1.2, 0.90),
         "trt_fp16_probe": (COLOR_PURPLE, ":", 1.3, 0.92),
         "trt_accel": (COLOR_AMBER, "-", 1.5, 0.95),
@@ -2950,7 +3683,14 @@ def _render_figure3(
             if nf > 0:
                 nonfinite_notes.append(f"{s['label']}: {nf} NaN/Inf windows")
         ax_a.set_yscale("log")
-        ax_a.axhline(threshold_m, color=COLOR_ALERT_RED, linestyle="--", linewidth=1.3, label=f"{threshold_m:.2f} m bound", zorder=4)
+        ax_a.axhline(
+            threshold_m,
+            color=COLOR_ALERT_RED,
+            linestyle="--",
+            linewidth=1.3,
+            label=f"{threshold_m:.2f} m FP32 max-win bound (TRT accel uses agg. |ΔMAE| ≤ 0.50 m)",
+            zorder=4,
+        )
         ax_a.set_xlim(0, WINDOW_COUNT - 1)
         ax_a.set_ylim(1e-5, max(max_dev_seen * 3.5, 2.0))
         ax_a.set_xlabel("Event S5 Holdout Window Index (0–699, 1 s step)", fontsize=9.1)
@@ -2964,18 +3704,18 @@ def _render_figure3(
             )
         rep_baselines: list[dict[str, Any]] = data.get("representative_baselines", [])
         if rep_baselines:
-            lines = ["Q3 Baselines (TRT Accel |ΔMAE| / P99):"]
+            lines = ["Q3 Baselines (TRT Accel vs Jetson GPU: |ΔMAE| / P99):"]
             for rb in rep_baselines:
                 dm_s = f"{rb['abs_delta_mae_m']:.3f} m" if rb.get("abs_delta_mae_m") is not None else "FAIL"
                 p99_s = f"{rb['p99_dev_m']:.3f} m" if rb.get("p99_dev_m") is not None else "n/a"
                 lines.append(f"  {rb['label']}: {dm_s} / {p99_s}")
             ax_a.text(
                 0.985, 0.965, "\n".join(lines), transform=ax_a.transAxes,
-                ha="right", va="top", fontsize=6.8, color="#222222", family="monospace",
+                ha="right", va="top", fontsize=6.7, color="#222222", family="monospace",
                 bbox={"boxstyle": "round,pad=0.28", "facecolor": "#FAFAFA", "edgecolor": "#BDBDBD", "lw": 0.65},
                 zorder=6,
             )
-        ax_a.legend(loc="lower right", fontsize=7.5, frameon=True)
+        ax_a.legend(loc="lower right", fontsize=6.8, frameon=True)
     elif primary_series:
         # Clean fallback to summary |ΔMAE|, P99, and Max deviation comparison
         xs = list(range(len(primary_series)))
@@ -2993,11 +3733,11 @@ def _render_figure3(
             if int(s.get("nonfinite_count", 0)) > 0:
                 ax_a.text(i, threshold_m * 1.3, f"NaN/Inf\n({s['nonfinite_count']})", ha="center", va="bottom", fontsize=7.2, color=COLOR_ALERT_RED, fontweight="bold")
         ax_a.set_yscale("log")
-        ax_a.axhline(threshold_m, color=COLOR_ALERT_RED, linestyle="--", linewidth=1.3, label=f"{threshold_m:.2f} m threshold")
+        ax_a.axhline(threshold_m, color=COLOR_ALERT_RED, linestyle="--", linewidth=1.3, label=f"{threshold_m:.2f} m FP32 max-win / TRT |ΔMAE| ref")
         ax_a.set_xticks(xs)
-        ax_a.set_xticklabels([s["label"] for s in primary_series], fontsize=8.0)
+        ax_a.set_xticklabels([s["label"] for s in primary_series], fontsize=7.2, rotation=10)
         ax_a.set_ylabel("Range Deviation Summary (m, log scale)", fontsize=9.1)
-        ax_a.legend(loc="upper left", fontsize=7.6, frameon=True)
+        ax_a.legend(loc="upper left", fontsize=7.2, frameon=True)
     else:
         ax_a.text(
             0.5, 0.5, "No fidelity records available for Panel (a)",
@@ -3005,13 +3745,13 @@ def _render_figure3(
         )
 
     ax_a.set_title(
-        f"(a) Per-Window Range Fidelity ({NEURAL_24_LABEL_MAP.get(primary_cid, primary_cid)})",
-        fontsize=10.3,
+        f"(a) Per-Window Range Fidelity ({NEURAL_24_LABEL_MAP.get(primary_cid, primary_cid)}: hist. CSV vs Jetson GPU refs)",
+        fontsize=9.9,
         fontweight="bold",
         pad=8,
     )
 
-    # ---- Panel (b): FP16 Probe vs Final TRT Accel |ΔMAE| across all 24 neural configs ----
+    # ---- Panel (b): FP16 Probe vs Final TRT Accel |ΔMAE| across all 24 neural configs (NO 'Pure FP16'!) ----
     _style_axes(ax_b, grid_axis="x")
     diags: list[dict[str, Any]] = data["fp16_diagnostics"]
     if not diags:
@@ -3036,10 +3776,10 @@ def _render_figure3(
         ax_b.text(
             threshold_m * 1.06,
             -0.5,
-            f"Hard limit: {threshold_m:.2f} m",
+            f"Aggregate limit: {threshold_m:.2f} m",
             ha="left",
             va="bottom",
-            fontsize=7.4,
+            fontsize=7.3,
             fontweight="bold",
             color=COLOR_ALERT_RED,
         )
@@ -3080,6 +3820,11 @@ def _render_figure3(
                         [final_x], [idx], marker="s", s=44, facecolor=COLOR_AMBER,
                         edgecolor="#111111", linewidths=0.8, zorder=5,
                     )
+                elif f_cls == "fp32_fallback":
+                    ax_b.scatter(
+                        [final_x], [idx], marker="D", s=42, facecolor=COLOR_SKY,
+                        edgecolor="#111111", linewidths=0.8, zorder=5,
+                    )
                 else:
                     ax_b.scatter(
                         [final_x], [idx], marker="o", s=42, facecolor=COLOR_TEAL,
@@ -3100,16 +3845,26 @@ def _render_figure3(
         ax_b.set_xlabel("|ΔMAE| vs Jetson PyTorch GPU FP32 (m, symlog scale)", fontsize=9.1)
 
         b_handles = [
-            mlines.Line2D([], [], marker="^", linestyle="None", markersize=6.8, markerfacecolor="white", markeredgecolor=COLOR_PURPLE, markeredgewidth=1.3, label="FP16 probe"),
-            mlines.Line2D([], [], marker="o", linestyle="None", markersize=6.8, markerfacecolor=COLOR_TEAL, markeredgecolor="#111111", label="Final TRT: Pure FP16"),
-            mlines.Line2D([], [], marker="s", linestyle="None", markersize=6.8, markerfacecolor=COLOR_AMBER, markeredgecolor="#111111", label="Final TRT: FP32-protected mixed"),
+            mlines.Line2D([], [], marker="^", linestyle="None", markersize=6.8, markerfacecolor="white", markeredgecolor=COLOR_PURPLE, markeredgewidth=1.3, label="FP16 probe (--fp16)"),
+            mlines.Line2D([], [], marker="o", linestyle="None", markersize=6.8, markerfacecolor=COLOR_TEAL, markeredgecolor="#111111", label="Final TRT: FP16 req. (mixed I/O; internal accum. unverified)"),
+            mlines.Line2D([], [], marker="s", linestyle="None", markersize=6.8, markerfacecolor=COLOR_AMBER, markeredgecolor="#111111", label="Final TRT: FP32-protected mixed (opaque Myelin)"),
             mlines.Line2D([], [], marker="X", linestyle="None", markersize=6.8, color=COLOR_ALERT_RED, label="Non-finite / Failed"),
         ]
-        ax_b.legend(handles=b_handles, loc="lower right", fontsize=7.2, frameon=True)
+        # Place legend cleanly outside Panel (b) data area so all 24 configs (incl. MTCL 1-dom.) stay 100% unobstructed
+        ax_b.legend(
+            handles=b_handles,
+            loc="upper center",
+            bbox_to_anchor=(0.48, -0.145),
+            ncol=2,
+            fontsize=6.5,
+            frameon=True,
+            columnspacing=1.0,
+            handletextpad=0.5,
+        )
 
-    ax_b.set_title("(b) TensorRT FP16 Probe vs Final Accelerated |ΔMAE| (All 24 Neural Configs)", fontsize=10.3, fontweight="bold", pad=8)
+    ax_b.set_title("(b) TensorRT FP16 Probe vs Final Accelerated |ΔMAE| (All 24 Neural Configs)", fontsize=10.0, fontweight="bold", pad=8)
 
-    # ---- Panel (c) & (d): Same-(config, backend) 15 W vs 10 W Power & Thermal Trajectories ----
+    # ---- Panel (c) & (d): Same-(config, backend) 15 W vs 10 W Power & Thermal Trajectories (REAL monotonic time!) ----
     th_cid = data.get("thermal_config_id") or "N/A"
     th_bk = data.get("thermal_backend") or "N/A"
     th_map: dict[str, dict[str, Any]] = data["thermal_trajectories"]
@@ -3124,6 +3879,10 @@ def _render_figure3(
 
     if has_raw_thermal:
         max_t = 90.0
+        sust_steady_span: tuple[float, float] | None = None
+        rep_steady_span: tuple[float, float] | None = None
+        phase_boundaries: list[float] = []
+
         for mode, col, ls in mode_styles:
             entry = th_map.get(mode)
             if not entry or not entry.get("t_s"):
@@ -3131,30 +3890,66 @@ def _render_figure3(
             ts = [float(x) for x in entry["t_s"]]
             ws = [float(x) for x in entry.get("vdd_in_w", [])]
             tjs = [float(x) for x in entry.get("tj_c", [])]
+            phases = list(entry.get("phase") or [])
             if ts:
                 max_t = max(max_t, max(ts))
 
-            if len(ts) == len(ws):
-                pts_w = [(t, w) for t, w in zip(ts, ws) if math.isfinite(t) and math.isfinite(w)]
-                if pts_w:
-                    ax_c.plot(
-                        [p[0] for p in pts_w], [p[1] for p in pts_w],
-                        color=col, linestyle=ls, linewidth=1.4, label=f"{mode} VDD_IN (W)", zorder=4,
-                    )
+            ssp = entry.get("steady_spans_s") or {}
+            if sust_steady_span is None and "full_load" in ssp:
+                sust_steady_span = tuple(float(v) for v in ssp["full_load"])
+            if rep_steady_span is None and "replay_1hz" in ssp:
+                rep_steady_span = tuple(float(v) for v in ssp["replay_1hz"])
+            psp = entry.get("phase_spans_s") or {}
+            if not phase_boundaries and psp:
+                for pn in ("full_load", "replay_1hz"):
+                    if pn in psp:
+                        phase_boundaries.append(float(psp[pn][1]))
+
+            # Plot each phase separately so inter-phase gaps are preserved cleanly without fake connecting lines!
+            phase_names = ("full_load", "replay_1hz", "cooldown") if len(phases) == len(ts) else (None,)
+            labeled_w = False
+            labeled_tj = False
+            for ph_filter in phase_names:
+                idxs = (
+                    [k for k, ph in enumerate(phases) if ph == ph_filter]
+                    if ph_filter is not None
+                    else list(range(len(ts)))
+                )
+                if not idxs:
+                    continue
+                if len(ts) == len(ws):
+                    pts_w = [(ts[k], ws[k]) for k in idxs if math.isfinite(ts[k]) and math.isfinite(ws[k])]
+                    if pts_w:
+                        ax_c.plot(
+                            [p[0] for p in pts_w],
+                            [p[1] for p in pts_w],
+                            color=col,
+                            linestyle=ls,
+                            linewidth=1.4,
+                            label=f"{mode} VDD_IN (W)" if not labeled_w else None,
+                            zorder=4,
+                        )
+                        labeled_w = True
+                if len(ts) == len(tjs):
+                    pts_tj = [(ts[k], tjs[k]) for k in idxs if math.isfinite(ts[k]) and math.isfinite(tjs[k])]
+                    if pts_tj:
+                        ax_d.plot(
+                            [p[0] for p in pts_tj],
+                            [p[1] for p in pts_tj],
+                            color=col,
+                            linestyle=ls,
+                            linewidth=1.4,
+                            label=f"{mode} tj (°C)" if not labeled_tj else None,
+                            zorder=4,
+                        )
+                        labeled_tj = True
+
             idle_w = entry.get("idle_vdd_in_w")
             if idle_w is not None and math.isfinite(float(idle_w)):
                 ax_c.axhline(
                     float(idle_w), color=col, linestyle="--", linewidth=1.0, alpha=0.75,
                     label=f"{mode} idle ({float(idle_w):.2f} W)", zorder=2,
                 )
-
-            if len(ts) == len(tjs):
-                pts_tj = [(t, v) for t, v in zip(ts, tjs) if math.isfinite(t) and math.isfinite(v)]
-                if pts_tj:
-                    ax_d.plot(
-                        [p[0] for p in pts_tj], [p[1] for p in pts_tj],
-                        color=col, linestyle=ls, linewidth=1.4, label=f"{mode} tj (°C)", zorder=4,
-                    )
             cool_tgt = entry.get("cooldown_target_tj_c")
             if cool_tgt is not None and math.isfinite(float(cool_tgt)):
                 ax_d.axhline(
@@ -3162,46 +3957,50 @@ def _render_figure3(
                     label=f"{mode} idle + {COOLDOWN_DELTA_C:.0f} °C ({float(cool_tgt):.1f} °C)", zorder=2,
                 )
 
-        # Shade steady-state integration windows [15, 60] s (and [75, 120] s when 1 Hz replay ran)
         any_replay_ran = any(
             not bool(th_map.get(m, {}).get("replay_1hz_skipped", False))
             for m in ("15W", "10W")
             if m in th_map
         )
+        fs0, fs1 = sust_steady_span if sust_steady_span is not None else (ss_start, ss_end)
+        rs0, rs1 = (
+            rep_steady_span
+            if rep_steady_span is not None
+            else ((60.0 + ss_start, 60.0 + ss_end) if (any_replay_ran and max_t >= 115.0) else (None, None))
+        )
+
         for ax_t in (ax_c, ax_d):
-            ax_t.axvspan(ss_start, ss_end, color="#DCEEF8", alpha=0.50, zorder=1)
-            ax_t.axvline(60.0, color="#666666", linestyle=":", linewidth=1.1, zorder=2)
-            if any_replay_ran and max_t >= 115.0:
-                ax_t.axvspan(60.0 + ss_start, 60.0 + ss_end, color="#E8F5EC", alpha=0.50, zorder=1)
-                ax_t.axvline(120.0, color="#666666", linestyle=":", linewidth=1.1, zorder=2)
+            ax_t.axvspan(fs0, fs1, color="#DCEEF8", alpha=0.50, zorder=1)
+            if rs0 is not None and rs1 is not None:
+                ax_t.axvspan(rs0, rs1, color="#E8F5EC", alpha=0.50, zorder=1)
+            for bnd in phase_boundaries:
+                ax_t.axvline(bnd, color="#666666", linestyle=":", linewidth=1.0, zorder=2)
             ax_t.set_xlim(0.0, max_t)
             ax_t.set_xlabel(
-                "Elapsed Time (s): Full-Load [0–60] → 1 Hz Replay [60–120] → Cooldown"
+                "Real Monotonic Elapsed Time from Sustained Start (s; actual inter-phase gaps preserved)"
                 if any_replay_ran
-                else "Elapsed Time (s): Full-Load [0–60] → Cooldown (1 Hz Replay Skipped: Overrun)",
-                fontsize=8.8,
+                else "Real Monotonic Elapsed Time from Sustained Start (s; 1 Hz Replay Skipped: Overrun)",
+                fontsize=8.6,
             )
 
-        # Annotate shaded windows cleanly at top of panels
         for ax_t in (ax_c, ax_d):
             yl_lo, yl_hi = ax_t.get_ylim()
-            ax_t.set_ylim(yl_lo, yl_lo + (yl_hi - yl_lo) * 1.15)
+            ax_t.set_ylim(yl_lo, yl_lo + (yl_hi - yl_lo) * 1.16)
             _, new_hi = ax_t.get_ylim()
             ax_t.text(
-                0.5 * (ss_start + ss_end), new_hi - 0.02 * (new_hi - yl_lo),
-                "Full-load steady\n[15 s, 60 s]", ha="center", va="top", fontsize=7.2,
+                0.5 * (fs0 + fs1), new_hi - 0.02 * (new_hi - yl_lo),
+                f"Full-load steady\n[{fs0:.1f} s, {fs1:.1f} s]", ha="center", va="top", fontsize=7.1,
                 fontweight="bold", color=COLOR_NAVY, zorder=6,
             )
-            if any_replay_ran and max_t >= 115.0:
+            if rs0 is not None and rs1 is not None:
                 ax_t.text(
-                    60.0 + 0.5 * (ss_start + ss_end), new_hi - 0.02 * (new_hi - yl_lo),
-                    "1 Hz steady\n[75 s, 120 s]", ha="center", va="top", fontsize=7.2,
+                    0.5 * (rs0 + rs1), new_hi - 0.02 * (new_hi - yl_lo),
+                    f"1 Hz steady\n[{rs0:.1f} s, {rs1:.1f} s]", ha="center", va="top", fontsize=7.1,
                     fontweight="bold", color=COLOR_TEAL, zorder=6,
                 )
-        ax_c.legend(loc="lower right", fontsize=7.4, frameon=True, ncol=2)
-        ax_d.legend(loc="lower right", fontsize=7.4, frameon=True, ncol=2)
+        ax_c.legend(loc="lower right", fontsize=7.3, frameon=True, ncol=2)
+        ax_d.legend(loc="lower right", fontsize=7.3, frameon=True, ncol=2)
     else:
-        # Honest degradation when raw time-series files are absent (never fabricate trajectories!)
         ax_c.text(
             0.5, 0.5,
             f"Summary-only mode (no raw telemetry time-series found)\nMatched pair: {th_label}\nSteady-state window: [15 s, 60 s]",
@@ -3214,17 +4013,18 @@ def _render_figure3(
         )
 
     ax_c.set_ylabel("Board Input Power VDD_IN (W)", fontsize=9.1)
-    ax_c.set_title(f"(c) Power Trajectory (15 W vs 10 W, Same Config: {th_label})", fontsize=10.1, fontweight="bold", pad=8)
+    ax_c.set_title(f"(c) Power Trajectory on Real Monotonic Clock ({th_label})", fontsize=10.0, fontweight="bold", pad=8)
     ax_d.set_ylabel("Junction Temperature tj (°C)", fontsize=9.1)
-    ax_d.set_title(f"(d) Junction Thermal Trajectory & Idle + 3 °C Cooldown ({th_label})", fontsize=10.1, fontweight="bold", pad=8)
+    ax_d.set_title(f"(d) Junction Thermal Trajectory & Idle + 3 °C Cooldown ({th_label})", fontsize=10.0, fontweight="bold", pad=8)
 
     fig.suptitle(
-        "Topic 11: Deployment Numerical Fidelity, TensorRT FP16 Diagnostics & Sustained Thermal Stability",
-        fontsize=12.8,
+        "Topic 11: Deployment Numerical Fidelity, TensorRT Precision Diagnostics & Real-Time Thermal Stability",
+        fontsize=12.4,
         fontweight="bold",
-        y=0.985,
+        y=0.955 if review_banner else 0.985,
     )
-    fig.subplots_adjust(left=0.07, right=0.985, top=0.915, bottom=0.07, wspace=0.25, hspace=0.30)
+    _stamp_review_banner(fig, review_banner)
+    fig.subplots_adjust(left=0.07, right=0.985, top=0.895 if review_banner else 0.915, bottom=0.07, wspace=0.25, hspace=0.44)
     fig.savefig(out_path, dpi=dpi, bbox_inches="tight", facecolor="white")
     plt.close(fig)
 
@@ -3236,7 +4036,7 @@ def _render_figure3(
 
 def generate_all_figures(
     summary_dir: Path | str,
-    output_dir: Path | str,
+    output_dir: Path | str = DEFAULT_OUTPUT_DIR,
     *,
     raw_dir: Path | str | None = None,
     topic08_csv: Path | str = DEFAULT_TOPIC08_CSV,
@@ -3245,6 +4045,7 @@ def generate_all_figures(
     pareto_mode: str = "15W",
     dpi: int = 300,
     allow_failed_diagnostic: bool = False,
+    allow_review_render: bool = False,
     thermal_config: str | None = None,
     thermal_backend: str | None = None,
 ) -> list[dict[str, Any]]:
@@ -3264,9 +4065,11 @@ def generate_all_figures(
         topic09_csv=topic09_csv,
         topic10_csv=topic10_csv,
         allow_failed_diagnostic=allow_failed_diagnostic,
+        allow_review_render=allow_review_render,
     )
+    review_banner: str | None = inputs["summary"].get("_review_banner")
 
-    # Prepare Figure 1 (pure stdlib): 3 strictly homogeneous-backend Q3 Pareto panels
+    # Prepare Figure 1 (pure stdlib): 3 strictly homogeneous-backend Q3 Pareto panels with 2D & 3D frontiers
     pareto_panels: list[dict[str, Any]] = []
     for bk_group, panel_title in (
         ("cpu4", f"(a) {cmode} ARM CPU 4T (cpu4)"),
@@ -3281,13 +4084,16 @@ def generate_all_figures(
             backend=bk_group,
             fidelity_rows=inputs["fidelity_s5"],
         )
-        front = compute_empirical_pareto_front(pts)
+        frontiers = compute_pareto_frontiers(pts)
         pareto_panels.append(
             {
                 "backend": bk_group,
                 "title": panel_title,
                 "points": pts,
-                "pareto_front": front,
+                "pareto_front": frontiers["front_2d_comparable_cv_passing"],
+                "pareto_front_all_measured": frontiers["front_2d_all_measured"],
+                "pareto_front_3d": frontiers["front_3d_comparable_cv_passing"],
+                "pareto_front_3d_all_measured": frontiers["front_3d_all_measured"],
             }
         )
 
@@ -3306,6 +4112,9 @@ def generate_all_figures(
         thermal_backend=thermal_backend,
     )
 
+    # Enforce strict pre-render self-consistency assertions (§7.2)
+    assert_figure_self_consistency(pareto_panels, fig2_data, fig3_data)
+
     # Lazy-import matplotlib ONLY here when rendering
     import matplotlib
 
@@ -3319,9 +4128,9 @@ def generate_all_figures(
     p3 = out_dir / FIGURE_FILENAMES[2]
 
     with matplotlib.rc_context({"font.sans-serif": ["DejaVu Sans"], "axes.unicode_minus": False}):
-        _render_figure1(pareto_panels, p1, pareto_mode=cmode, dpi=dpi)
-        _render_figure2(fig2_data, p2, dpi=dpi)
-        _render_figure3(fig3_data, p3, dpi=dpi)
+        _render_figure1(pareto_panels, p1, pareto_mode=cmode, dpi=dpi, review_banner=review_banner)
+        _render_figure2(fig2_data, p2, dpi=dpi, review_banner=review_banner)
+        _render_figure3(fig3_data, p3, dpi=dpi, review_banner=review_banner)
 
     # Verify all 3 rendered PNGs exist, are non-empty, and embed exact DPI metadata
     verified: list[dict[str, Any]] = []
@@ -3351,7 +4160,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--output-dir",
         type=Path,
         default=DEFAULT_OUTPUT_DIR,
-        help="Destination directory for Topic 11 PNG figures (default: doc/report/figures)",
+        help="Destination directory for Topic 11 PNG figures (default: output/figure/topic11-r2-review; isolated from formal report figures)",
     )
     parser.add_argument(
         "--topic08-csv",
@@ -3387,7 +4196,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--allow-failed-diagnostic",
         action="store_true",
         default=False,
-        help="Explicitly permit rendering diagnostic plots even when summary.json status is FAIL",
+        help="Explicitly permit rendering diagnostic plots with review banner even when summary.json status is FAIL",
+    )
+    parser.add_argument(
+        "--allow-review-render",
+        action="store_true",
+        default=False,
+        help="Render R2 review package figures with explicit FAIL/review watermark when r1_strict_original_spec_status == FAIL",
     )
     parser.add_argument(
         "--thermal-config",
@@ -3417,6 +4232,7 @@ def main(argv: list[str] | None = None) -> int:
             pareto_mode=args.pareto_mode,
             dpi=args.dpi,
             allow_failed_diagnostic=args.allow_failed_diagnostic,
+            allow_review_render=args.allow_review_render,
             thermal_config=args.thermal_config,
             thermal_backend=args.thermal_backend,
         )

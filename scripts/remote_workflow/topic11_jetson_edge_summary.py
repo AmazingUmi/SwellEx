@@ -45,10 +45,13 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 import csv
+from datetime import date, datetime, timezone
+from decimal import Decimal, InvalidOperation, localcontext
 import hashlib
 import json
 import math
 import operator
+import os
 from pathlib import Path
 import re
 import sys
@@ -82,7 +85,8 @@ from scripts.remote_workflow.edge_benchmark import (  # noqa: E402
 )
 
 DEFAULT_ASSET_PLAN = PROJECT / "doc" / "topic11-asset-plan.csv"
-DEFAULT_OUTPUT_DIR = PROJECT / "output" / "data" / "topic11-jetson-edge-summary"
+DEFAULT_OUTPUT_DIR = PROJECT / "output" / "data" / "topic11-r2-review"
+PROTECTED_R1_SUMMARY_DIR = PROJECT / "output" / "data" / "topic11-jetson-edge-summary"
 
 QUANTILE_METHOD = "linear_inclusive_r7"
 KIB = 1024.0
@@ -159,6 +163,53 @@ SMOKE_EXTRA_PASS_CHECKS: tuple[str, ...] = (
     "dataset_contract",
     "checkpoint_resume",
     "visualization",
+)
+
+# R2 strict audit constants & blindspot remediation thresholds
+EXPECTED_EQUIDISTANT_100: tuple[int, ...] = tuple(
+    int(round(i * (WINDOW_COUNT - 1) / 99.0)) for i in range(100)
+)
+PRED_RECON_MAX_DIFF_M: float = 0.01  # 10 mm cross-link tolerance vs formal fidelity CSV
+DISCRETE_GRID_TOL_KM: float = 1.0e-4  # 0.1 m on-grid & argmax reconstruction tolerance
+BASELINE_MIN_SPAN_S: float = 25.0
+BASELINE_MIN_SAMPLES: int = 100
+BASELINE_MAX_GAP_S: float = 1.0
+BASELINE_MAX_AGE_S: float = 48.0 * 3600.0
+STEADY_MIN_DURATION_S: float = 44.0
+SUSTAINED_INA_MIN_SAMPLES: int = 150
+SUSTAINED_INA_MAX_GAP_S: float = 1.0
+REPLAY_1HZ_INA_MIN_SAMPLES: int = 600
+REPLAY_1HZ_INA_MAX_GAP_S: float = 0.5
+REPLAY_1HZ_MIN_HZ: float = 0.90
+REPLAY_1HZ_MAX_HZ: float = 1.10
+REPLAY_1HZ_MIN_STEADY_WINDOWS: int = 40
+COOLDOWN_MIN_DURATION_S: float = 29.5
+COOLDOWN_MAX_DURATION_S: float = 120.5
+SEAL_EXCLUDED_RELPATHS: frozenset[str] = frozenset(
+    {"results_manifest.json", "results_manifest.sha256", ".runner.lock"}
+)
+PROVENANCE_CLASSES: tuple[str, ...] = ("R1实测", "R1重算", "R2补测", "事后诊断")
+FORBIDDEN_AUTHOR_TOKENS: frozenset[str] = frozenset(
+    {"auto", "script", "bot", "agent", "automated", "bundle_manifest", "system", "ci"}
+)
+AUTHOR_EXCEPTION_ALLOWED_KEYS: frozenset[str] = frozenset(
+    {
+        "exception_id",
+        "decided_date",
+        "date",
+        "asset_ids",
+        "asset",
+        "backends",
+        "reference_sha256",
+        "original_failure",
+        "original_failure_value",
+        "rationale",
+        "reason",
+        "scope",
+        "authored_by",
+        "approved_by",
+        "origin",
+    }
 )
 
 
@@ -282,6 +333,277 @@ def compute_series_stats(values: list[float]) -> dict[str, float]:
     }
 
 
+def _parse_iso_utc(raw: Any) -> datetime | None:
+    """Parse ISO-8601 UTC timestamp in Python 3.10+ (supports trailing 'Z')."""
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    if not s:
+        return None
+    try:
+        if s.endswith("Z") or s.endswith("z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        return None
+
+
+def exact_sample_cv_check(
+    values: list[float],
+    *,
+    threshold_str: str = "0.10",
+) -> tuple[float, bool]:
+    """Compute sample CV and exact strict inequality ``CV < threshold`` via Decimal.
+
+    Uses the exact division-free algebraic inequality::
+
+        s^2 / mu^2 < thr^2  <=>  sum((n * x_i - S)^2) < thr^2 * (n - 1) * S^2
+
+    so mathematically exact ``CV == 0.10`` tuples like ``(2.7, 3.0, 3.3)`` strictly
+    FAIL ``< 0.10`` instead of passing due to IEEE-754 float64 round-down.
+    """
+    if len(values) < 2:
+        raise ValueError("CV requires at least 2 values")
+    if any(not math.isfinite(v) for v in values):
+        raise ValueError("Non-finite value in CV computation")
+    with localcontext() as ctx:
+        ctx.prec = 50
+        dvals = [Decimal(str(v)) for v in values]
+        n = Decimal(len(dvals))
+        total = sum(dvals, Decimal(0))
+        if total == 0:
+            raise ValueError("Zero mean in CV computation")
+        thr = Decimal(threshold_str)
+        sum_sq_scaled = sum((n * x - total) ** 2 for x in dvals)
+        lhs = sum_sq_scaled
+        rhs = (thr * thr) * (n - Decimal(1)) * (total * total)
+        strictly_lt = bool(total > 0 and lhs < rhs)
+        mu = total / n
+        s2 = sum((x - mu) ** 2 for x in dvals) / (n - Decimal(1))
+        cv_dec = s2.sqrt() / mu
+        return float(cv_dec), strictly_lt
+
+
+def _interp_ina_power_at(samples: list[dict[str, Any]], t_target: float) -> float | None:
+    """Linearly interpolate vdd_in_w at t_target within sorted INA3221 samples."""
+    if not samples:
+        return None
+    if t_target < samples[0]["mono_s"] - 0.5 or t_target > samples[-1]["mono_s"] + 0.5:
+        return None
+    if t_target <= samples[0]["mono_s"]:
+        return float(samples[0]["vdd_in_w"])
+    if t_target >= samples[-1]["mono_s"]:
+        return float(samples[-1]["vdd_in_w"])
+    lo = 0
+    hi = len(samples) - 1
+    while lo + 1 < hi:
+        mid = (lo + hi) // 2
+        if samples[mid]["mono_s"] <= t_target:
+            lo = mid
+        else:
+            hi = mid
+    t0 = float(samples[lo]["mono_s"])
+    t1 = float(samples[hi]["mono_s"])
+    p0 = float(samples[lo]["vdd_in_w"])
+    p1 = float(samples[hi]["vdd_in_w"])
+    if t1 <= t0:
+        return p0
+    alpha = (t_target - t0) / (t1 - t0)
+    return p0 + alpha * (p1 - p0)
+
+
+def trapezoid_integral_power_joules(
+    ina_samples: list[dict[str, Any]],
+    t_start: float,
+    t_stop: float,
+    *,
+    idle_w: float = 0.0,
+    max_gap_s: float = 1.0,
+) -> tuple[float | None, float | None]:
+    """Pure-stdlib trapezoid integral of total and incremental power over [t_start, t_stop].
+
+    Returns ``(total_joules, incremental_joules)`` or ``(None, None)`` if boundary
+    coverage is missing or an interior gap exceeds ``max_gap_s``.
+    """
+    if t_stop <= t_start or len(ina_samples) < 2:
+        return None, None
+    p_start = _interp_ina_power_at(ina_samples, t_start)
+    p_stop = _interp_ina_power_at(ina_samples, t_stop)
+    if p_start is None or p_stop is None:
+        return None, None
+    pts: list[tuple[float, float]] = [(t_start, p_start)]
+    for s in ina_samples:
+        ts = float(s["mono_s"])
+        if t_start < ts < t_stop:
+            pts.append((ts, float(s["vdd_in_w"])))
+    pts.append((t_stop, p_stop))
+
+    tot_j = 0.0
+    inc_j = 0.0
+    for i in range(len(pts) - 1):
+        dt = pts[i + 1][0] - pts[i][0]
+        if dt < -1.0e-9 or dt > max_gap_s:
+            return None, None
+        p_a = pts[i][1]
+        p_b = pts[i + 1][1]
+        tot_j += 0.5 * (p_a + p_b) * dt
+        inc_j += 0.5 * ((p_a - idle_w) + (p_b - idle_w)) * dt
+    return tot_j, inc_j
+
+
+def _check_formal_execution_env(
+    obj: dict[str, Any],
+    context: str,
+    errs: list[str],
+) -> None:
+    """Reject simulated, pilot, or non-formal records in formal audit."""
+    if obj.get("simulated") is True:
+        errs.append(f"[CHK-ENV-ISOLATION] {context}: simulated=True record forbidden in formal audit")
+    exec_env = obj.get("execution_env")
+    if exec_env is not None and str(exec_env).strip().lower() != "formal":
+        errs.append(
+            f"[CHK-ENV-ISOLATION] {context}: execution_env={exec_env!r} != 'formal' forbidden in formal audit"
+        )
+    profile = obj.get("profile")
+    if profile is not None and str(profile).strip().lower() == "pilot":
+        errs.append(f"[CHK-ENV-ISOLATION] {context}: profile='pilot' record forbidden in formal audit")
+
+
+def validate_author_exception(raw: dict[str, Any], *, index: int = 0) -> dict[str, Any]:
+    """Validate one manual AuthorException record against interface_contract.md §2."""
+    ctx = f"author_exceptions[{index}]"
+    if not isinstance(raw, dict):
+        raise ValueError(f"[CHK-AUTHOR-EXCEPTION] {ctx}: entry must be a JSON object")
+    if raw.get("auto_generated") is True or raw.get("generated_by_script") is True:
+        raise ValueError(
+            f"[CHK-AUTHOR-EXCEPTION] {ctx}: script/auto-generated exception is strictly forbidden"
+        )
+    unknown = set(raw.keys()) - AUTHOR_EXCEPTION_ALLOWED_KEYS
+    if unknown:
+        raise ValueError(f"[CHK-AUTHOR-EXCEPTION] {ctx}: unknown fields {sorted(unknown)}")
+
+    origin_raw = raw.get("origin")
+    if not isinstance(origin_raw, str) or origin_raw.strip().lower() not in {"author_manual", "author"}:
+        raise ValueError(
+            f"[CHK-AUTHOR-EXCEPTION] {ctx}: origin must be 'author_manual' (or alias 'author'), got {origin_raw!r}"
+        )
+
+    exc_id = raw.get("exception_id")
+    if not isinstance(exc_id, str) or not exc_id.strip():
+        raise ValueError(f"[CHK-AUTHOR-EXCEPTION] {ctx}: missing non-empty exception_id")
+
+    decided_raw = raw.get("decided_date", raw.get("date"))
+    if not isinstance(decided_raw, str) or not decided_raw.strip():
+        raise ValueError(f"[CHK-AUTHOR-EXCEPTION] {ctx}: missing decided_date")
+    try:
+        decided = date.fromisoformat(decided_raw.strip())
+    except ValueError as exc:
+        raise ValueError(f"[CHK-AUTHOR-EXCEPTION] {ctx}: invalid ISO decided_date={decided_raw!r}") from exc
+    if decided > date.today():
+        raise ValueError(f"[CHK-AUTHOR-EXCEPTION] {ctx}: future decided_date={decided_raw!r} forbidden")
+
+    assets_raw = raw.get("asset_ids", raw.get("asset"))
+    if isinstance(assets_raw, str):
+        asset_ids = [assets_raw.strip()] if assets_raw.strip() else []
+    elif isinstance(assets_raw, list):
+        asset_ids = [str(a).strip() for a in assets_raw if isinstance(a, str) and a.strip()]
+    else:
+        asset_ids = []
+    if not asset_ids or "*" in asset_ids:
+        raise ValueError(f"[CHK-AUTHOR-EXCEPTION] {ctx}: asset_ids must be a non-empty non-wildcard list")
+
+    backends_raw = raw.get("backends")
+    if not isinstance(backends_raw, list) or not backends_raw:
+        raise ValueError(f"[CHK-AUTHOR-EXCEPTION] {ctx}: backends must be a non-empty explicit list")
+    backends = [str(b).strip() for b in backends_raw if isinstance(b, str) and b.strip()]
+    if len(backends) != len(backends_raw) or any(b == "*" for b in backends):
+        raise ValueError(f"[CHK-AUTHOR-EXCEPTION] {ctx}: wildcards or empty entries forbidden in backends")
+    canon_backends: list[str] = []
+    for b in backends:
+        cb = FIDELITY_BACKEND_ALIASES.get(b, b)
+        canon_backends.append(cb)
+
+    ref_sha = raw.get("reference_sha256")
+    if not _check_is_hex64(ref_sha):
+        raise ValueError(f"[CHK-AUTHOR-EXCEPTION] {ctx}: reference_sha256 must be 64-hex lowercase, got {ref_sha!r}")
+
+    orig_fail = raw.get("original_failure", raw.get("original_failure_value"))
+    if isinstance(orig_fail, dict):
+        if not orig_fail:
+            raise ValueError(f"[CHK-AUTHOR-EXCEPTION] {ctx}: original_failure dict must be non-empty")
+        for fk, fv in orig_fail.items():
+            parse_strict_float(fv, f"{ctx}.original_failure[{fk!r}]")
+    elif isinstance(orig_fail, str):
+        if not orig_fail.strip():
+            raise ValueError(f"[CHK-AUTHOR-EXCEPTION] {ctx}: original_failure string must be non-empty")
+    else:
+        raise ValueError(f"[CHK-AUTHOR-EXCEPTION] {ctx}: missing original_failure")
+
+    rationale = raw.get("rationale", raw.get("reason"))
+    if not isinstance(rationale, str) or not rationale.strip():
+        raise ValueError(f"[CHK-AUTHOR-EXCEPTION] {ctx}: missing non-empty rationale")
+
+    scope = raw.get("scope")
+    if not isinstance(scope, str) or not scope.strip():
+        raise ValueError(f"[CHK-AUTHOR-EXCEPTION] {ctx}: missing non-empty scope")
+
+    authored_by = raw.get("authored_by", raw.get("approved_by"))
+    if not isinstance(authored_by, str) or not authored_by.strip():
+        raise ValueError(f"[CHK-AUTHOR-EXCEPTION] {ctx}: missing non-empty authored_by")
+    if authored_by.strip().lower() in FORBIDDEN_AUTHOR_TOKENS:
+        raise ValueError(
+            f"[CHK-AUTHOR-EXCEPTION] {ctx}: authored_by={authored_by!r} appears automated/script-generated"
+        )
+
+    return {
+        "exception_id": exc_id.strip(),
+        "decided_date": decided.isoformat(),
+        "asset_ids": asset_ids,
+        "backends": canon_backends,
+        "reference_sha256": str(ref_sha).strip().lower(),
+        "original_failure": orig_fail,
+        "rationale": rationale.strip(),
+        "scope": scope.strip(),
+        "authored_by": authored_by.strip(),
+        "origin": "author_manual",
+    }
+
+
+def load_author_exceptions(
+    src: Path | str | list[dict[str, Any]] | dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Load and strictly validate an AuthorException list or JSON file."""
+    if isinstance(src, (Path, str)):
+        p = Path(src)
+        if not p.is_file():
+            raise FileNotFoundError(f"[CHK-AUTHOR-EXCEPTION] Missing author exceptions file: {p}")
+        data = load_strict_json(p)
+    else:
+        data = src
+    if isinstance(data, dict):
+        if "exceptions" in data and isinstance(data["exceptions"], list):
+            items = data["exceptions"]
+        else:
+            items = [data]
+    elif isinstance(data, list):
+        items = data
+    else:
+        raise ValueError("[CHK-AUTHOR-EXCEPTION] Author exceptions payload must be a JSON object or list")
+
+    validated: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for idx, item in enumerate(items):
+        exc = validate_author_exception(item, index=idx)
+        if exc["exception_id"] in seen_ids:
+            raise ValueError(f"[CHK-AUTHOR-EXCEPTION] Duplicate exception_id={exc['exception_id']!r}")
+        seen_ids.add(exc["exception_id"])
+        validated.append(exc)
+    return validated
+
+
 def _all_finite_f32_row(vals: tuple[float, ...]) -> bool:
     """Fast exact finiteness check for a float32 tuple (handles NaN, +Inf, -Inf, +Inf-Inf)."""
     try:
@@ -320,7 +642,28 @@ def compare_npy_v1_f32_files(
     max_diff = 0.0
     worst_row = -1
     argmax_flips = 0
+    range_argmax_flips = 0
     rows_seen = 0
+    n_range = int(g_shape[-1])
+    got_argmax_flat: list[int] = []
+    ref_argmax_flat: list[int] = []
+    got_range_idx: list[int] = []
+    ref_range_idx: list[int] = []
+    min_top1_top2_margin = math.inf
+    ref_min_top1_top2_margin = math.inf
+
+    def _top1_and_margin(vals: tuple[float, ...]) -> tuple[int, float]:
+        top1 = max(vals)
+        best = vals.index(top1)
+        if len(vals) < 2:
+            return best, 0.0
+        if best == 0:
+            top2 = max(vals[1:])
+        elif best == len(vals) - 1:
+            top2 = max(vals[:-1])
+        else:
+            top2 = max(max(vals[:best]), max(vals[best + 1 :]))
+        return best, float(top1 - top2)
 
     for (gi, g_vals), (ri, r_vals) in zip(
         iter_npy_v1_f32_rows(gp, expected_shape=g_shape),
@@ -336,10 +679,22 @@ def compare_npy_v1_f32_files(
         if row_max > max_diff or worst_row < 0:
             max_diff = float(row_max)
             worst_row = int(gi)
-        g_best = g_vals.index(max(g_vals))
-        r_best = r_vals.index(max(r_vals))
+        g_best, g_margin = _top1_and_margin(g_vals)
+        r_best, r_margin = _top1_and_margin(r_vals)
+        if g_margin < min_top1_top2_margin:
+            min_top1_top2_margin = g_margin
+        if r_margin < ref_min_top1_top2_margin:
+            ref_min_top1_top2_margin = r_margin
+        g_ridx = g_best % n_range
+        r_ridx = r_best % n_range
+        got_argmax_flat.append(g_best)
+        ref_argmax_flat.append(r_best)
+        got_range_idx.append(g_ridx)
+        ref_range_idx.append(r_ridx)
         if g_best != r_best:
             argmax_flips += 1
+        if g_ridx != r_ridx:
+            range_argmax_flips += 1
         rows_seen += 1
 
     if rows_seen != expected_leading_dim:
@@ -350,6 +705,13 @@ def compare_npy_v1_f32_files(
         "max_abs_diff": max_diff,
         "worst_row_idx": worst_row,
         "argmax_flip_count": argmax_flips,
+        "range_argmax_flip_count": range_argmax_flips,
+        "got_argmax_flat": got_argmax_flat,
+        "ref_argmax_flat": ref_argmax_flat,
+        "got_range_idx": got_range_idx,
+        "ref_range_idx": ref_range_idx,
+        "min_top1_top2_margin": min_top1_top2_margin if math.isfinite(min_top1_top2_margin) else None,
+        "ref_min_top1_top2_margin": ref_min_top1_top2_margin if math.isfinite(ref_min_top1_top2_margin) else None,
         "got_sha256": sha256_file(gp),
         "ref_sha256": sha256_file(rp),
     }
@@ -399,12 +761,13 @@ def write_csv_and_md(
         writer.writerow([_fmt_csv_value(row.get(col)) for col in fieldnames])
     atomic_write_text(csv_path, buf.getvalue())
 
-    # Serialize Markdown with exact matching formatted cells
+    # Serialize Markdown with exact matching formatted cells (escape '|' in headers and cells!)
     md_lines = [f"# {title}", ""]
     if note:
         md_lines.append(note)
         md_lines.append("")
-    md_lines.append("| " + " | ".join(fieldnames) + " |")
+    escaped_headers = [str(col).replace("|", "\\|").replace("\n", " ") for col in fieldnames]
+    md_lines.append("| " + " | ".join(escaped_headers) + " |")
     md_lines.append("| " + " | ".join("---" for _ in fieldnames) + " |")
     for row in rows:
         md_lines.append("| " + " | ".join(_fmt_md_cell(row.get(col)) for col in fieldnames) + " |")
@@ -623,6 +986,12 @@ def parse_tegrastats_txt(path: Path | str) -> dict[str, Any]:
         if hit:
             parsed_lines += 1
 
+    if parsed_lines < 1:
+        raise ValueError(
+            f"[CHK-TEGRASTATS-EMPTY] {p.name}: zero parsed tegrastats data lines "
+            f"(comment-only or unrecognized format; raw_lines={len(lines)})"
+        )
+
     return {
         "line_count": len(lines),
         "parsed_lines": parsed_lines,
@@ -691,6 +1060,13 @@ def parse_power_windows_csv(path: Path | str) -> list[dict[str, Any]]:
             raise ValueError(f"{p.name}: missing wall_ms column in {cols}")
         start_col = _find_col(cols, ("start_mono_s",))
         stop_col = _find_col(cols, ("stop_mono_s", "end_mono_s", "mono_s", "timestamp_mono_s"))
+        widx_col = _find_col(cols, ("window_idx",))
+        seq_col = _find_col(cols, ("seq_idx",))
+        pred_col = _find_col(cols, ("pred_range_km",))
+        if pred_col is None:
+            raise ValueError(f"[CHK-PRED-FINITE] {p.name}: missing pred_range_km column in {cols}")
+        if widx_col is None:
+            raise ValueError(f"[CHK-PRED-RECON] {p.name}: missing window_idx column in {cols}")
 
         rows: list[dict[str, Any]] = []
         prev_ts: float | None = None
@@ -698,6 +1074,25 @@ def parse_power_windows_csv(path: Path | str) -> list[dict[str, Any]]:
             wall_ms = parse_strict_float(raw.get(wall_col), f"{p.name}[{idx}].{wall_col}")
             if wall_ms <= 0.0:
                 raise ValueError(f"{p.name}[{idx}]: non-positive wall_ms={wall_ms}")
+            wi = parse_strict_int(raw.get(widx_col), f"{p.name}[{idx}].{widx_col}")
+            if not (0 <= wi < WINDOW_COUNT):
+                raise ValueError(f"[CHK-PRED-RECON] {p.name}[{idx}]: window_idx={wi} out of [0, {WINDOW_COUNT})")
+            seq_val: int | None = None
+            if seq_col is not None:
+                seq_val = parse_strict_int(raw.get(seq_col), f"{p.name}[{idx}].{seq_col}")
+                if seq_val != idx:
+                    raise ValueError(
+                        f"[CHK-PRED-RECON] {p.name}[{idx}]: seq_idx={seq_val} out of order (expected {idx})"
+                    )
+                if wi != seq_val % WINDOW_COUNT:
+                    raise ValueError(
+                        f"[CHK-PRED-RECON] {p.name}[{idx}]: window_idx={wi} != seq_idx % {WINDOW_COUNT} "
+                        f"({seq_val % WINDOW_COUNT})"
+                    )
+            try:
+                pred_km = parse_strict_float(raw.get(pred_col), f"{p.name}[{idx}].{pred_col}")
+            except ValueError as exc:
+                raise ValueError(f"[CHK-PRED-FINITE] {exc}") from exc
             start_s = parse_strict_float(raw.get(start_col), f"{p.name}[{idx}].{start_col}") if start_col else None
             stop_s = parse_strict_float(raw.get(stop_col), f"{p.name}[{idx}].{stop_col}") if stop_col else None
             ref_ts = stop_s if stop_s is not None else start_s
@@ -708,6 +1103,9 @@ def parse_power_windows_csv(path: Path | str) -> list[dict[str, Any]]:
             rows.append(
                 {
                     "row_idx": idx,
+                    "seq_idx": seq_val,
+                    "window_idx": wi,
+                    "pred_range_km": pred_km,
                     "start_mono_s": start_s,
                     "stop_mono_s": stop_s,
                     "wall_ms": wall_ms,
@@ -739,6 +1137,7 @@ def _audit_manifests_and_env(
         "results_manifest_sha256": None,
         "env_summary": {},
         "haiqin_ieee_fp32_references": {},
+        "discrete_references": {},
     }
 
     bm_path = raw_dir / "bundle_manifest.json"
@@ -749,9 +1148,10 @@ def _audit_manifests_and_env(
             bm = load_strict_json(bm_path)
             if not isinstance(bm, dict):
                 raise ValueError("bundle_manifest.json must be a JSON object")
+            _check_formal_execution_env(bm, "bundle_manifest.json", failures)
             bm_sha = sha256_file(bm_path)
             info["bundle_manifest_sha256"] = bm_sha
-            if bm.get("schema") and bm.get("schema") != BATCH_SCHEMA_VERSION:
+            if bm.get("schema") != BATCH_SCHEMA_VERSION:
                 failures.append(
                     f"bundle_manifest.json schema {bm.get('schema')!r} != {BATCH_SCHEMA_VERSION!r}"
                 )
@@ -764,20 +1164,42 @@ def _audit_manifests_and_env(
                     for item in bm["haiqin_ieee_fp32_references"]
                     if isinstance(item, dict) and item.get("config_id")
                 }
+            if isinstance(bm.get("discrete_references"), list):
+                info["discrete_references"] = {
+                    str(item["config_id"]): item
+                    for item in bm["discrete_references"]
+                    if isinstance(item, dict) and item.get("config_id")
+                }
             if isinstance(bm.get("configs"), list) and len(bm["configs"]) != len(plan_rows):
                 failures.append(
                     f"bundle_manifest.json config count {len(bm['configs'])} != {len(plan_rows)}"
                 )
-            if bundle_dir is not None:
-                b_bm = bundle_dir / "bundle_manifest.json"
-                if b_bm.is_file():
-                    b_bm_sha = sha256_file(b_bm)
-                    if b_bm_sha != bm_sha:
-                        failures.append(
-                            f"raw/bundle_manifest.json SHA256 ({bm_sha}) != bundle_dir/bundle_manifest.json ({b_bm_sha})"
-                        )
         except Exception as exc:
             failures.append(f"Invalid bundle_manifest.json: {exc}")
+
+    # Formal audit MUST fail closed without bundle_dir and verify bundle_dir/bundle_manifest.json
+    if bundle_dir is None:
+        failures.append(
+            "[CHK-BUNDLE-DIR-REQUIRED] Formal audit requires --bundle-dir with authoritative "
+            "historical prediction CSVs and discrete reference NPYs (cannot trust Jetson ref_range_km)"
+        )
+    else:
+        b_bm = bundle_dir / "bundle_manifest.json"
+        if not b_bm.is_file():
+            alt_bm = bundle_dir / "manifests" / "bundle_manifest.json"
+            if alt_bm.is_file():
+                b_bm = alt_bm
+        if not b_bm.is_file():
+            failures.append(
+                f"[CHK-BUNDLE-MANIFEST-MISSING] Missing bundle_manifest.json in bundle_dir: {bundle_dir}"
+            )
+        elif info["bundle_manifest_sha256"] is not None:
+            b_bm_sha = sha256_file(b_bm)
+            if b_bm_sha != info["bundle_manifest_sha256"]:
+                failures.append(
+                    f"[CHK-BUNDLE-SHA-MISMATCH] raw/bundle_manifest.json SHA256 "
+                    f"({info['bundle_manifest_sha256']}) != {b_bm.relative_to(bundle_dir)} ({b_bm_sha})"
+                )
 
     env_path = raw_dir / "env_manifest.json"
     if not env_path.is_file():
@@ -801,39 +1223,92 @@ def _audit_manifests_and_env(
         except Exception as exc:
             failures.append(f"Invalid env_manifest.json: {exc}")
 
-    # Verify optional sealed results_manifest.json if present
+    # Verify optional SEALED.json execution environment isolation if present
+    sealed_path = raw_dir / "SEALED.json"
+    if sealed_path.is_file():
+        try:
+            sealed_obj = load_strict_json(sealed_path)
+            if isinstance(sealed_obj, dict):
+                _check_formal_execution_env(sealed_obj, "SEALED.json", failures)
+        except Exception as exc:
+            failures.append(f"[CHK-ENV-ISOLATION] Invalid SEALED.json: {exc}")
+
+    # Mandatory sealed results_manifest.json + results_manifest.sha256 (F01c)
     rm_path = raw_dir / "results_manifest.json"
+    rm_sha_file = raw_dir / "results_manifest.sha256"
+    if not rm_path.is_file():
+        failures.append(
+            f"[CHK-SEAL-MANIFEST-MISSING] Missing mandatory sealed results_manifest.json: {rm_path}"
+        )
+    if not rm_sha_file.is_file():
+        failures.append(
+            f"[CHK-SEAL-MANIFEST-MISSING] Missing mandatory sealed results_manifest.sha256: {rm_sha_file}"
+        )
     if rm_path.is_file():
         try:
             rm = load_strict_json(rm_path)
+            if not isinstance(rm, dict):
+                raise ValueError("results_manifest.json must be a JSON object")
+            _check_formal_execution_env(rm, "results_manifest.json", failures)
             rm_sha = sha256_file(rm_path)
-            info["results_manifest_sealed"] = True
+            info["results_manifest_sealed"] = rm_sha_file.is_file()
             info["results_manifest_sha256"] = rm_sha
-            rm_sha_file = raw_dir / "results_manifest.sha256"
             if rm_sha_file.is_file():
-                recorded = rm_sha_file.read_text(encoding="utf-8").strip().split()[0]
-                if recorded != rm_sha:
+                sha_tokens = rm_sha_file.read_text(encoding="utf-8").strip().split()
+                recorded = sha_tokens[0].lower() if sha_tokens else ""
+                if not _check_is_hex64(recorded) or recorded != rm_sha:
                     failures.append(
-                        f"results_manifest.sha256 ({recorded}) != actual results_manifest.json ({rm_sha})"
+                        f"[CHK-SEAL-MANIFEST-HASH] results_manifest.sha256 ({recorded!r}) != actual results_manifest.json ({rm_sha})"
                     )
             entries = rm.get("files")
-            if not isinstance(entries, list):
-                raise ValueError("results_manifest.json missing 'files' list")
+            if not isinstance(entries, list) or not entries:
+                raise ValueError("results_manifest.json missing non-empty 'files' list")
+            manifest_relpaths: set[str] = set()
+            total_verified_bytes = 0
             for item in entries:
                 rel = validate_safe_relpath(str(item["relpath"]))
+                manifest_relpaths.add(rel)
                 fp = _resolve_within(raw_dir, rel, context="results_manifest")
                 if not fp.is_file() or fp.is_symlink():
-                    failures.append(f"results_manifest missing or symlinked file: {rel}")
+                    failures.append(f"[CHK-SEAL-MANIFEST-FILE] results_manifest missing or symlinked file: {rel}")
                     continue
-                if int(fp.stat().st_size) != int(item["size_bytes"]):
+                fsize = int(fp.stat().st_size)
+                total_verified_bytes += fsize
+                if fsize != int(item["size_bytes"]):
                     failures.append(
-                        f"results_manifest size mismatch for {rel}: {fp.stat().st_size} != {item['size_bytes']}"
+                        f"[CHK-SEAL-MANIFEST-SIZE] results_manifest size mismatch for {rel}: {fsize} != {item['size_bytes']}"
                     )
                     continue
-                if sha256_file(fp) != str(item["sha256"]):
-                    failures.append(f"results_manifest SHA256 mismatch for {rel}")
+                if sha256_file(fp) != str(item["sha256"]).lower():
+                    failures.append(f"[CHK-SEAL-MANIFEST-HASH] results_manifest SHA256 mismatch for {rel}")
+            if "file_count" in rm and int(rm["file_count"]) != len(entries):
+                failures.append(
+                    f"[CHK-SEAL-MANIFEST-COUNT] results_manifest file_count={rm['file_count']} != len(files)={len(entries)}"
+                )
+            if "total_bytes" in rm and int(rm["total_bytes"]) != total_verified_bytes:
+                failures.append(
+                    f"[CHK-SEAL-MANIFEST-SIZE] results_manifest total_bytes={rm['total_bytes']} != verified={total_verified_bytes}"
+                )
+            # Detect unlisted extra files on disk (catches unsigned injected files like F02a)
+            extra_unlisted: list[str] = []
+            for dirpath, _dirnames, filenames in os.walk(raw_dir, followlinks=False):
+                dp = Path(dirpath)
+                for fn in sorted(filenames):
+                    if fn in {".DS_Store"} or fn.startswith("._"):
+                        continue
+                    p = dp / fn
+                    rel_disk = str(p.relative_to(raw_dir))
+                    if rel_disk in SEAL_EXCLUDED_RELPATHS:
+                        continue
+                    if rel_disk not in manifest_relpaths:
+                        extra_unlisted.append(rel_disk)
+            if extra_unlisted:
+                failures.append(
+                    f"[CHK-SEAL-MANIFEST-EXTRA] {len(extra_unlisted)} unlisted files on disk outside results_manifest.json "
+                    f"(first 5: {extra_unlisted[:5]})"
+                )
         except Exception as exc:
-            failures.append(f"Invalid results_manifest.json: {exc}")
+            failures.append(f"[CHK-SEAL-MANIFEST-INVALID] Invalid results_manifest.json: {exc}")
 
     return info
 
@@ -900,6 +1375,10 @@ def _parse_fidelity_prediction_csv(
         w_idx = parse_strict_int(raw["window_idx"], f"{path.name}[{idx}].window_idx")
         if w_idx < 0 or w_idx >= WINDOW_COUNT or w_idx in seen_ids:
             raise ValueError(f"{path.name}[{idx}]: duplicate or out-of-range window_idx={w_idx}")
+        if w_idx != idx:
+            raise ValueError(
+                f"[CHK-FID-WIN-ORDER] {path.name}[{idx}]: window_idx={w_idx} out of strict ascending order (expected {idx})"
+            )
         seen_ids.add(w_idx)
         seg_idx = parse_strict_int(raw["source_segment_idx"], f"{path.name}[{idx}].source_segment_idx")
         center_s = parse_strict_float(raw["window_center_s"], f"{path.name}[{idx}].window_center_s")
@@ -940,7 +1419,6 @@ def _parse_fidelity_prediction_csv(
 
     if seen_ids != set(range(WINDOW_COUNT)):
         raise ValueError(f"{path.name}: window_idx set does not cover 0..{WINDOW_COUNT - 1}")
-    rows.sort(key=lambda r: r["window_idx"])
     return {
         "rows": rows,
         "all_finite": nonfinite_count == 0,
@@ -949,28 +1427,121 @@ def _parse_fidelity_prediction_csv(
     }
 
 
-def _check_tf32_disabled(backend: str, rec: dict[str, Any], context: str) -> str | None:
-    """Verify FP32 / TRT records did not run with TF32 enabled."""
+def _load_trt_build_metas(
+    raw_dir: Path,
+    failures: list[str] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Load raw/fidelity/trt_builds/*/build_meta.json indexed by engine_sha256."""
+    builds_dir = raw_dir / "fidelity" / "trt_builds"
+    by_sha: dict[str, dict[str, Any]] = {}
+    if not builds_dir.is_dir():
+        return by_sha
+    for bm_path in sorted(builds_dir.rglob("build_meta.json")):
+        if bm_path.name.startswith("._"):
+            continue
+        rel_bm = str(bm_path.relative_to(raw_dir))
+        try:
+            bm = load_strict_json(bm_path)
+            if not isinstance(bm, dict):
+                raise ValueError("build_meta.json must be a JSON object")
+            esha = bm.get("engine_sha256")
+            if _check_is_hex64(esha):
+                by_sha[str(esha).lower()] = {
+                    "build_dir": bm_path.parent.name,
+                    "build_meta_path": str(bm_path),
+                    "no_tf32": bm.get("no_tf32"),
+                    "command": bm.get("command"),
+                    "mode": bm.get("mode"),
+                    "exit_code": bm.get("exit_code"),
+                }
+        except Exception as exc:
+            if failures is not None:
+                failures.append(
+                    f"[CHK-TRT-BUILD-META-CORRUPT] {rel_bm}: corrupt or unreadable build_meta.json: {exc}"
+                )
+    return by_sha
+
+
+def _check_tf32_disabled(
+    backend: str,
+    rec: dict[str, Any],
+    context: str,
+    *,
+    trt_builds_by_sha: dict[str, dict[str, Any]] | None = None,
+    require_trt_build_evidence: bool = False,
+) -> str | None:
+    """Strictly verify FP32 / TRT records disabled TF32 (fixes F14b dead code & missing api bypass)."""
     if backend in ("gpu_native_fp32", "gpu_static_fp32"):
         fp32_info = rec.get("fp32_info")
-        if isinstance(fp32_info, dict):
+        if not isinstance(fp32_info, dict) or not fp32_info:
+            return f"[CHK-TF32-PYTORCH] {context}: missing or empty fp32_info on PyTorch GPU record"
+        # Catch allow_tf32=True regardless of whether 'api' key was omitted!
+        if fp32_info.get("matmul_allow_tf32") is True or fp32_info.get("cudnn_allow_tf32") is True:
+            return f"[CHK-TF32-PYTORCH] {context}: TF32 enabled (allow_tf32=True in {fp32_info})"
+        api = fp32_info.get("api")
+        if api == "fp32_precision_ieee":
+            if (
+                fp32_info.get("matmul_fp32_precision") != "ieee"
+                or fp32_info.get("cudnn_fp32_precision") != "ieee"
+            ):
+                return f"[CHK-TF32-PYTORCH] {context}: TF32 not disabled (fp32_precision={fp32_info})"
+        elif api == "allow_tf32_false":
+            if (
+                fp32_info.get("matmul_allow_tf32") is not False
+                or fp32_info.get("cudnn_allow_tf32") is not False
+            ):
+                return f"[CHK-TF32-PYTORCH] {context}: TF32 not disabled (allow_tf32={fp32_info})"
+        else:
+            return f"[CHK-TF32-PYTORCH] {context}: missing or unsupported fp32_info.api={api!r}"
+
+    if backend == "cpu_fp32":
+        fp32_info = rec.get("fp32_info")
+        if isinstance(fp32_info, dict) and fp32_info:
             api = fp32_info.get("api")
-            if api == "fp32_precision_ieee":
-                if fp32_info.get("matmul_fp32_precision") != "ieee" or fp32_info.get("cudnn_fp32_precision") != "ieee":
-                    return f"{context}: TF32 not disabled (fp32_precision={fp32_info})"
-            elif api == "allow_tf32_false":
-                if fp32_info.get("matmul_allow_tf32") is not False or fp32_info.get("cudnn_allow_tf32") is not False:
-                    return f"{context}: TF32 not disabled (allow_tf32={fp32_info})"
+            if api is not None and api != "cpu_fp32":
+                return f"[CHK-TF32-PYTORCH] {context}: unexpected CPU fp32_info.api={api!r}"
+
     if backend in ("trt_fp32", "trt_accel"):
-        if rec.get("no_tf32") is False:
-            return f"{context}: TensorRT no_tf32 is False"
-        cmd = rec.get("command")
-        if isinstance(cmd, list) and "--noTF32" not in cmd:
-            return f"{context}: TensorRT build command missing --noTF32"
+        inline_no_tf32 = rec.get("no_tf32")
+        inline_cmd = rec.get("command")
+        if inline_no_tf32 is False:
+            return f"[CHK-TRT-NOTF32] {context}: TensorRT no_tf32 is False"
+        if isinstance(inline_cmd, list) and "--noTF32" not in inline_cmd:
+            return f"[CHK-TRT-NOTF32] {context}: TensorRT build command missing --noTF32"
+        if require_trt_build_evidence:
+            inline_ok = (
+                inline_no_tf32 is True
+                and isinstance(inline_cmd, list)
+                and "--noTF32" in inline_cmd
+            )
+            eng_sha = str(rec.get("engine_sha256") or "").lower()
+            bm = (trt_builds_by_sha or {}).get(eng_sha) if _check_is_hex64(eng_sha) else None
+            if bm is not None:
+                if bm.get("no_tf32") is not True:
+                    return (
+                        f"[CHK-TRT-NOTF32] {context}: trt_builds/{bm['build_dir']}/build_meta.json "
+                        f"no_tf32={bm.get('no_tf32')!r} != True"
+                    )
+                bm_cmd = bm.get("command")
+                if not isinstance(bm_cmd, list) or "--noTF32" not in bm_cmd:
+                    return (
+                        f"[CHK-TRT-NOTF32] {context}: trt_builds/{bm['build_dir']}/build_meta.json "
+                        f"command missing --noTF32"
+                    )
+            elif not inline_ok:
+                return (
+                    f"[CHK-TRT-NOTF32] {context}: missing TensorRT --noTF32 build evidence "
+                    f"(no matching trt_builds/*/build_meta.json and record lacks no_tf32=True + command with --noTF32)"
+                )
     return None
 
 
-def _audit_frontend_checks(raw_dir: Path, failures: list[str]) -> dict[str, Any]:
+def _audit_frontend_checks(
+    raw_dir: Path,
+    failures: list[str],
+    *,
+    expected_bundle_sha: str | None = None,
+) -> dict[str, Any]:
     fe_path = raw_dir / "fidelity" / "frontend_checks.json"
     summary: dict[str, Any] = {"status": "FAIL", "frontends": {}, "q3_ring_1ulp": None}
     if not fe_path.is_file():
@@ -987,6 +1558,15 @@ def _audit_frontend_checks(raw_dir: Path, failures: list[str]) -> dict[str, Any]
     fe_map = raw.get("frontends") if isinstance(raw.get("frontends"), dict) else raw
     required_frontends = ("q1_scm", "q3_scm", "aca_author", "ld_native", "mtcl_native")
     all_ok = True
+
+    if expected_bundle_sha:
+        fe_bsha = raw.get("bundle_manifest_sha256")
+        if not _check_is_hex64(fe_bsha) or str(fe_bsha).lower() != str(expected_bundle_sha).lower():
+            all_ok = False
+            failures.append(
+                f"[CHK-BUNDLE-SHA-MISMATCH] frontend_checks.json bundle_manifest_sha256 "
+                f"{fe_bsha!r} != {expected_bundle_sha!r}"
+            )
 
     for fk in required_frontends:
         entry = fe_map.get(fk)
@@ -1044,17 +1624,38 @@ def _audit_frontend_checks(raw_dir: Path, failures: list[str]) -> dict[str, Any]
         }
 
     q3_ulp = raw.get("q3_ring_1ulp") or raw.get("q3_ulp_check")
-    if isinstance(q3_ulp, dict):
+    if not isinstance(q3_ulp, dict):
+        all_ok = False
+        failures.append(
+            "[CHK-FRONTEND-Q3-ULP] frontend_checks.json missing mandatory q3_ring_1ulp section"
+        )
+        summary["q3_ring_1ulp"] = {"status": "MISSING"}
+    else:
         try:
             max_ulp = parse_strict_int(q3_ulp.get("max_ulp"), "q3_ring_1ulp.max_ulp")
-            ulp_ok = max_ulp <= 1
+            has_pass_signal = (
+                ("status" in q3_ulp and str(q3_ulp["status"]).strip().upper() == "PASS")
+                or ("passed" in q3_ulp and q3_ulp["passed"] is True)
+            )
+            status_ok = has_pass_signal
+            if "status" in q3_ulp and str(q3_ulp["status"]).strip().upper() != "PASS":
+                status_ok = False
+            if "passed" in q3_ulp and q3_ulp["passed"] is not True:
+                status_ok = False
+            ulp_ok = (0 <= max_ulp <= 1) and status_ok
             if not ulp_ok:
                 all_ok = False
-                failures.append(f"Q3 same-environment ring buffer 1-ULP check failed: max_ulp={max_ulp} > 1")
-            summary["q3_ring_1ulp"] = {"max_ulp": max_ulp, "status": "PASS" if ulp_ok else "FAIL"}
+                failures.append(
+                    f"[CHK-FRONTEND-Q3-ULP] Q3 same-environment ring buffer 1-ULP check failed: "
+                    f"max_ulp={max_ulp}, status={q3_ulp.get('status')!r}, passed={q3_ulp.get('passed')!r}"
+                )
+            summary["q3_ring_1ulp"] = {
+                "max_ulp": max_ulp,
+                "status": "PASS" if ulp_ok else "FAIL",
+            }
         except ValueError as exc:
             all_ok = False
-            failures.append(f"Invalid q3_ring_1ulp entry: {exc}")
+            failures.append(f"[CHK-FRONTEND-Q3-ULP] Invalid q3_ring_1ulp entry: {exc}")
             summary["q3_ring_1ulp"] = {"status": "FAIL", "error": str(exc)}
 
     summary["status"] = "PASS" if all_ok else "FAIL"
@@ -1068,8 +1669,16 @@ def _audit_fidelity(
     plan_by_id: dict[str, dict[str, Any]],
     bundle_info: dict[str, Any],
     failures: list[str],
+    *,
+    author_exceptions: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[tuple[str, str], dict[str, Any]], dict[str, Any], list[dict[str, Any]]]:
-    frontend_summary = _audit_frontend_checks(raw_dir, failures)
+    frontend_summary = _audit_frontend_checks(
+        raw_dir,
+        failures,
+        expected_bundle_sha=bundle_info.get("bundle_manifest_sha256"),
+    )
+    trt_builds_by_sha = _load_trt_build_metas(raw_dir, failures)
+    valid_exceptions = list(author_exceptions or [])
 
     fid_dir = raw_dir / "fidelity"
     rec_dir = fid_dir / "records"
@@ -1092,11 +1701,16 @@ def _audit_fidelity(
         raise RuntimeError(f"Internal error: expected 116 formal fidelity keys, built {len(expected_formal_keys)}")
     expected_formal_set = set(expected_formal_keys)
 
-    # Discover all formal record JSONs on disk, catching duplicates and unknown keys
+    # Discover all formal record JSONs on disk, catching duplicates, hidden dot files, and unknown keys
     discovered_files: dict[tuple[str, str], list[tuple[str, Path]]] = defaultdict(list)
     if rec_dir.is_dir():
-        for p in sorted(rec_dir.glob("*.json")):
+        for p in sorted(rec_dir.iterdir()):
+            if not p.is_file() or p.name.startswith("._") or p.name == ".DS_Store":
+                continue
             if p.name.startswith("."):
+                failures.append(f"[CHK-DUP-ATTEMPT] Hidden dot-prefixed file in fidelity/records: {p.name}")
+                continue
+            if p.suffix != ".json":
                 continue
             stem = p.stem
             if "__" not in stem:
@@ -1117,47 +1731,61 @@ def _audit_fidelity(
     for key, flist in sorted(discovered_files.items()):
         if len(flist) > 1:
             failures.append(
-                f"Duplicate fidelity records for {key}: {[p.name for _, p in flist]}"
+                f"[CHK-DUP-ATTEMPT] Duplicate fidelity records for {key}: {[p.name for _, p in flist]}"
             )
         if key not in expected_formal_set:
             failures.append(f"Unexpected extra formal fidelity key {key}: {[p.name for _, p in flist]}")
 
-    # Check fidelity_index.json if present (must match bundle_manifest_sha256 if recorded)
+    # Check fidelity_index.json if present (must match bundle_manifest_sha256 when known; fail closed on omission!)
     fidx_path = fid_dir / "fidelity_index.json"
     if fidx_path.is_file():
         try:
             fidx = load_strict_json(fidx_path)
             b_sha = bundle_info.get("bundle_manifest_sha256")
-            if b_sha and fidx.get("bundle_manifest_sha256") and fidx["bundle_manifest_sha256"] != b_sha:
-                failures.append(
-                    f"fidelity_index.json bundle_manifest_sha256 mismatch: {fidx['bundle_manifest_sha256']} != {b_sha}"
-                )
+            if b_sha:
+                fidx_bsha = fidx.get("bundle_manifest_sha256")
+                if not _check_is_hex64(fidx_bsha) or str(fidx_bsha).lower() != str(b_sha).lower():
+                    failures.append(
+                        f"[CHK-BUNDLE-SHA-MISMATCH] fidelity_index.json bundle_manifest_sha256 "
+                        f"mismatch: {fidx_bsha!r} != {b_sha!r}"
+                    )
         except Exception as exc:
             failures.append(f"Invalid fidelity_index.json: {exc}")
 
-    # Load historical prediction CSVs once if bundle_dir is available
+    # Load ALL authoritative historical prediction CSVs (F04e/F05b: NEVER silently skip missing or bundle_dir=None!)
     hist_preds_by_cid: dict[str, list[dict[str, Any]]] = {}
-    if bundle_dir is not None:
+    if bundle_dir is None:
+        if not any("[CHK-BUNDLE-DIR-REQUIRED]" in f for f in failures):
+            failures.append(
+                "[CHK-BUNDLE-DIR-REQUIRED] Formal fidelity audit requires --bundle-dir with authoritative "
+                "historical prediction CSVs and discrete reference NPYs (cannot trust Jetson ref_range_km)"
+            )
+    else:
         for row in plan_rows:
             cid = row["config_id"]
             hpath = bundle_dir / row["prediction_relpath"]
-            if hpath.is_file():
-                actual_sha = sha256_file(hpath)
-                if actual_sha != row["prediction_sha256"]:
-                    failures.append(
-                        f"{cid}: bundle historical prediction CSV SHA256 mismatch "
-                        f"({actual_sha} != {row['prediction_sha256']})"
-                    )
-                else:
-                    try:
-                        hist_preds_by_cid[cid] = _read_historical_prediction_csv(hpath)
-                    except Exception as exc:
-                        failures.append(f"{cid}: failed reading bundle historical CSV: {exc}")
+            if not hpath.is_file() or hpath.is_symlink():
+                failures.append(
+                    f"[CHK-BUNDLE-HIST-MISSING] {cid}: missing authoritative historical prediction CSV "
+                    f"in bundle_dir: {row['prediction_relpath']}"
+                )
+                continue
+            actual_sha = sha256_file(hpath)
+            if actual_sha != row["prediction_sha256"]:
+                failures.append(
+                    f"[CHK-BUNDLE-HIST-SHA] {cid}: bundle historical prediction CSV SHA256 mismatch "
+                    f"({actual_sha} != {row['prediction_sha256']})"
+                )
+            else:
+                try:
+                    hist_preds_by_cid[cid] = _read_historical_prediction_csv(hpath)
+                except Exception as exc:
+                    failures.append(f"{cid}: failed reading bundle historical CSV: {exc}")
 
-    # Load verified haiqin strict IEEE FP32 reference CSVs if declared in bundle_manifest.json
+    # Load verified haiqin strict IEEE FP32 reference CSVs as SUPPLEMENTARY reference ONLY (NO auto-waiver! F05c)
     ieee_refs_meta: dict[str, dict[str, Any]] = bundle_info.get("haiqin_ieee_fp32_references") or {}
     ieee_preds_by_cid: dict[str, list[dict[str, Any]]] = {}
-    verified_tf32_gap_cids: set[str] = set()
+    ieee_sha_by_cid: dict[str, str] = {}
     for cid, irec in sorted(ieee_refs_meta.items()):
         rel = irec.get("csv_relpath")
         expected_sha = irec.get("csv_sha256")
@@ -1171,28 +1799,59 @@ def _audit_fidelity(
                     break
             if found_p is not None:
                 actual_sha = sha256_file(found_p)
-                if expected_sha and actual_sha != str(expected_sha):
+                if expected_sha and actual_sha != str(expected_sha).lower():
                     failures.append(
                         f"{cid}: haiqin IEEE FP32 ref CSV SHA256 mismatch ({actual_sha} != {expected_sha})"
                     )
                 else:
                     try:
                         ieee_preds_by_cid[cid] = _read_historical_prediction_csv(found_p)
+                        ieee_sha_by_cid[cid] = actual_sha
                     except Exception as exc:
                         failures.append(f"{cid}: failed reading haiqin IEEE FP32 ref CSV: {exc}")
-        repro = irec.get("tf32_repro_check")
-        if (
-            irec.get("historical_tf32_provenance_gap") is True
-            and isinstance(repro, dict)
-            and repro.get("verified_tf32_origin") is True
-        ):
+
+    # Load optional discrete range grids ({cid}_grid.json) from bundle_dir or raw_dir
+    discrete_refs_meta: dict[str, dict[str, Any]] = bundle_info.get("discrete_references") or {}
+    discrete_grids_by_cid: dict[str, list[float]] = {}
+    for row in plan_rows:
+        if not row["discrete"]:
+            continue
+        cid = row["config_id"]
+        dmeta = discrete_refs_meta.get(cid) or {}
+        grid_rel = dmeta.get("grid_relpath") or f"supplementary/discrete_refs/{cid}_grid.json"
+        expected_gsha = dmeta.get("grid_sha256")
+        cand_bases = [b for b in (bundle_dir, raw_dir) if b is not None]
+        found_gp: Path | None = None
+        for base in cand_bases:
             try:
-                r_dmae = parse_strict_float(repro.get("abs_delta_mae_m"), f"{cid}.tf32_repro.abs_delta_mae_m")
-                r_max = parse_strict_float(repro.get("max_abs_diff_m"), f"{cid}.tf32_repro.max_abs_diff_m")
-                if r_dmae <= 0.005 and r_max <= 0.005:
-                    verified_tf32_gap_cids.add(cid)
+                gp = _resolve_within(base, validate_safe_relpath(str(grid_rel)), context=f"discrete_grid:{cid}")
             except ValueError:
-                pass
+                continue
+            if gp.is_file():
+                found_gp = gp
+                break
+        if found_gp is not None:
+            actual_gsha = sha256_file(found_gp)
+            if expected_gsha and actual_gsha != str(expected_gsha).lower():
+                failures.append(
+                    f"[CHK-FID-DISC-GRID-ARGMAX] {cid}: discrete grid JSON SHA256 mismatch "
+                    f"({actual_gsha} != {expected_gsha})"
+                )
+            else:
+                try:
+                    gobj = load_strict_json(found_gp)
+                    rgrid = gobj.get("range_grid_km") if isinstance(gobj, dict) else None
+                    if not isinstance(rgrid, list) or len(rgrid) < 2:
+                        raise ValueError("missing or invalid range_grid_km list")
+                    discrete_grids_by_cid[cid] = [
+                        parse_strict_float(v, f"{cid}_grid.range_grid_km[{i}]") for i, v in enumerate(rgrid)
+                    ]
+                except Exception as exc:
+                    failures.append(f"[CHK-FID-DISC-GRID-ARGMAX] {cid}: invalid discrete grid JSON: {exc}")
+        elif bundle_dir is not None and dmeta.get("grid_relpath"):
+            failures.append(
+                f"[CHK-FID-DISC-GRID-ARGMAX] {cid}: missing discrete grid JSON declared in bundle_manifest: {grid_rel}"
+            )
 
     def _compute_metrics_vs_ieee_ref(
         pred_rows: list[dict[str, Any]],
@@ -1261,6 +1920,12 @@ def _audit_fidelity(
 
             if authoritative_ref_rows is not None:
                 ar = authoritative_ref_rows[idx]
+                if pr["source_segment_idx"] != ar["source_segment_idx"]:
+                    row_errors.append(
+                        f"[CHK-FID-SEG-IDX] {context}[{idx}]: source_segment_idx={pr['source_segment_idx']} "
+                        f"disagrees with authoritative reference {ar['source_segment_idx']}"
+                    )
+                    break
                 if abs(ar["true_range_km"] - true_km) > 1.0e-5:
                     row_errors.append(
                         f"{context}[{idx}]: true_range_km={true_km} disagrees with reference {ar['true_range_km']}"
@@ -1338,6 +2003,7 @@ def _audit_fidelity(
     formal_by_key: dict[tuple[str, str], dict[str, Any]] = {}
     gpu_native_rows_by_cid: dict[str, list[dict[str, Any]]] = {}
     gpu_native_raw_be_by_cid: dict[str, str] = {}
+    trt_engine_sha_to_keys: dict[str, list[tuple[str, str]]] = defaultdict(list)
 
     for cid, canon_be in expected_formal_keys:
         prow = plan_by_id[cid]
@@ -1372,6 +2038,8 @@ def _audit_fidelity(
                 "max_abs_diff_m": None,
                 "max_score_abs_diff": None,
                 "score_argmax_flip_count": None,
+                "range_argmax_flip_count": None,
+                "min_top1_top2_margin": None,
                 "bin_flip_count": None,
                 "max_jump_m": None,
                 "fallback_used": None,
@@ -1385,10 +2053,14 @@ def _audit_fidelity(
                 "max_abs_diff_vs_ieee_m": None,
                 "status_vs_historical_csv": None,
                 "status_vs_haiqin_ieee_fp32": None,
-                "historical_tf32_provenance_gap": int(cid in verified_tf32_gap_cids),
-                "gate_basis": None,
+                "historical_tf32_provenance_gap": 0,
+                "gate_basis": "jetson_gpu_native_fp32" if is_trt_accel else "historical_csv",
+                "r2_scope_status": "MISSING" if not flist else "FAIL",
+                "author_exception_id": None,
                 "status": "MISSING" if not flist else "FAIL",
                 "fail_reason": reason,
+                "_engineering_failed": True,
+                "_pred_range_km": None,
             }
             formal_rows.append(out_row)
             formal_by_key[(cid, canon_be)] = out_row
@@ -1406,15 +2078,38 @@ def _audit_fidelity(
             rec = {}
             row_errors.append(f"invalid record JSON: {exc}")
 
-        # Verify bundle_manifest_sha256 and identity inside record JSON
-        b_sha = bundle_info.get("bundle_manifest_sha256")
-        if b_sha and rec.get("bundle_manifest_sha256") and rec["bundle_manifest_sha256"] != b_sha:
-            row_errors.append("bundle_manifest_sha256 mismatch")
-        if rec.get("config_id") and rec["config_id"] != cid:
-            row_errors.append(f"record config_id={rec['config_id']!r} != {cid!r}")
+        if rec:
+            _check_formal_execution_env(rec, ctx_str, row_errors)
 
-        # Check TF32 disabled
-        tf32_err = _check_tf32_disabled(canon_be, rec, ctx_str)
+        # Verify bundle_manifest_sha256 and identity inside record JSON (fail closed on omission!)
+        b_sha = bundle_info.get("bundle_manifest_sha256")
+        if b_sha:
+            rec_bsha = rec.get("bundle_manifest_sha256")
+            if not _check_is_hex64(rec_bsha) or str(rec_bsha).lower() != str(b_sha).lower():
+                row_errors.append(
+                    f"[CHK-BUNDLE-SHA-MISMATCH] bundle_manifest_sha256 mismatch ({rec_bsha!r} != {b_sha!r})"
+                )
+        if rec.get("config_id") != cid:
+            row_errors.append(f"record config_id={rec.get('config_id')!r} != {cid!r}")
+
+        # Verify TRT engine_sha256 non-null & valid 64-hex (F06c, F06d)
+        eng_sha_val = rec.get("engine_sha256")
+        if canon_be in ("trt_fp32", "trt_accel"):
+            if not _check_is_hex64(eng_sha_val):
+                row_errors.append(
+                    f"[CHK-TRT-ENGINE-SHA-MISSING] missing or invalid engine_sha256={eng_sha_val!r}"
+                )
+            else:
+                trt_engine_sha_to_keys[str(eng_sha_val).lower()].append((cid, canon_be))
+
+        # Check TF32 disabled (strict PyTorch + real TRT build_meta.json --noTF32 check, F14b)
+        tf32_err = _check_tf32_disabled(
+            canon_be,
+            rec,
+            ctx_str,
+            trt_builds_by_sha=trt_builds_by_sha,
+            require_trt_build_evidence=True,
+        )
         if tf32_err:
             row_errors.append(tf32_err)
 
@@ -1443,6 +2138,7 @@ def _audit_fidelity(
             "max_jump_m": None,
         }
         num_windows = 0
+        parsed_rows: list[dict[str, Any]] | None = None
         ieee_metrics: dict[str, Any] = {
             "ieee_ref_mae_m": None,
             "abs_delta_mae_vs_ieee_m": None,
@@ -1451,31 +2147,47 @@ def _audit_fidelity(
         }
         try:
             parsed_csv = _parse_fidelity_prediction_csv(pcsv_path, allow_nonfinite=False)
-            num_windows = len(parsed_csv["rows"])
-            if rec.get("pred_csv_sha256") and parsed_csv["sha256"] != rec["pred_csv_sha256"]:
+            parsed_rows = parsed_csv["rows"]
+            num_windows = len(parsed_rows)
+            rec_pred_sha = rec.get("pred_csv_sha256")
+            if not _check_is_hex64(rec_pred_sha):
                 row_errors.append(
-                    f"pred_csv_sha256 mismatch ({parsed_csv['sha256']} != {rec['pred_csv_sha256']})"
+                    f"[CHK-FID-PRED-SHA-MISSING] missing or invalid pred_csv_sha256={rec_pred_sha!r}"
+                )
+            elif parsed_csv["sha256"] != str(rec_pred_sha).lower():
+                row_errors.append(
+                    f"pred_csv_sha256 mismatch ({parsed_csv['sha256']} != {rec_pred_sha})"
                 )
             if canon_be == "gpu_native_fp32":
-                gpu_native_rows_by_cid[cid] = parsed_csv["rows"]
+                gpu_native_rows_by_cid[cid] = parsed_rows
 
-            auth_ref = (
-                gpu_native_rows_by_cid.get(cid)
-                if is_trt_accel
-                else hist_preds_by_cid.get(cid)
-            )
-            if is_trt_accel and auth_ref is None:
-                row_errors.append("missing valid Jetson gpu_native_fp32 reference predictions for trt_accel")
+            if is_trt_accel:
+                auth_ref = gpu_native_rows_by_cid.get(cid)
+                if auth_ref is None:
+                    row_errors.append("missing valid Jetson gpu_native_fp32 reference predictions for trt_accel")
+            else:
+                auth_ref = hist_preds_by_cid.get(cid)
+                if auth_ref is None:
+                    if bundle_dir is None:
+                        row_errors.append(
+                            f"[CHK-BUNDLE-HIST-MISSING] missing authoritative historical reference CSV for {cid} "
+                            "(bundle_dir is None; formal FP32 cannot trust Jetson ref_range_km)"
+                        )
+                    else:
+                        row_errors.append(
+                            f"[CHK-BUNDLE-HIST-MISSING] missing authoritative historical reference CSV for {cid}"
+                        )
+
             metrics = _compute_metrics_from_rows(
-                parsed_csv["rows"],
+                parsed_rows,
                 discrete=is_discrete,
                 authoritative_ref_rows=auth_ref,
                 context=ctx_str,
                 row_errors=row_errors,
             )
-            if not is_trt_accel and cid in ieee_preds_by_cid and len(parsed_csv["rows"]) == WINDOW_COUNT:
+            if not is_trt_accel and cid in ieee_preds_by_cid and len(parsed_rows) == WINDOW_COUNT:
                 ieee_metrics = _compute_metrics_vs_ieee_ref(
-                    parsed_csv["rows"],
+                    parsed_rows,
                     ieee_preds_by_cid[cid],
                     ctx_str,
                     row_errors,
@@ -1483,9 +2195,11 @@ def _audit_fidelity(
         except Exception as exc:
             row_errors.append(f"predictions CSV error: {exc}")
 
-        # Discrete score NPY v1.0 <f4 verification
+        # Discrete score NPY v1.0 <f4 verification + CSV-vs-NPY argmax & grid reconstruction (F04f)
         max_score_abs_diff: float | None = None
         score_argmax_flip_count: int | None = None
+        range_argmax_flip_count: int | None = None
+        min_top1_top2_margin: float | None = None
         if is_discrete:
             score_path = score_dir / f"{cid}__{raw_be}.npy"
             ref_score_path = _resolve_discrete_ref_npy(
@@ -1495,9 +2209,15 @@ def _audit_fidelity(
             try:
                 if not score_path.is_file():
                     raise FileNotFoundError(f"missing discrete score NPY: {score_path.name}")
-                if rec.get("score_npy_sha256") and sha256_file(score_path) != rec["score_npy_sha256"]:
+                rec_score_sha = rec.get("score_npy_sha256")
+                if not _check_is_hex64(rec_score_sha):
                     raise ValueError(
-                        f"score_npy_sha256 mismatch ({sha256_file(score_path)} != {rec['score_npy_sha256']})"
+                        f"[CHK-FID-SCORE-SHA-MISSING] missing or invalid score_npy_sha256={rec_score_sha!r}"
+                    )
+                actual_score_sha = sha256_file(score_path)
+                if actual_score_sha != str(rec_score_sha).lower():
+                    raise ValueError(
+                        f"score_npy_sha256 mismatch ({actual_score_sha} != {rec_score_sha})"
                     )
                 cmp_res = compare_npy_v1_f32_files(
                     score_path,
@@ -1509,30 +2229,99 @@ def _audit_fidelity(
                     raise ValueError(f"unexpected discrete logits shape {cmp_res['shape']}")
                 max_score_abs_diff = cmp_res["max_abs_diff"]
                 score_argmax_flip_count = cmp_res["argmax_flip_count"]
+                range_argmax_flip_count = cmp_res["range_argmax_flip_count"]
+                min_top1_top2_margin = cmp_res["min_top1_top2_margin"]
+
+                # Reconstruct discrete predictions & verify CSV matches NPY argmax and range grid!
+                if parsed_rows is not None and len(parsed_rows) == WINDOW_COUNT:
+                    got_ridx = cmp_res["got_range_idx"]
+                    ref_ridx = cmp_res["ref_range_idx"]
+                    n_range = int(cmp_res["shape"][-1])
+                    rgrid = discrete_grids_by_cid.get(cid)
+                    if rgrid is not None:
+                        if len(rgrid) != n_range:
+                            row_errors.append(
+                                f"[CHK-FID-DISC-GRID-ARGMAX] range_grid_km len {len(rgrid)} != NPY range axis {n_range}"
+                            )
+                        else:
+                            recon_jumps_m: list[float] = []
+                            for wi, pr in enumerate(parsed_rows):
+                                p_km = pr["pred_range_km"]
+                                recon_km = rgrid[got_ridx[wi]]
+                                min_grid_dist = min(abs(p_km - g) for g in rgrid)
+                                if min_grid_dist > DISCRETE_GRID_TOL_KM:
+                                    row_errors.append(
+                                        f"[CHK-FID-DISC-GRID-ARGMAX] window {wi}: CSV pred_range_km={p_km:.6f} "
+                                        f"is off-grid (nearest grid dist={min_grid_dist * 1000.0:.3f}m > 0.1m)"
+                                    )
+                                    break
+                                if abs(p_km - recon_km) > DISCRETE_GRID_TOL_KM:
+                                    row_errors.append(
+                                        f"[CHK-FID-DISC-GRID-ARGMAX] window {wi}: CSV pred_range_km={p_km:.6f} "
+                                        f"disagrees with NPY argmax grid[{got_ridx[wi]}]={recon_km:.6f} "
+                                        f"(diff={abs(p_km - recon_km) * 1000.0:.3f}m > 0.1m)"
+                                    )
+                                    break
+                                if got_ridx[wi] != ref_ridx[wi]:
+                                    recon_jumps_m.append(abs(recon_km - rgrid[ref_ridx[wi]]) * 1000.0)
+                            if recon_jumps_m:
+                                metrics["max_jump_m"] = max(recon_jumps_m)
+
+                    # Always enforce CSV vs NPY argmax consistency even when grid JSON is absent!
+                    bin_to_pred: dict[int, float] = {}
+                    for wi, pr in enumerate(parsed_rows):
+                        p_km = pr["pred_range_km"]
+                        r_km = pr["ref_range_km"]
+                        g_bin = got_ridx[wi]
+                        r_bin = ref_ridx[wi]
+                        if g_bin == r_bin and abs(p_km - r_km) > DISCRETE_GRID_TOL_KM:
+                            row_errors.append(
+                                f"[CHK-FID-DISC-GRID-ARGMAX] window {wi}: NPY argmax matches reference "
+                                f"(bin={g_bin}) but CSV pred_range_km={p_km:.6f} disagrees with "
+                                f"ref_range_km={r_km:.6f} (diff={abs(p_km - r_km) * 1000.0:.3f}m > 0.1m)"
+                            )
+                            break
+                        if g_bin in bin_to_pred:
+                            if abs(p_km - bin_to_pred[g_bin]) > DISCRETE_GRID_TOL_KM:
+                                row_errors.append(
+                                    f"[CHK-FID-DISC-GRID-ARGMAX] window {wi}: inconsistent CSV pred_range_km={p_km:.6f} "
+                                    f"for identical argmax bin={g_bin} (earlier {bin_to_pred[g_bin]:.6f})"
+                                )
+                                break
+                        else:
+                            bin_to_pred[g_bin] = p_km
             except Exception as exc:
                 row_errors.append(f"discrete NPY score error: {exc}")
 
-        # Threshold evaluation (independently recomputed; ignore raw JSON status!)
-        is_verified_tf32_gap = cid in verified_tf32_gap_cids
+        # Track whether any engineering/structural error occurred before scientific thresholds
+        engineering_failed = bool(row_errors)
+
+        # Threshold evaluation (independently recomputed; NO auto-waiver! F05c)
         status_vs_hist: str | None = None
         status_vs_ieee: str | None = None
         gate_basis = "jetson_gpu_native_fp32" if is_trt_accel else "historical_csv"
+        threshold_errors: list[str] = []
+        r2_scope_status: str = "FAIL"
+        applied_exception_id: str | None = None
 
         if not row_errors:
             abs_dmae = metrics["abs_delta_mae_m"]
             max_wdiff = metrics["max_abs_diff_m"]
             if abs_dmae is None or max_wdiff is None:
                 row_errors.append("missing recomputed fidelity metrics")
+                engineering_failed = True
             elif is_trt_accel:
                 if abs_dmae > FIDELITY_THRESHOLDS["trt_accel_delta_mae_m"]:
-                    row_errors.append(
-                        f"trt_accel abs_delta_mae_m={abs_dmae:.4f} > {FIDELITY_THRESHOLDS['trt_accel_delta_mae_m']}"
+                    threshold_errors.append(
+                        f"[CHK-FID-ACCEL-FAIL] trt_accel abs_delta_mae_m={abs_dmae:.4f} > "
+                        f"{FIDELITY_THRESHOLDS['trt_accel_delta_mae_m']}"
                     )
             elif is_discrete:
                 hist_errs: list[str] = []
                 if abs_dmae > FIDELITY_THRESHOLDS["fp32_delta_mae_m"]:
                     hist_errs.append(
-                        f"discrete FP32 abs_delta_mae_m={abs_dmae:.4f} > {FIDELITY_THRESHOLDS['fp32_delta_mae_m']}"
+                        f"[CHK-FID-HIST-FAIL] discrete FP32 abs_delta_mae_m={abs_dmae:.4f} > "
+                        f"{FIDELITY_THRESHOLDS['fp32_delta_mae_m']}"
                     )
                 score_ok = (
                     max_score_abs_diff is not None
@@ -1540,7 +2329,8 @@ def _audit_fidelity(
                 )
                 if not score_ok:
                     hist_errs.append(
-                        f"discrete FP32 max_score_abs_diff={max_score_abs_diff} > {FIDELITY_THRESHOLDS['fp32_discrete_score_max_abs']:.1e}"
+                        f"[CHK-FID-HIST-FAIL] discrete FP32 max_score_abs_diff={max_score_abs_diff} > "
+                        f"{FIDELITY_THRESHOLDS['fp32_discrete_score_max_abs']:.1e}"
                     )
                 status_vs_hist = "PASS" if not hist_errs else "FAIL"
                 if ieee_metrics["abs_delta_mae_vs_ieee_m"] is not None:
@@ -1550,47 +2340,87 @@ def _audit_fidelity(
                     )
                     status_vs_ieee = "PASS" if ieee_ok else "FAIL"
                 if hist_errs:
-                    if is_verified_tf32_gap and status_vs_ieee == "PASS" and score_ok:
-                        gate_basis = "haiqin_ieee_fp32_dual_ref"
-                    else:
-                        row_errors.extend(hist_errs)
+                    threshold_errors.extend(hist_errs)
             else:
                 hist_errs = []
                 if abs_dmae > FIDELITY_THRESHOLDS["fp32_delta_mae_m"]:
                     hist_errs.append(
-                        f"continuous FP32 abs_delta_mae_m={abs_dmae:.4f} > {FIDELITY_THRESHOLDS['fp32_delta_mae_m']}"
+                        f"[CHK-FID-HIST-FAIL] continuous FP32 abs_delta_mae_m={abs_dmae:.4f} > "
+                        f"{FIDELITY_THRESHOLDS['fp32_delta_mae_m']}"
                     )
                 if max_wdiff > FIDELITY_THRESHOLDS["fp32_continuous_max_win_m"]:
                     hist_errs.append(
-                        f"continuous FP32 max_abs_diff_m={max_wdiff:.4f} > {FIDELITY_THRESHOLDS['fp32_continuous_max_win_m']}"
+                        f"[CHK-FID-HIST-FAIL] continuous FP32 max_abs_diff_m={max_wdiff:.4f} > "
+                        f"{FIDELITY_THRESHOLDS['fp32_continuous_max_win_m']}"
                     )
                 status_vs_hist = "PASS" if not hist_errs else "FAIL"
                 ieee_errs: list[str] = []
-                if ieee_metrics["abs_delta_mae_vs_ieee_m"] is not None and ieee_metrics["max_abs_diff_vs_ieee_m"] is not None:
+                if (
+                    ieee_metrics["abs_delta_mae_vs_ieee_m"] is not None
+                    and ieee_metrics["max_abs_diff_vs_ieee_m"] is not None
+                ):
                     if ieee_metrics["abs_delta_mae_vs_ieee_m"] > FIDELITY_THRESHOLDS["fp32_delta_mae_m"]:
                         ieee_errs.append(
-                            f"vs_haiqin_ieee abs_delta_mae_m={ieee_metrics['abs_delta_mae_vs_ieee_m']:.4f} > {FIDELITY_THRESHOLDS['fp32_delta_mae_m']}"
+                            f"vs_haiqin_ieee abs_delta_mae_m={ieee_metrics['abs_delta_mae_vs_ieee_m']:.4f} > "
+                            f"{FIDELITY_THRESHOLDS['fp32_delta_mae_m']}"
                         )
                     if ieee_metrics["max_abs_diff_vs_ieee_m"] > FIDELITY_THRESHOLDS["fp32_continuous_max_win_m"]:
                         ieee_errs.append(
-                            f"vs_haiqin_ieee max_abs_diff_m={ieee_metrics['max_abs_diff_vs_ieee_m']:.4f} > {FIDELITY_THRESHOLDS['fp32_continuous_max_win_m']}"
+                            f"vs_haiqin_ieee max_abs_diff_m={ieee_metrics['max_abs_diff_vs_ieee_m']:.4f} > "
+                            f"{FIDELITY_THRESHOLDS['fp32_continuous_max_win_m']}"
                         )
                     status_vs_ieee = "PASS" if not ieee_errs else "FAIL"
                 if hist_errs:
-                    if is_verified_tf32_gap and status_vs_ieee == "PASS":
-                        gate_basis = "haiqin_ieee_fp32_dual_ref"
-                    else:
-                        row_errors.extend(hist_errs)
-                        if is_verified_tf32_gap and ieee_errs:
-                            row_errors.extend(ieee_errs)
+                    threshold_errors.extend(hist_errs)
 
-        passed = not row_errors
-        if not passed:
-            failures.append(f"{ctx_str}: {'; '.join(row_errors)}")
+        all_row_errors = row_errors + threshold_errors
+        passed_strict = not all_row_errors
+
+        # Evaluate explicit manual AuthorException ONLY for r2_scope_status (NEVER overrides strict status!)
+        if passed_strict:
+            r2_scope_status = "PASS"
+        elif (
+            not engineering_failed
+            and not is_trt_accel
+            and status_vs_hist == "FAIL"
+            and status_vs_ieee == "PASS"
+            and valid_exceptions
+        ):
+            for exc in valid_exceptions:
+                if cid in exc["asset_ids"] and canon_be in exc["backends"]:
+                    used_ieee_sha = ieee_sha_by_cid.get(cid)
+                    if used_ieee_sha != exc["reference_sha256"]:
+                        failures.append(
+                            f"[CHK-AUTHOR-EXCEPTION] {ctx_str}: exception {exc['exception_id']!r} "
+                            f"reference_sha256={exc['reference_sha256']} != used IEEE CSV {used_ieee_sha}"
+                        )
+                        break
+                    orig_fail = exc["original_failure"]
+                    orig_match = True
+                    if isinstance(orig_fail, dict):
+                        for mk, mv in orig_fail.items():
+                            measured = metrics.get(mk)
+                            if measured is None or abs(float(mv) - float(measured)) > 1.0e-4 * max(1.0, abs(float(measured))):
+                                failures.append(
+                                    f"[CHK-AUTHOR-EXCEPTION] {ctx_str}: exception {exc['exception_id']!r} "
+                                    f"original_failure[{mk!r}]={mv} != measured {measured}"
+                                )
+                                orig_match = False
+                                break
+                    if orig_match:
+                        r2_scope_status = "PASS_UNDER_EXCEPTION"
+                        applied_exception_id = exc["exception_id"]
+                    break
+
+        if not passed_strict:
+            failures.append(f"{ctx_str}: {'; '.join(all_row_errors)}")
 
         protected_layers = rec.get("protected_fp32_layers")
         protected_count = len(protected_layers) if isinstance(protected_layers, list) else (0 if is_trt_accel else None)
         precision_actual = rec.get("precision_actual") or ("fp32_no_tf32" if not is_trt_accel else "unknown")
+        hist_tf32_flag = int(
+            bool((ieee_refs_meta.get(cid) or {}).get("historical_tf32_provenance_gap") is True)
+        )
 
         out_row = {
             "config_id": cid,
@@ -1614,6 +2444,8 @@ def _audit_fidelity(
             "max_abs_diff_m": metrics["max_abs_diff_m"],
             "max_score_abs_diff": max_score_abs_diff,
             "score_argmax_flip_count": score_argmax_flip_count,
+            "range_argmax_flip_count": range_argmax_flip_count,
+            "min_top1_top2_margin": min_top1_top2_margin,
             "bin_flip_count": metrics["bin_flip_count"],
             "max_jump_m": metrics["max_jump_m"],
             "fallback_used": int(bool(rec.get("fallback_used"))) if is_trt_accel else None,
@@ -1627,13 +2459,50 @@ def _audit_fidelity(
             "max_abs_diff_vs_ieee_m": ieee_metrics["max_abs_diff_vs_ieee_m"],
             "status_vs_historical_csv": status_vs_hist,
             "status_vs_haiqin_ieee_fp32": status_vs_ieee,
-            "historical_tf32_provenance_gap": int(is_verified_tf32_gap),
+            "historical_tf32_provenance_gap": hist_tf32_flag,
             "gate_basis": gate_basis,
-            "status": "PASS" if passed else "FAIL",
-            "fail_reason": "; ".join(row_errors) if row_errors else "",
+            "r2_scope_status": r2_scope_status,
+            "author_exception_id": applied_exception_id,
+            "status": "PASS" if passed_strict else "FAIL",
+            "fail_reason": "; ".join(all_row_errors) if all_row_errors else "",
+            "_engineering_failed": engineering_failed,
+            "_pred_range_km": (
+                [float(r["pred_range_km"]) for r in parsed_rows]
+                if (parsed_rows is not None and len(parsed_rows) == WINDOW_COUNT)
+                else None
+            ),
         }
         formal_rows.append(out_row)
         formal_by_key[(cid, canon_be)] = out_row
+
+    # Cross-config / cross-path TRT engine_sha256 uniqueness check (F06d)
+    for esha, key_list in sorted(trt_engine_sha_to_keys.items()):
+        if len(key_list) > 1:
+            distinct_cids = {c for c, _ in key_list}
+            allow_same_cid_fp32_fallback = False
+            if len(distinct_cids) == 1 and len(key_list) == 2:
+                bes = {b for _, b in key_list}
+                if bes == {"trt_fp32", "trt_accel"}:
+                    cid_only = next(iter(distinct_cids))
+                    acc_row = formal_by_key.get((cid_only, "trt_accel"))
+                    if (
+                        acc_row is not None
+                        and acc_row.get("fallback_used") == 1
+                        and str(acc_row.get("precision_actual", "")).lower() in {"fp32_fallback", "fp32_no_tf32"}
+                    ):
+                        allow_same_cid_fp32_fallback = True
+            if not allow_same_cid_fp32_fallback:
+                msg = f"[CHK-TRT-ENGINE-SHARED] engine_sha256={esha} shared across multiple TRT paths: {key_list}"
+                failures.append(msg)
+                for k in key_list:
+                    row_ref = formal_by_key.get(k)
+                    if row_ref is not None:
+                        row_ref["status"] = "FAIL"
+                        row_ref["r2_scope_status"] = "FAIL"
+                        row_ref["_engineering_failed"] = True
+                        row_ref["fail_reason"] = (
+                            f"{row_ref['fail_reason']}; {msg}" if row_ref["fail_reason"] else msg
+                        )
 
     # Audit FP16 diagnostic probes (is_formal=0; probe failures are expected diagnostics, NOT audit failures)
     probe_rows: list[dict[str, Any]] = []
@@ -1693,6 +2562,8 @@ def _audit_fidelity(
 
             p_max_score_diff: float | None = None
             p_argmax_flips: int | None = None
+            p_range_flips: int | None = None
+            p_min_margin: float | None = None
             if is_discrete:
                 snpy_prb = score_dir / f"{cid}__trt_fp16_probe.npy"
                 if snpy_prb.is_file():
@@ -1703,6 +2574,8 @@ def _audit_fidelity(
                         c_res = compare_npy_v1_f32_files(snpy_prb, ref_snpy, expected_leading_dim=WINDOW_COUNT)
                         p_max_score_diff = c_res["max_abs_diff"]
                         p_argmax_flips = c_res["argmax_flip_count"]
+                        p_range_flips = c_res["range_argmax_flip_count"]
+                        p_min_margin = c_res["min_top1_top2_margin"]
                     except Exception as exc:
                         p_errs.append(f"probe_score_error:{exc}")
 
@@ -1730,6 +2603,8 @@ def _audit_fidelity(
                     "max_abs_diff_m": p_metrics["max_abs_diff_m"],
                     "max_score_abs_diff": p_max_score_diff,
                     "score_argmax_flip_count": p_argmax_flips,
+                    "range_argmax_flip_count": p_range_flips,
+                    "min_top1_top2_margin": p_min_margin,
                     "bin_flip_count": p_metrics["bin_flip_count"],
                     "max_jump_m": p_metrics["max_jump_m"],
                     "fallback_used": 0,
@@ -1743,8 +2618,12 @@ def _audit_fidelity(
                     "max_abs_diff_vs_ieee_m": None,
                     "status_vs_historical_csv": None,
                     "status_vs_haiqin_ieee_fp32": None,
-                    "historical_tf32_provenance_gap": int(cid in verified_tf32_gap_cids),
+                    "historical_tf32_provenance_gap": int(
+                        bool((ieee_refs_meta.get(cid) or {}).get("historical_tf32_provenance_gap") is True)
+                    ),
                     "gate_basis": "jetson_gpu_native_fp32",
+                    "r2_scope_status": probe_status,
+                    "author_exception_id": None,
                     "status": probe_status,
                     "fail_reason": "; ".join(p_errs) if p_errs else "",
                 }
@@ -1792,8 +2671,13 @@ def _audit_static_resources(
         raw_list = raw
     elif isinstance(raw, dict):
         b_sha = bundle_info.get("bundle_manifest_sha256")
-        if b_sha and raw.get("bundle_manifest_sha256") and raw["bundle_manifest_sha256"] != b_sha:
-            failures.append("static_footprint_raw.json bundle_manifest_sha256 mismatch")
+        if b_sha:
+            sr_bsha = raw.get("bundle_manifest_sha256")
+            if not _check_is_hex64(sr_bsha) or str(sr_bsha).lower() != str(b_sha).lower():
+                failures.append(
+                    f"[CHK-BUNDLE-SHA-MISMATCH] static_footprint_raw.json bundle_manifest_sha256 "
+                    f"mismatch ({sr_bsha!r} != {b_sha!r})"
+                )
         found_container = False
         for key in ("assets", "entries", "records", "items", "configs"):
             if key in raw:
@@ -2110,28 +2994,46 @@ def _audit_mode_baselines(mode_dir: Path, mode: str, failures: list[str]) -> dic
 
             ina_csv = b_dir / f"{bid}_ina3221.csv"
             ina_samples = parse_ina3221_csv(ina_csv)
-            if len(ina_samples) < 2:
-                raise ValueError(f"{ina_csv.name}: need >= 2 idle samples, got {len(ina_samples)}")
+            if len(ina_samples) < BASELINE_MIN_SAMPLES:
+                raise ValueError(
+                    f"[CHK-BASELINE-COVERAGE] {ina_csv.name}: need >= {BASELINE_MIN_SAMPLES} idle samples, "
+                    f"got {len(ina_samples)}"
+                )
             span_s = ina_samples[-1]["mono_s"] - ina_samples[0]["mono_s"]
-            if span_s <= 0.0:
-                raise ValueError(f"{ina_csv.name}: non-positive idle time span {span_s}")
+            if span_s < BASELINE_MIN_SPAN_S:
+                raise ValueError(
+                    f"[CHK-BASELINE-COVERAGE] {ina_csv.name}: idle baseline span {span_s:.3f}s "
+                    f"< {BASELINE_MIN_SPAN_S:.1f}s"
+                )
+            max_gap_s = max(
+                ina_samples[i + 1]["mono_s"] - ina_samples[i]["mono_s"]
+                for i in range(len(ina_samples) - 1)
+            )
+            if max_gap_s > BASELINE_MAX_GAP_S:
+                raise ValueError(
+                    f"[CHK-BASELINE-COVERAGE] {ina_csv.name}: idle baseline interior gap "
+                    f"{max_gap_s:.3f}s > {BASELINE_MAX_GAP_S:.1f}s"
+                )
 
             vdd_in_vals = [s["vdd_in_w"] for s in ina_samples]
             cv_vals = [s["vdd_cpu_gpu_cv_w"] for s in ina_samples if s["vdd_cpu_gpu_cv_w"] is not None]
             soc_vals = [s["vdd_soc_w"] for s in ina_samples if s["vdd_soc_w"] is not None]
             tj_vals = [s["tj_c"] for s in ina_samples if s["tj_c"] is not None]
+            tj_source = "ina3221"
 
             # In jetson_runner.py, baseline tj_c lives in <baseline_id>_gpufreq.csv
             gpu_csv = b_dir / f"{bid}_gpufreq.csv"
             if not tj_vals and gpu_csv.is_file():
                 gpu_samples = parse_gpufreq_csv(gpu_csv)
                 tj_vals = [s["tj_c"] for s in gpu_samples if s["tj_c"] is not None]
+                tj_source = "gpufreq"
             if not tj_vals:
                 ts_txt = b_dir / f"{bid}_tegrastats.txt"
                 if ts_txt.is_file():
                     ts_info = parse_tegrastats_txt(ts_txt)
                     if ts_info["max_tj_c"] is not None:
                         tj_vals = [float(ts_info["max_tj_c"])]
+                        tj_source = "tegrastats_max_fallback"
             if not tj_vals:
                 raise ValueError(f"baseline {bid}: missing raw tj_c samples in ina3221/gpufreq/tegrastats")
 
@@ -2143,8 +3045,14 @@ def _audit_mode_baselines(mode_dir: Path, mode: str, failures: list[str]) -> dic
             baselines[bid] = {
                 "baseline_id": bid,
                 "power_mode": mode,
+                "start_utc": meta.get("start_utc"),
+                "stop_utc": meta.get("stop_utc"),
+                "start_mono_s": float(ina_samples[0]["mono_s"]),
+                "stop_mono_s": float(ina_samples[-1]["mono_s"]),
                 "ina_sample_count": len(ina_samples),
                 "span_s": span_s,
+                "max_interior_gap_s": max_gap_s,
+                "tj_source": tj_source,
                 "vdd_in_w_mean": in_mean,
                 "vdd_in_w_std": in_std,
                 "vdd_cpu_gpu_cv_w_mean": cv_mean,
@@ -2192,9 +3100,12 @@ def _audit_mode_slow_probe(
                 or len(eq_idx) != 100
                 or len(set(eq_idx)) != 100
                 or any(type(i) is not int or not (0 <= i < WINDOW_COUNT) for i in eq_idx)
-                or eq_idx != sorted(eq_idx)
+                or eq_idx != list(EXPECTED_EQUIDISTANT_100)
             ):
-                failures.append(f"{mode}: slow_probe.json invalid equidistant_100_indices")
+                failures.append(
+                    f"[CHK-LAT-WIN-ORDER] {mode}: slow_probe.json invalid equidistant_100_indices "
+                    f"(expected round(linspace(0, {WINDOW_COUNT - 1}, 100)))"
+                )
             else:
                 result["equidistant_100_indices"] = eq_idx
 
@@ -2294,25 +3205,45 @@ def _recompute_latency_attempt(
     slow_probe_info: dict[str, Any],
     formal_fidelity_by_key: dict[tuple[str, str], dict[str, Any]],
     bundle_info: dict[str, Any],
+    formal_fidelity_preds_by_key: dict[tuple[str, str], list[float]] | None = None,
 ) -> tuple[dict[str, Any] | None, list[str]]:
     ctx = f"{mode}/r{rnd}/latency/{backend}/{cid}"
     errs: list[str] = []
 
-    # Verify fidelity gate
+    _check_formal_execution_env(meta, ctx, errs)
+
+    # Verify fidelity gate (distinguish missing/engineering-corrupt vs scientific historical threshold fail)
     fid_be = BENCHMARK_BACKEND_TO_FIDELITY[backend]
     fid_rec = formal_fidelity_by_key.get((cid, fid_be))
-    if fid_rec is None or fid_rec.get("status") != "PASS":
-        errs.append(f"failed_fidelity_referenced:{cid}/{fid_be}")
+    fid_scientific_only_fail = False
+    if fid_rec is None:
+        errs.append(f"[CHK-FID-REF] failed_fidelity_referenced:{cid}/{fid_be}")
+    elif fid_rec.get("status") != "PASS":
+        if (
+            not fid_rec.get("_engineering_failed", True)
+            and fid_rec.get("_pred_range_km") is not None
+        ):
+            fid_scientific_only_fail = True
+        else:
+            errs.append(f"[CHK-FID-REF] failed_fidelity_referenced:{cid}/{fid_be}")
 
-    # Verify bundle SHA256 & TRT engine SHA256 match
+    # Verify bundle SHA256 & TRT engine SHA256 match (F06c/RD5: non-null hex64 required!)
     b_sha = bundle_info.get("bundle_manifest_sha256")
-    if b_sha and meta.get("bundle_manifest_sha256") and meta["bundle_manifest_sha256"] != b_sha:
-        errs.append("bundle_manifest_sha256_mismatch")
+    if b_sha:
+        m_bsha = meta.get("bundle_manifest_sha256")
+        if not _check_is_hex64(m_bsha) or str(m_bsha).lower() != str(b_sha).lower():
+            errs.append(
+                f"[CHK-BUNDLE-SHA-MISMATCH] bundle_manifest_sha256_mismatch ({m_bsha!r} != {b_sha!r})"
+            )
     if backend in ("trt_fp32", "trt_accel"):
         meta_eng_sha = meta.get("engine_sha256")
         fid_eng_sha = fid_rec.get("engine_sha256") if fid_rec else None
-        if fid_eng_sha and meta_eng_sha and meta_eng_sha != fid_eng_sha:
-            errs.append(f"engine_sha256_mismatch:{meta_eng_sha}!={fid_eng_sha}")
+        if not _check_is_hex64(meta_eng_sha):
+            errs.append(
+                f"[CHK-TRT-ENGINE-SHA-MISSING] missing or invalid engine_sha256={meta_eng_sha!r}"
+            )
+        elif not _check_is_hex64(fid_eng_sha) or str(meta_eng_sha).lower() != str(fid_eng_sha).lower():
+            errs.append(f"[CHK-TRT-ENGINE-MISMATCH] engine_sha256_mismatch:{meta_eng_sha}!={fid_eng_sha}")
 
     # Verify TF32 disabled for GPU/TRT
     tf32_err = _check_tf32_disabled(fid_be, meta, ctx)
@@ -2346,14 +3277,18 @@ def _recompute_latency_attempt(
             c_col = _find_col(cols, ("stage_c_ms", "inference_ms", "c_ms"))
             wall_col = _find_col(cols, ("wall_ms", "total_wall_ms", "end_to_end_ms"))
             center_col = _find_col(cols, ("window_center_s",))
+            pred_col = _find_col(cols, ("pred_range_km",))
             if None in (widx_col, a_col, b_col, c_col, wall_col):
                 raise ValueError(f"missing required latency columns in {cols}")
+            if pred_col is None:
+                raise ValueError(f"[CHK-PRED-FINITE] missing pred_range_km column in {cols}")
 
             win_ids: list[int] = []
             a_vals: list[float] = []
             b_vals: list[float] = []
             c_vals: list[float] = []
             w_vals: list[float] = []
+            p_vals: list[float] = []
             sum_gaps: list[float] = []
 
             for r_i, raw in enumerate(reader):
@@ -2368,6 +3303,10 @@ def _recompute_latency_attempt(
                 bv = parse_strict_float(raw[b_col], f"{ctx}[{r_i}].stage_b_ms")
                 cv = parse_strict_float(raw[c_col], f"{ctx}[{r_i}].stage_c_ms")
                 wv = parse_strict_float(raw[wall_col], f"{ctx}[{r_i}].wall_ms")
+                try:
+                    pv = parse_strict_float(raw[pred_col], f"{ctx}[{r_i}].pred_range_km")
+                except ValueError as pexc:
+                    raise ValueError(f"[CHK-PRED-FINITE] {pexc}") from pexc
                 if av < 0.0 or bv < 0.0 or cv < 0.0 or wv <= 0.0:
                     raise ValueError(f"illegal timing values at row {r_i}: a={av}, b={bv}, c={cv}, wall={wv}")
                 if backend in ("cpu1", "cpu4") and abs(bv) > 1.0e-6:
@@ -2377,16 +3316,43 @@ def _recompute_latency_attempt(
                 b_vals.append(bv)
                 c_vals.append(cv)
                 w_vals.append(wv)
+                p_vals.append(pv)
                 sum_gaps.append(abs(wv - (av + bv + cv)))
     except Exception as exc:
         errs.append(f"per_window.csv parse error: {exc}")
         return None, errs
 
+    # Cross-link latency predictions against formal fidelity prediction CSV (F04b, RD3)
+    fid_preds: list[float] | None = None
+    if formal_fidelity_preds_by_key is not None:
+        fid_preds = formal_fidelity_preds_by_key.get((cid, fid_be))
+        if fid_preds is None:
+            errs.append(f"[CHK-PRED-RECON] missing formal fidelity prediction trace for {cid}/{fid_be}")
+    elif fid_rec is not None and fid_rec.get("_pred_range_km") is not None:
+        fid_preds = fid_rec["_pred_range_km"]
+
+    max_pred_recon_diff_m: float | None = None
+    if fid_preds is not None and len(fid_preds) == WINDOW_COUNT:
+        worst_dm = -1.0
+        worst_wi = -1
+        for wi, pv in zip(win_ids, p_vals):
+            dm = abs(pv - fid_preds[wi]) * 1000.0
+            if dm > worst_dm:
+                worst_dm = dm
+                worst_wi = wi
+        max_pred_recon_diff_m = worst_dm if worst_dm >= 0.0 else 0.0
+        if max_pred_recon_diff_m > PRED_RECON_MAX_DIFF_M:
+            errs.append(
+                f"[CHK-PRED-RECON] per_window.csv pred_range_km disagrees with formal fidelity "
+                f"{cid}/{fid_be}: max_diff_m={max_pred_recon_diff_m:.6f} > {PRED_RECON_MAX_DIFF_M} "
+                f"(worst window_idx={worst_wi})"
+            )
+
     n_win = len(win_ids)
     if len(set(win_ids)) != n_win:
         errs.append(f"duplicate window_idx in per_window.csv ({len(set(win_ids))} unique / {n_win} rows)")
 
-    # Validate row count against slow-sampling rule (§3.4)
+    # Validate row count & STRICT ascending window index order against slow-sampling rule (F03b, F03c, RD2)
     probe_entry = slow_probe_info.get("probes", {}).get(cid)
     slow_probe_mean_ms = probe_entry["probe_10win_mean_ms"] if probe_entry else None
     slow_eligible = (
@@ -2400,6 +3366,11 @@ def _recompute_latency_attempt(
     if n_win == WINDOW_COUNT:
         if set(win_ids) != set(range(WINDOW_COUNT)):
             errs.append(f"700-window record does not cover 0..{WINDOW_COUNT - 1}")
+        elif win_ids != list(range(WINDOW_COUNT)):
+            errs.append(
+                f"[CHK-LAT-WIN-ORDER] 700-window per_window.csv out of strict ascending order 0..{WINDOW_COUNT - 1} "
+                f"(first 5: {win_ids[:5]})"
+            )
         if slow_eligible:
             errs.append(
                 f"slow-eligible cpu1 config (probe={slow_probe_mean_ms:.3f}ms > 100ms) ran 700 windows "
@@ -2413,9 +3384,17 @@ def _recompute_latency_attempt(
             )
         else:
             is_slow_sampled = True
+            expected_100 = list(EXPECTED_EQUIDISTANT_100)
             eq_idx = slow_probe_info.get("equidistant_100_indices")
-            if eq_idx is not None and sorted(win_ids) != eq_idx:
-                errs.append("100-window indices disagree with slow_probe.json equidistant_100_indices")
+            if win_ids != expected_100:
+                errs.append(
+                    f"[CHK-LAT-WIN-ORDER] 100-window per_window.csv indices out of expected ascending order "
+                    f"(first 5: {win_ids[:5]}, expected: {expected_100[:5]})"
+                )
+            elif eq_idx is not None and win_ids != eq_idx:
+                errs.append(
+                    "[CHK-LAT-WIN-ORDER] 100-window indices disagree with slow_probe.json equidistant_100_indices"
+                )
     else:
         errs.append(f"invalid window count n_windows={n_win} (expected 700 or valid slow-sampled 100)")
 
@@ -2463,9 +3442,14 @@ def _recompute_latency_attempt(
         "zero_overrun_full_replay": int(n_win == WINDOW_COUNT and overrun_count == 0),
         "mean_abs_sum_gap_ms": mean_gap,
         "max_abs_sum_gap_ms": max_gap,
+        "max_pred_recon_diff_m": max_pred_recon_diff_m,
+        "fidelity_status": fid_rec.get("status") if fid_rec else "MISSING",
+        "fidelity_passed": int(bool(fid_rec and fid_rec.get("status") == "PASS")),
         "engine_sha256": meta.get("engine_sha256"),
         "attempt_relpath": f"{mode}/records/latency/{rnd}_{backend}_{cid}/{attempt_dir.name}",
         "_window_indices_sorted": sorted(win_ids),
+        "_wall_ms_values": w_vals,
+        "_fid_scientific_only_fail": fid_scientific_only_fail,
     }
     return record, errs
 
@@ -2513,6 +3497,11 @@ def _resolve_steady_bounds(
 
     if e_val <= s_val:
         raise ValueError(f"{context}: invalid steady-state bounds [{s_val}, {e_val}]")
+    if (e_val - s_val) < STEADY_MIN_DURATION_S:
+        raise ValueError(
+            f"[CHK-STEADY-DURATION] {context}: steady-state duration {e_val - s_val:.3f}s "
+            f"< {STEADY_MIN_DURATION_S:.1f}s (bounds [{s_val:.3f}, {e_val:.3f}])"
+        )
 
     if meta.get(phase_start_key) is not None and meta.get(phase_stop_key) is not None:
         p0 = parse_strict_float(meta[phase_start_key], f"{context}.{phase_start_key}")
@@ -2536,25 +3525,50 @@ def _recompute_power_attempt(
     baselines_by_id: dict[str, dict[str, Any]],
     formal_fidelity_by_key: dict[tuple[str, str], dict[str, Any]],
     bundle_info: dict[str, Any],
+    formal_fidelity_preds_by_key: dict[tuple[str, str], list[float]] | None = None,
 ) -> tuple[dict[str, Any] | None, list[str]]:
     ctx = f"{mode}/r{rnd}/power/{backend}/{cid}"
     errs: list[str] = []
 
-    # Verify fidelity gate
+    _check_formal_execution_env(meta, ctx, errs)
+
+    # Verify fidelity gate (distinguish missing/engineering-corrupt vs scientific historical threshold fail)
     fid_be = BENCHMARK_BACKEND_TO_FIDELITY[backend]
     fid_rec = formal_fidelity_by_key.get((cid, fid_be))
-    if fid_rec is None or fid_rec.get("status") != "PASS":
-        errs.append(f"failed_fidelity_referenced:{cid}/{fid_be}")
+    fid_scientific_only_fail = False
+    if fid_rec is None:
+        errs.append(f"[CHK-FID-REF] failed_fidelity_referenced:{cid}/{fid_be}")
+    elif fid_rec.get("status") != "PASS":
+        if (
+            not fid_rec.get("_engineering_failed", True)
+            and fid_rec.get("_pred_range_km") is not None
+        ):
+            fid_scientific_only_fail = True
+        else:
+            errs.append(f"[CHK-FID-REF] failed_fidelity_referenced:{cid}/{fid_be}")
 
-    # Verify bundle SHA256 & TRT engine SHA256
+    # Verify bundle SHA256 & TRT engine SHA256 (F06c: non-null hex64 required!)
     b_sha = bundle_info.get("bundle_manifest_sha256")
-    if b_sha and meta.get("bundle_manifest_sha256") and meta["bundle_manifest_sha256"] != b_sha:
-        errs.append("bundle_manifest_sha256_mismatch")
-    if backend == "trt_accel":
+    if b_sha:
+        m_bsha = meta.get("bundle_manifest_sha256")
+        if not _check_is_hex64(m_bsha) or str(m_bsha).lower() != str(b_sha).lower():
+            errs.append(
+                f"[CHK-BUNDLE-SHA-MISMATCH] bundle_manifest_sha256_mismatch ({m_bsha!r} != {b_sha!r})"
+            )
+    if backend in ("trt_fp32", "trt_accel"):
         meta_eng_sha = meta.get("engine_sha256")
         fid_eng_sha = fid_rec.get("engine_sha256") if fid_rec else None
-        if fid_eng_sha and meta_eng_sha and meta_eng_sha != fid_eng_sha:
-            errs.append(f"engine_sha256_mismatch:{meta_eng_sha}!={fid_eng_sha}")
+        if not _check_is_hex64(meta_eng_sha):
+            errs.append(
+                f"[CHK-TRT-ENGINE-SHA-MISSING] missing or invalid engine_sha256={meta_eng_sha!r}"
+            )
+        elif not _check_is_hex64(fid_eng_sha) or str(meta_eng_sha).lower() != str(fid_eng_sha).lower():
+            errs.append(f"[CHK-TRT-ENGINE-MISMATCH] engine_sha256_mismatch:{meta_eng_sha}!={fid_eng_sha}")
+
+    # Verify TF32 disabled for GPU/TRT
+    tf32_err = _check_tf32_disabled(fid_be, meta, ctx)
+    if tf32_err:
+        errs.append(tf32_err)
 
     # Match baseline_id from SAME mode
     baseline_id = str(meta.get("baseline_id") or "")
@@ -2564,6 +3578,43 @@ def _recompute_power_attempt(
         return None, errs
     idle_vdd_in_w = float(baseline["vdd_in_w_mean"])
     idle_tj_c = float(baseline["tj_c_mean"])
+
+    # Verify idle baseline temporal validity (F05e: reject future or >48h stale baseline!)
+    b_start_utc = _parse_iso_utc(baseline.get("start_utc"))
+    a_end_utc = _parse_iso_utc(
+        meta.get("utc_end") or meta.get("stop_utc") or meta.get("utc") or meta.get("start_utc")
+    )
+    if b_start_utc is not None and a_end_utc is not None:
+        age_s = (a_end_utc - b_start_utc).total_seconds()
+        if age_s < -1.0:
+            errs.append(
+                f"[CHK-BASELINE-TIME] future idle baseline {baseline_id!r} "
+                f"(baseline_start_utc={baseline.get('start_utc')} > attempt_utc={a_end_utc.isoformat()})"
+            )
+        elif age_s > BASELINE_MAX_AGE_S:
+            errs.append(
+                f"[CHK-BASELINE-TIME] stale idle baseline {baseline_id!r} "
+                f"(age={age_s:.1f}s > {BASELINE_MAX_AGE_S:.0f}s)"
+            )
+    else:
+        # Monotonic timestamp check when UTC is absent (catches synthetic future/stale baseline swaps!)
+        b_mono_start = baseline.get("start_mono_s")
+        b_mono_stop = baseline.get("stop_mono_s")
+        a_mono_start = parse_optional_float(meta.get("sustained_start_mono_s"), f"{ctx}.sustained_start_mono_s")
+        a_mono_stop = parse_optional_float(meta.get("sustained_stop_mono_s"), f"{ctx}.sustained_stop_mono_s")
+        if b_mono_start is not None and a_mono_start is not None:
+            if float(b_mono_start) > a_mono_start + 1.0 or (
+                a_mono_stop is not None and float(b_mono_start) > a_mono_stop
+            ):
+                errs.append(
+                    f"[CHK-BASELINE-TIME] future idle baseline {baseline_id!r} "
+                    f"(baseline_mono_s={float(b_mono_start):.3f} > attempt_start_mono_s={a_mono_start:.3f})"
+                )
+            elif b_mono_stop is not None and (a_mono_start - float(b_mono_stop)) > BASELINE_MAX_AGE_S:
+                errs.append(
+                    f"[CHK-BASELINE-TIME] stale idle baseline {baseline_id!r} "
+                    f"(mono_age={a_mono_start - float(b_mono_stop):.1f}s > {BASELINE_MAX_AGE_S:.0f}s)"
+                )
 
     replay_skipped_meta = bool(meta.get("replay_1hz_skipped", False))
     required_files = [
@@ -2594,89 +3645,213 @@ def _recompute_power_attempt(
         )
     )
 
+    # Resolve formal fidelity predictions for cross-linking (F04c)
+    fid_preds: list[float] | None = None
+    if formal_fidelity_preds_by_key is not None:
+        fid_preds = formal_fidelity_preds_by_key.get((cid, fid_be))
+        if fid_preds is None:
+            errs.append(f"[CHK-PRED-RECON] missing formal fidelity prediction trace for {cid}/{fid_be}")
+    elif fid_rec is not None and fid_rec.get("_pred_range_km") is not None:
+        fid_preds = fid_rec["_pred_range_km"]
+
+    def _check_power_preds_vs_fidelity(win_rows: list[dict[str, Any]], label: str) -> float | None:
+        if fid_preds is None or len(fid_preds) != WINDOW_COUNT:
+            return None
+        worst_dm = -1.0
+        worst_wi = -1
+        for w in win_rows:
+            wi = int(w["window_idx"])
+            pv = float(w["pred_range_km"])
+            dm = abs(pv - fid_preds[wi]) * 1000.0
+            if dm > worst_dm:
+                worst_dm = dm
+                worst_wi = wi
+        if worst_dm > PRED_RECON_MAX_DIFF_M:
+            errs.append(
+                f"[CHK-PRED-RECON] {label} pred_range_km disagrees with formal fidelity "
+                f"{cid}/{fid_be}: max_diff_m={worst_dm:.6f} > {PRED_RECON_MAX_DIFF_M} "
+                f"(worst window_idx={worst_wi})"
+            )
+        return worst_dm if worst_dm >= 0.0 else 0.0
+
     # 1. Sustained full-load phase (independently crop last 45 s steady-state window)
+    # Parse each telemetry stream independently without short-circuiting replay_1hz or cooldown checks (F11f)!
+    sust_ina: list[dict[str, Any]] | None = None
+    sust_win: list[dict[str, Any]] | None = None
+    sust_gpu: list[dict[str, Any]] | None = None
+    sust_ts: dict[str, Any] | None = None
+    steady_s0: float | None = None
+    steady_s1: float | None = None
+    sustained_fatal = False
+
     try:
         sust_ina = parse_ina3221_csv(attempt_dir / "sustained_ina3221.csv")
-        sust_win = parse_power_windows_csv(attempt_dir / "sustained_windows.csv")
-        sust_gpu = parse_gpufreq_csv(attempt_dir / "sustained_gpufreq.csv")
-        sust_ts = parse_tegrastats_txt(attempt_dir / "sustained_tegrastats.txt")
-        steady_s0, steady_s1 = _resolve_steady_bounds(
-            meta,
-            sust_ina,
-            start_keys=("steady_start_mono_s", "sustained_steady_start_mono_s"),
-            stop_keys=("steady_stop_mono_s", "sustained_steady_stop_mono_s"),
-            phase_start_key="sustained_start_mono_s",
-            phase_stop_key="sustained_stop_mono_s",
-            context=f"{ctx}.sustained",
-        )
     except Exception as exc:
         errs.append(f"sustained telemetry error: {exc}")
-        return None, errs
+        sustained_fatal = True
+    try:
+        sust_win = parse_power_windows_csv(attempt_dir / "sustained_windows.csv")
+    except Exception as exc:
+        errs.append(f"sustained telemetry error: {exc}")
+        sustained_fatal = True
+    try:
+        sust_gpu = parse_gpufreq_csv(attempt_dir / "sustained_gpufreq.csv")
+    except Exception as exc:
+        errs.append(f"sustained telemetry error: {exc}")
+        sustained_fatal = True
+    try:
+        sust_ts = parse_tegrastats_txt(attempt_dir / "sustained_tegrastats.txt")
+    except Exception as exc:
+        errs.append(f"sustained telemetry error: {exc}")
+        sustained_fatal = True
 
-    sust_ina_crop = _crop_interval(sust_ina, steady_s0, steady_s1)
-    if len(sust_ina_crop) < 2:
-        errs.append(
-            f"empty_or_insufficient_sustained_steady_ina3221 (samples={len(sust_ina_crop)} in [{steady_s0:.3f}, {steady_s1:.3f}])"
-        )
-        return None, errs
-    if sust_ina_crop[0]["mono_s"] > steady_s0 + 1.5 or sust_ina_crop[-1]["mono_s"] < steady_s1 - 1.5:
-        errs.append(
-            f"sustained_ina3221 does not cover steady window [{steady_s0:.3f}, {steady_s1:.3f}] "
-            f"(covered [{sust_ina_crop[0]['mono_s']:.3f}, {sust_ina_crop[-1]['mono_s']:.3f}])"
-        )
+    if sust_ina is not None:
+        try:
+            steady_s0, steady_s1 = _resolve_steady_bounds(
+                meta,
+                sust_ina,
+                start_keys=("steady_start_mono_s", "sustained_steady_start_mono_s"),
+                stop_keys=("steady_stop_mono_s", "sustained_steady_stop_mono_s"),
+                phase_start_key="sustained_start_mono_s",
+                phase_stop_key="sustained_stop_mono_s",
+                context=f"{ctx}.sustained",
+            )
+        except Exception as exc:
+            errs.append(f"sustained telemetry error: {exc}")
+            sustained_fatal = True
 
-    sust_vdd_in_mean_w, sust_vdd_in_std_w = mean_std_sample([s["vdd_in_w"] for s in sust_ina_crop])
-    sust_cv_vals = [s["vdd_cpu_gpu_cv_w"] for s in sust_ina_crop if s["vdd_cpu_gpu_cv_w"] is not None]
-    sust_soc_vals = [s["vdd_soc_w"] for s in sust_ina_crop if s["vdd_soc_w"] is not None]
-    sust_cv_mean_w = mean_std_sample(sust_cv_vals)[0] if sust_cv_vals else None
-    sust_soc_mean_w = mean_std_sample(sust_soc_vals)[0] if sust_soc_vals else None
-    sust_delta_w = sust_vdd_in_mean_w - idle_vdd_in_w
+    sust_max_pred_diff_m = (
+        _check_power_preds_vs_fidelity(sust_win, "sustained_windows.csv")
+        if sust_win is not None
+        else None
+    )
+
+    sust_ina_crop: list[dict[str, Any]] = []
+    sust_vdd_in_mean_w: float | None = None
+    sust_vdd_in_std_w: float | None = None
+    sust_cv_mean_w: float | None = None
+    sust_soc_mean_w: float | None = None
+    sust_delta_w: float | None = None
+    if sust_ina is not None and steady_s0 is not None and steady_s1 is not None:
+        sust_ina_crop = _crop_interval(sust_ina, steady_s0, steady_s1)
+        if len(sust_ina_crop) < 2:
+            errs.append(
+                f"empty_or_insufficient_sustained_steady_ina3221 (samples={len(sust_ina_crop)} in [{steady_s0:.3f}, {steady_s1:.3f}])"
+            )
+            sustained_fatal = True
+        else:
+            if sust_ina_crop[0]["mono_s"] > steady_s0 + 1.5 or sust_ina_crop[-1]["mono_s"] < steady_s1 - 1.5:
+                errs.append(
+                    f"sustained_ina3221 does not cover steady window [{steady_s0:.3f}, {steady_s1:.3f}] "
+                    f"(covered [{sust_ina_crop[0]['mono_s']:.3f}, {sust_ina_crop[-1]['mono_s']:.3f}])"
+                )
+            # Interior sample count & continuity check (F11d, RD4)
+            sust_max_gap_s = max(
+                sust_ina_crop[i + 1]["mono_s"] - sust_ina_crop[i]["mono_s"]
+                for i in range(len(sust_ina_crop) - 1)
+            )
+            if len(sust_ina_crop) < SUSTAINED_INA_MIN_SAMPLES:
+                errs.append(
+                    f"[CHK-TELEMETRY-GAP] sustained_ina3221 steady samples={len(sust_ina_crop)} "
+                    f"< {SUSTAINED_INA_MIN_SAMPLES}"
+                )
+            if sust_max_gap_s > SUSTAINED_INA_MAX_GAP_S:
+                errs.append(
+                    f"[CHK-TELEMETRY-GAP] sustained_ina3221 interior gap={sust_max_gap_s:.3f}s "
+                    f"> {SUSTAINED_INA_MAX_GAP_S:.1f}s"
+                )
+
+            sust_vdd_in_mean_w, sust_vdd_in_std_w = mean_std_sample([s["vdd_in_w"] for s in sust_ina_crop])
+            sust_cv_vals = [s["vdd_cpu_gpu_cv_w"] for s in sust_ina_crop if s["vdd_cpu_gpu_cv_w"] is not None]
+            sust_soc_vals = [s["vdd_soc_w"] for s in sust_ina_crop if s["vdd_soc_w"] is not None]
+            sust_cv_mean_w = mean_std_sample(sust_cv_vals)[0] if sust_cv_vals else None
+            sust_soc_mean_w = mean_std_sample(sust_soc_vals)[0] if sust_soc_vals else None
+            sust_delta_w = sust_vdd_in_mean_w - idle_vdd_in_w
 
     # Sustained windows in steady-state interval
-    sust_win_crop = [
-        w
-        for w in sust_win
-        if w["stop_mono_s"] is not None and steady_s0 - 1.0e-6 <= w["stop_mono_s"] <= steady_s1 + 1.0e-6
-    ]
-    if not sust_win_crop:
-        # Handle ultra-slow single window overlapping steady interval
+    sust_win_crop: list[dict[str, Any]] = []
+    sust_mean_wall_ms: float | None = None
+    sust_energy_mj_per_window: float | None = None
+    sust_total_energy_mj_per_window: float | None = None
+    integral_total_energy_mj: float | None = None
+    integral_inc_energy_mj: float | None = None
+    if sust_win is not None and steady_s0 is not None and steady_s1 is not None:
         sust_win_crop = [
             w
             for w in sust_win
-            if w["start_mono_s"] is not None
-            and w["stop_mono_s"] is not None
-            and w["stop_mono_s"] >= steady_s0 - 1.0e-6
-            and w["start_mono_s"] <= steady_s1 + 1.0e-6
+            if w["stop_mono_s"] is not None and steady_s0 - 1.0e-6 <= w["stop_mono_s"] <= steady_s1 + 1.0e-6
         ]
-    if not sust_win_crop:
-        errs.append("empty_sustained_steady_windows")
-        return None, errs
-    sust_mean_wall_ms = mean_std_sample([w["wall_ms"] for w in sust_win_crop])[0]
-    sust_energy_mj_per_window = sust_delta_w * sust_mean_wall_ms
+        if not sust_win_crop:
+            # Handle ultra-slow single window overlapping steady interval
+            sust_win_crop = [
+                w
+                for w in sust_win
+                if w["start_mono_s"] is not None
+                and w["stop_mono_s"] is not None
+                and w["stop_mono_s"] >= steady_s0 - 1.0e-6
+                and w["start_mono_s"] <= steady_s1 + 1.0e-6
+            ]
+        if not sust_win_crop:
+            errs.append("empty_sustained_steady_windows")
+            sustained_fatal = True
+        else:
+            sust_mean_wall_ms = mean_std_sample([w["wall_ms"] for w in sust_win_crop])[0]
+            if sust_delta_w is not None:
+                sust_energy_mj_per_window = sust_delta_w * sust_mean_wall_ms
+            if sust_vdd_in_mean_w is not None:
+                sust_total_energy_mj_per_window = sust_vdd_in_mean_w * sust_mean_wall_ms
+
+            # Appendix A.1 trapezoid timestamp integral over complete windows in steady interval
+            complete_sust_wins = [
+                w
+                for w in sust_win
+                if w["start_mono_s"] is not None
+                and w["stop_mono_s"] is not None
+                and w["start_mono_s"] >= steady_s0 - 1.0e-6
+                and w["stop_mono_s"] <= steady_s1 + 1.0e-6
+            ]
+            if complete_sust_wins and sust_ina is not None:
+                t_int_a = float(complete_sust_wins[0]["start_mono_s"])
+                t_int_b = float(complete_sust_wins[-1]["stop_mono_s"])
+                tot_j, inc_j = trapezoid_integral_power_joules(
+                    sust_ina,
+                    t_int_a,
+                    t_int_b,
+                    idle_w=idle_vdd_in_w,
+                    max_gap_s=SUSTAINED_INA_MAX_GAP_S,
+                )
+                if tot_j is not None and inc_j is not None:
+                    n_comp = float(len(complete_sust_wins))
+                    integral_total_energy_mj = 1000.0 * tot_j / n_comp
+                    integral_inc_energy_mj = 1000.0 * inc_j / n_comp
 
     # Collect thermal & freq peaks from sustained
-    sust_gpu_crop = _crop_interval(sust_gpu, steady_s0, steady_s1)
-    if not sust_gpu_crop:
-        errs.append("empty_sustained_steady_gpufreq")
     tj_candidates: list[float] = []
     gpu_mhz_candidates: list[float] = []
     cpu_mhz_candidates: list[float] = []
 
-    for s in sust_gpu:
-        gpu_mhz_candidates.append(s["gpu_freq_mhz"])
-        if s["tj_c"] is not None:
-            tj_candidates.append(s["tj_c"])
-        if s["cpu_freq_mhz"] is not None:
-            cpu_mhz_candidates.append(s["cpu_freq_mhz"])
-    for s in sust_ina:
-        if s["tj_c"] is not None:
-            tj_candidates.append(s["tj_c"])
-    if sust_ts["max_tj_c"] is not None:
-        tj_candidates.append(float(sust_ts["max_tj_c"]))
-    if sust_ts["max_gpu_freq_mhz"] is not None:
-        gpu_mhz_candidates.append(float(sust_ts["max_gpu_freq_mhz"]))
-    if sust_ts["max_cpu_freq_mhz"] is not None:
-        cpu_mhz_candidates.append(float(sust_ts["max_cpu_freq_mhz"]))
+    if sust_gpu is not None:
+        if steady_s0 is not None and steady_s1 is not None:
+            sust_gpu_crop = _crop_interval(sust_gpu, steady_s0, steady_s1)
+            if not sust_gpu_crop:
+                errs.append("empty_sustained_steady_gpufreq")
+        for s in sust_gpu:
+            gpu_mhz_candidates.append(s["gpu_freq_mhz"])
+            if s["tj_c"] is not None:
+                tj_candidates.append(s["tj_c"])
+            if s["cpu_freq_mhz"] is not None:
+                cpu_mhz_candidates.append(s["cpu_freq_mhz"])
+    if sust_ina is not None:
+        for s in sust_ina:
+            if s["tj_c"] is not None:
+                tj_candidates.append(s["tj_c"])
+    if sust_ts is not None:
+        if sust_ts["max_tj_c"] is not None:
+            tj_candidates.append(float(sust_ts["max_tj_c"]))
+        if sust_ts["max_gpu_freq_mhz"] is not None:
+            gpu_mhz_candidates.append(float(sust_ts["max_gpu_freq_mhz"]))
+        if sust_ts["max_cpu_freq_mhz"] is not None:
+            cpu_mhz_candidates.append(float(sust_ts["max_cpu_freq_mhz"]))
 
     # 2. Fast-check & 1 Hz replay phase
     fc_path = attempt_dir / "fast_check_10win.csv"
@@ -2687,6 +3862,7 @@ def _recompute_power_attempt(
             fc_rows = parse_power_windows_csv(fc_path)
             if len(fc_rows) != 10:
                 errs.append(f"fast_check_10win.csv has {len(fc_rows)} rows != 10")
+            _check_power_preds_vs_fidelity(fc_rows, "fast_check_10win.csv")
             fast_check_mean_ms = mean_std_sample([r["wall_ms"] for r in fc_rows])[0]
             fast_check_overrun_count = sum(1 for r in fc_rows if r["wall_ms"] >= REALTIME_DEADLINE_MS)
         except Exception as exc:
@@ -2710,58 +3886,98 @@ def _recompute_power_attempt(
     if replay_skipped_meta:
         # Must prove BOTH sustained_mean_wall_ms >= 1000.0 AND fast_check_10win mean >= 1000.0!
         dual_ok = (
-            sust_mean_wall_ms >= REALTIME_DEADLINE_MS
+            sust_mean_wall_ms is not None
+            and sust_mean_wall_ms >= REALTIME_DEADLINE_MS
             and fast_check_mean_ms is not None
             and fast_check_mean_ms >= REALTIME_DEADLINE_MS
         )
         skip_dual_proof_valid = dual_ok
         if not dual_ok:
+            sust_ms_s = f"{sust_mean_wall_ms:.3f}" if sust_mean_wall_ms is not None else "None"
             errs.append(
                 f"invalid_replay_skip_without_dual_proof "
-                f"(sustained_mean_wall_ms={sust_mean_wall_ms:.3f}, fast_check_mean_ms={fast_check_mean_ms})"
+                f"(sustained_mean_wall_ms={sust_ms_s}, fast_check_mean_ms={fast_check_mean_ms})"
             )
         rep_deadline_overrun = True
         rep_overrun_count = fast_check_overrun_count
         skip_reason = (
             f"sustained_mean_ms={sust_mean_wall_ms:.3f}>=1000 and "
             f"fast_check_10win_mean_ms={fast_check_mean_ms:.3f}>=1000"
-            if dual_ok
+            if dual_ok and sust_mean_wall_ms is not None and fast_check_mean_ms is not None
             else "INVALID_SKIP_PROOF"
         )
     else:
+        rep_ina: list[dict[str, Any]] | None = None
+        rep_win: list[dict[str, Any]] | None = None
+        rep_gpu: list[dict[str, Any]] | None = None
+        rep_ts: dict[str, Any] | None = None
         try:
             rep_ina = parse_ina3221_csv(attempt_dir / "replay_1hz_ina3221_50ms.csv")
+        except Exception as exc:
+            errs.append(f"replay_1hz telemetry error: {exc}")
+        try:
             rep_win = parse_power_windows_csv(attempt_dir / "replay_1hz_windows.csv")
+        except Exception as exc:
+            errs.append(f"replay_1hz telemetry error: {exc}")
+        try:
             rep_gpu = parse_gpufreq_csv(attempt_dir / "replay_1hz_gpufreq.csv")
+        except Exception as exc:
+            errs.append(f"replay_1hz telemetry error: {exc}")
+        try:
             rep_ts = parse_tegrastats_txt(attempt_dir / "replay_1hz_tegrastats.txt")
-            rep_steady_s0, rep_steady_s1 = _resolve_steady_bounds(
-                meta,
-                rep_ina,
-                start_keys=("replay_steady_start_mono_s", "replay_1hz_steady_start_mono_s"),
-                stop_keys=("replay_steady_stop_mono_s", "replay_1hz_steady_stop_mono_s"),
-                phase_start_key="replay_start_mono_s",
-                phase_stop_key="replay_stop_mono_s",
-                context=f"{ctx}.replay_1hz",
-            )
-            rep_ina_crop = _crop_interval(rep_ina, rep_steady_s0, rep_steady_s1)
-            if len(rep_ina_crop) < 2:
-                raise ValueError(
-                    f"empty_or_insufficient_replay_steady_ina3221 (samples={len(rep_ina_crop)})"
-                )
-            if rep_ina_crop[0]["mono_s"] > rep_steady_s0 + 1.5 or rep_ina_crop[-1]["mono_s"] < rep_steady_s1 - 1.5:
-                raise ValueError("replay_1hz_ina3221_50ms does not cover steady window")
-            rep_ina_samples = len(rep_ina_crop)
-            rep_vdd_in_mean_w, rep_vdd_in_std_w = mean_std_sample([s["vdd_in_w"] for s in rep_ina_crop])
-            r_cv = [s["vdd_cpu_gpu_cv_w"] for s in rep_ina_crop if s["vdd_cpu_gpu_cv_w"] is not None]
-            r_soc = [s["vdd_soc_w"] for s in rep_ina_crop if s["vdd_soc_w"] is not None]
-            rep_cv_mean_w = mean_std_sample(r_cv)[0] if r_cv else None
-            rep_soc_mean_w = mean_std_sample(r_soc)[0] if r_soc else None
-            rep_delta_w = rep_vdd_in_mean_w - idle_vdd_in_w
+        except Exception as exc:
+            errs.append(f"replay_1hz telemetry error: {exc}")
 
+        if rep_win is not None:
+            _check_power_preds_vs_fidelity(rep_win, "replay_1hz_windows.csv")
+
+        if rep_ina is not None:
+            try:
+                rep_steady_s0, rep_steady_s1 = _resolve_steady_bounds(
+                    meta,
+                    rep_ina,
+                    start_keys=("replay_steady_start_mono_s", "replay_1hz_steady_start_mono_s"),
+                    stop_keys=("replay_steady_stop_mono_s", "replay_1hz_steady_stop_mono_s"),
+                    phase_start_key="replay_start_mono_s",
+                    phase_stop_key="replay_stop_mono_s",
+                    context=f"{ctx}.replay_1hz",
+                )
+                rep_ina_crop = _crop_interval(rep_ina, rep_steady_s0, rep_steady_s1)
+                if len(rep_ina_crop) < 2:
+                    raise ValueError(
+                        f"empty_or_insufficient_replay_steady_ina3221 (samples={len(rep_ina_crop)})"
+                    )
+                if rep_ina_crop[0]["mono_s"] > rep_steady_s0 + 1.5 or rep_ina_crop[-1]["mono_s"] < rep_steady_s1 - 1.5:
+                    raise ValueError("replay_1hz_ina3221_50ms does not cover steady window")
+                rep_max_gap_s = max(
+                    rep_ina_crop[i + 1]["mono_s"] - rep_ina_crop[i]["mono_s"]
+                    for i in range(len(rep_ina_crop) - 1)
+                )
+                if len(rep_ina_crop) < REPLAY_1HZ_INA_MIN_SAMPLES:
+                    errs.append(
+                        f"[CHK-TELEMETRY-GAP] replay_1hz_ina3221_50ms steady samples={len(rep_ina_crop)} "
+                        f"< {REPLAY_1HZ_INA_MIN_SAMPLES}"
+                    )
+                if rep_max_gap_s > REPLAY_1HZ_INA_MAX_GAP_S:
+                    errs.append(
+                        f"[CHK-TELEMETRY-GAP] replay_1hz_ina3221_50ms interior gap={rep_max_gap_s:.3f}s "
+                        f"> {REPLAY_1HZ_INA_MAX_GAP_S:.1f}s"
+                    )
+                rep_ina_samples = len(rep_ina_crop)
+                rep_vdd_in_mean_w, rep_vdd_in_std_w = mean_std_sample([s["vdd_in_w"] for s in rep_ina_crop])
+                r_cv = [s["vdd_cpu_gpu_cv_w"] for s in rep_ina_crop if s["vdd_cpu_gpu_cv_w"] is not None]
+                r_soc = [s["vdd_soc_w"] for s in rep_ina_crop if s["vdd_soc_w"] is not None]
+                rep_cv_mean_w = mean_std_sample(r_cv)[0] if r_cv else None
+                rep_soc_mean_w = mean_std_sample(r_soc)[0] if r_soc else None
+                rep_delta_w = rep_vdd_in_mean_w - idle_vdd_in_w
+            except Exception as exc:
+                errs.append(f"replay_1hz telemetry error: {exc}")
+
+        if rep_win is not None and rep_steady_s0 is not None and rep_steady_s1 is not None:
             rep_win_count = len(rep_win)
             rep_overrun_count = sum(1 for w in rep_win if w["wall_ms"] >= REALTIME_DEADLINE_MS)
             rep_deadline_overrun = rep_overrun_count > 0
-            # Actual Hz over steady-state interval (or full replay phase span)
+            # Actual Hz over steady-state interval & real pacing check (F12c)
             rep_win_crop = [
                 w
                 for w in rep_win
@@ -2773,29 +3989,40 @@ def _recompute_power_attempt(
                 rep_actual_hz = len(rep_win_crop) / steady_dur
             else:
                 rep_actual_hz = None
+            if len(rep_win_crop) < REPLAY_1HZ_MIN_STEADY_WINDOWS or (
+                rep_actual_hz is None
+                or not (REPLAY_1HZ_MIN_HZ <= rep_actual_hz <= REPLAY_1HZ_MAX_HZ)
+            ):
+                errs.append(
+                    f"[CHK-1HZ-CADENCE] replay_1hz pacing failed: n_steady_windows={len(rep_win_crop)} "
+                    f"(min {REPLAY_1HZ_MIN_STEADY_WINDOWS}), actual_hz={rep_actual_hz} "
+                    f"(expected [{REPLAY_1HZ_MIN_HZ:.2f}, {REPLAY_1HZ_MAX_HZ:.2f}])"
+                )
 
-            rep_gpu_crop = _crop_interval(rep_gpu, rep_steady_s0, rep_steady_s1)
-            if not rep_gpu_crop:
-                errs.append("empty_replay_steady_gpufreq")
+        if rep_gpu is not None:
+            if rep_steady_s0 is not None and rep_steady_s1 is not None:
+                rep_gpu_crop = _crop_interval(rep_gpu, rep_steady_s0, rep_steady_s1)
+                if not rep_gpu_crop:
+                    errs.append("empty_replay_steady_gpufreq")
             for s in rep_gpu:
                 gpu_mhz_candidates.append(s["gpu_freq_mhz"])
                 if s["tj_c"] is not None:
                     tj_candidates.append(s["tj_c"])
                 if s["cpu_freq_mhz"] is not None:
                     cpu_mhz_candidates.append(s["cpu_freq_mhz"])
+        if rep_ina is not None:
             for s in rep_ina:
                 if s["tj_c"] is not None:
                     tj_candidates.append(s["tj_c"])
+        if rep_ts is not None:
             if rep_ts["max_tj_c"] is not None:
                 tj_candidates.append(float(rep_ts["max_tj_c"]))
             if rep_ts["max_gpu_freq_mhz"] is not None:
                 gpu_mhz_candidates.append(float(rep_ts["max_gpu_freq_mhz"]))
             if rep_ts["max_cpu_freq_mhz"] is not None:
                 cpu_mhz_candidates.append(float(rep_ts["max_cpu_freq_mhz"]))
-        except Exception as exc:
-            errs.append(f"replay_1hz telemetry error: {exc}")
 
-    # 3. Cooldown check (recomputed independently from cooldown_thermal.csv)
+    # 3. Cooldown check (recomputed independently from cooldown_thermal.csv; F11f: [29.5, 120.5] s!)
     cooldown_duration_s: float | None = None
     cooldown_end_tj_c: float | None = None
     cooldown_passed = False
@@ -2803,15 +4030,24 @@ def _recompute_power_attempt(
         cd = parse_cooldown_csv(attempt_dir / "cooldown_thermal.csv")
         cooldown_duration_s = cd["duration_s"]
         cooldown_end_tj_c = cd["end_tj_c"]
-        cooldown_passed = (cooldown_duration_s >= 30.0 - 1.0e-3) and (
-            cooldown_end_tj_c <= idle_tj_c + 3.0 + 1.0e-6
-        )
-        if not cooldown_passed:
+        dur_min_ok = cooldown_duration_s >= COOLDOWN_MIN_DURATION_S
+        dur_max_ok = cooldown_duration_s <= COOLDOWN_MAX_DURATION_S
+        tj_ok = cooldown_end_tj_c <= idle_tj_c + 3.0 + 1.0e-6
+        cooldown_passed = dur_min_ok and dur_max_ok and tj_ok
+        if not dur_max_ok:
             errs.append(
-                f"cooldown_failed (duration={cooldown_duration_s:.2f}s, end_tj={cooldown_end_tj_c:.2f}C > target {idle_tj_c + 3.0:.2f}C)"
+                f"[CHK-COOLDOWN-MAX] cooldown_failed: duration={cooldown_duration_s:.2f}s > {COOLDOWN_MAX_DURATION_S:.1f}s"
+            )
+        if not dur_min_ok or not tj_ok:
+            errs.append(
+                f"cooldown_failed (duration={cooldown_duration_s:.2f}s, end_tj={cooldown_end_tj_c:.2f}C, "
+                f"target<={idle_tj_c + 3.0:.2f}C)"
             )
     except Exception as exc:
         errs.append(f"cooldown_thermal.csv error: {exc}")
+
+    if sustained_fatal or sust_vdd_in_mean_w is None or sust_mean_wall_ms is None:
+        return None, errs
 
     record = {
         "power_mode": mode,
@@ -2843,6 +4079,9 @@ def _recompute_power_attempt(
         "sustained_delta_w": sust_delta_w,
         "sustained_mean_wall_ms": sust_mean_wall_ms,
         "sustained_energy_mj_per_window": sust_energy_mj_per_window,
+        "sustained_total_energy_mj_per_window": sust_total_energy_mj_per_window,
+        "integral_total_energy_mj_per_window": integral_total_energy_mj,
+        "integral_incremental_energy_mj_per_window": integral_inc_energy_mj,
         "fast_check_10win_mean_ms": fast_check_mean_ms,
         "replay_1hz_skipped": int(replay_skipped_meta),
         "replay_1hz_skip_proof_valid": (
@@ -2867,8 +4106,12 @@ def _recompute_power_attempt(
         "cooldown_duration_s": cooldown_duration_s,
         "cooldown_end_tj_c": cooldown_end_tj_c,
         "cooldown_passed": int(cooldown_passed),
+        "max_pred_recon_diff_m": sust_max_pred_diff_m,
+        "fidelity_status": fid_rec.get("status") if fid_rec else "MISSING",
+        "fidelity_passed": int(bool(fid_rec and fid_rec.get("status") == "PASS")),
         "engine_sha256": meta.get("engine_sha256"),
         "attempt_relpath": f"{mode}/records/power/{rnd}_{backend}_{cid}/{attempt_dir.name}",
+        "_fid_scientific_only_fail": fid_scientific_only_fail,
     }
     return record, errs
 
@@ -2883,6 +4126,8 @@ def _audit_mode_records(
     slow_probe_info: dict[str, Any],
     bundle_info: dict[str, Any],
     failures: list[str],
+    *,
+    formal_fidelity_preds_by_key: dict[tuple[str, str], list[float]] | None = None,
 ) -> dict[str, Any]:
     mode_dir = raw_dir / mode
     expected_keys = build_expected_keys(plan_rows, modes=(mode,), rounds=ROUNDS)
@@ -2897,10 +4142,17 @@ def _audit_mode_records(
     failed_fidelity_refs: list[dict[str, Any]] = []
     cooldown_failures: list[dict[str, Any]] = []
 
-    # 1. Scan all completion markers
+    # 1. Scan all completion markers (flag hidden dot-prefixed marker files too!)
     if markers_dir.is_dir():
-        for mp in sorted(markers_dir.glob("*.done.json")):
+        for mp in sorted(markers_dir.iterdir()):
+            if not mp.is_file() or mp.name.startswith("._") or mp.name == ".DS_Store":
+                continue
             if mp.name.startswith("."):
+                msg = f"[CHK-DUP-ATTEMPT] {mode}: hidden dot-prefixed file in markers/: {mp.name}"
+                failures.append(msg)
+                marker_failures.append({"file": mp.name, "reason": "hidden_dot_marker"})
+                continue
+            if not mp.name.endswith(".done.json"):
                 continue
             m = MARKER_RE.fullmatch(mp.name)
             if not m:
@@ -2933,7 +4185,7 @@ def _audit_mode_records(
     else:
         failures.append(f"{mode}: missing markers directory: {markers_dir}")
 
-    # 2. Independently scan all records/{latency,power}/ directories & attempts
+    # 2. Independently scan ALL records/{latency,power}/ directories & attempts (INCLUDING hidden dot-prefixed dirs! F02c)
     attempts_by_key: dict[tuple[str, int, str, str, str], list[tuple[int, Path, dict[str, Any] | None, str | None]]] = (
         defaultdict(list)
     )
@@ -2943,7 +4195,12 @@ def _audit_mode_records(
             failures.append(f"{mode}: missing records/{kind} directory: {kroot}")
             continue
         for kdir in sorted(kroot.iterdir()):
-            if not kdir.is_dir() or kdir.name.startswith("."):
+            if not kdir.is_dir():
+                continue
+            if kdir.name.startswith("."):
+                failures.append(
+                    f"[CHK-DUP-ATTEMPT] {mode}: hidden dot-prefixed record directory forbidden: records/{kind}/{kdir.name}"
+                )
                 continue
             parsed_name = _parse_record_dir_name(kdir.name)
             if parsed_name is None:
@@ -2955,19 +4212,30 @@ def _audit_mode_records(
                 extra_keys.add(key)
 
             for adir in sorted(kdir.iterdir()):
-                if not adir.is_dir() or adir.name.startswith("."):
+                if not adir.is_dir():
                     continue
-                am = ATTEMPT_RE.fullmatch(adir.name)
-                if not am:
-                    failures.append(f"{mode}: unexpected subdir {adir.relative_to(mode_dir)}")
-                    continue
-                att_num = int(am.group(1))
+                is_hidden_dot = adir.name.startswith(".")
+                am = ATTEMPT_RE.fullmatch(adir.name.lstrip(".")) if is_hidden_dot else ATTEMPT_RE.fullmatch(adir.name)
+                if is_hidden_dot:
+                    failures.append(
+                        f"[CHK-DUP-ATTEMPT] {mode}: hidden dot-prefixed attempt directory forbidden: "
+                        f"{adir.relative_to(mode_dir)}"
+                    )
+                    duplicate_keys.add(key)
+                elif not am:
+                    failures.append(
+                        f"[CHK-DUP-ATTEMPT] {mode}: unexpected subdir {adir.relative_to(mode_dir)}"
+                    )
+                    if not (adir / "meta.json").is_file():
+                        continue
+                att_num = int(am.group(1)) if am else -1
                 meta_p = adir / "meta.json"
                 if not meta_p.is_file():
-                    failed_attempts.append(
-                        {"key": list(key), "attempt": att_num, "reason": "missing_meta_json"}
-                    )
-                    attempts_by_key[key].append((att_num, adir, None, "missing_meta_json"))
+                    if not is_hidden_dot:
+                        failed_attempts.append(
+                            {"key": list(key), "attempt": att_num, "reason": "missing_meta_json"}
+                        )
+                        attempts_by_key[key].append((att_num, adir, None, "missing_meta_json"))
                     continue
                 try:
                     meta = load_strict_json(meta_p)
@@ -2992,7 +4260,7 @@ def _audit_mode_records(
     for key, mlist in sorted(markers_by_key.items()):
         if len(mlist) > 1:
             duplicate_keys.add(key)
-            failures.append(f"{mode}: duplicate completion markers for {key}")
+            failures.append(f"[CHK-DUP-ATTEMPT] {mode}: duplicate completion markers for {key}")
 
     for key in sorted(extra_keys):
         failures.append(f"{mode}: unexpected extra key {key}")
@@ -3032,7 +4300,8 @@ def _audit_mode_records(
         if len(claiming_valid) > 1:
             duplicate_keys.add(key)
             failures.append(
-                f"{mode}: duplicate valid attempts for {key}: attempts={[a for a, _, _ in claiming_valid]}"
+                f"[CHK-DUP-ATTEMPT] {mode}: duplicate valid attempts for {key}: "
+                f"attempts={[a for a, _, _ in claiming_valid]} dirs={[p.name for _, p, _ in claiming_valid]}"
             )
             continue
 
@@ -3109,14 +4378,19 @@ def _audit_mode_records(
                 slow_probe_info=slow_probe_info,
                 formal_fidelity_by_key=formal_fidelity_by_key,
                 bundle_info=bundle_info,
+                formal_fidelity_preds_by_key=formal_fidelity_preds_by_key,
             )
             if r_errs:
                 for e in r_errs:
                     failures.append(f"{mode}/r{rnd}/latency/{be}/{cid}: {e}")
-                    if e.startswith("failed_fidelity_referenced:"):
+                    if "failed_fidelity_referenced:" in e:
                         failed_fidelity_refs.append({"key": list(key), "reason": e})
             else:
                 assert rec is not None
+                if rec.pop("_fid_scientific_only_fail", False):
+                    fid_be = BENCHMARK_BACKEND_TO_FIDELITY[be]
+                    ref_msg = f"[CHK-FID-REF] failed_fidelity_referenced:{cid}/{fid_be}"
+                    failed_fidelity_refs.append({"key": list(key), "reason": ref_msg, "dependency_kind": "direct_fp32_hist_fail"})
                 valid_latency_records.append(rec)
                 valid_key_set.add(key)
         else:
@@ -3131,16 +4405,21 @@ def _audit_mode_records(
                 baselines_by_id=baselines_by_id,
                 formal_fidelity_by_key=formal_fidelity_by_key,
                 bundle_info=bundle_info,
+                formal_fidelity_preds_by_key=formal_fidelity_preds_by_key,
             )
             if r_errs:
                 for e in r_errs:
                     failures.append(f"{mode}/r{rnd}/power/{be}/{cid}: {e}")
-                    if e.startswith("failed_fidelity_referenced:"):
+                    if "failed_fidelity_referenced:" in e:
                         failed_fidelity_refs.append({"key": list(key), "reason": e})
-                    if e.startswith("cooldown_failed"):
+                    if "cooldown_failed" in e:
                         cooldown_failures.append({"key": list(key), "reason": e})
             else:
                 assert rec is not None
+                if rec.pop("_fid_scientific_only_fail", False):
+                    fid_be = BENCHMARK_BACKEND_TO_FIDELITY[be]
+                    ref_msg = f"[CHK-FID-REF] failed_fidelity_referenced:{cid}/{fid_be}"
+                    failed_fidelity_refs.append({"key": list(key), "reason": ref_msg, "dependency_kind": "direct_fp32_hist_fail"})
                 valid_power_records.append(rec)
                 valid_key_set.add(key)
 
@@ -3288,11 +4567,10 @@ def _aggregate_latency_and_cv(
 
         means = [float(r["mean_wall_ms"]) for r in rlist]
         mean_3r, std_3r = mean_std_sample(means)
-        cv = sample_cv(means)
-        cv_passed = cv < CV_MAX_STRICT_LT  # strictly < 0.10; 0.10 itself FAILS!
+        cv, cv_passed = exact_sample_cv_check(means, threshold_str="0.10")
         if not cv_passed:
             failures.append(
-                f"latency CV >= {CV_MAX_STRICT_LT:.2f} FAIL for {mode}/{backend}/{cid}: "
+                f"[CHK-CV-STRICT] latency CV >= {CV_MAX_STRICT_LT:.2f} FAIL for {mode}/{backend}/{cid}: "
                 f"cv={cv:.6f}, rounds={[round(v, 4) for v in means]}"
             )
 
@@ -3311,9 +4589,43 @@ def _aggregate_latency_and_cv(
             }
         )
 
-        p99_3r = mean_std_sample([float(r["p99_wall_ms"]) for r in rlist])[0]
-        p95_3r = mean_std_sample([float(r["p95_wall_ms"]) for r in rlist])[0]
-        med_3r = mean_std_sample([float(r["median_wall_ms"]) for r in rlist])[0]
+        mor_p99_3r = mean_std_sample([float(r["p99_wall_ms"]) for r in rlist])[0]
+        mor_p95_3r = mean_std_sample([float(r["p95_wall_ms"]) for r in rlist])[0]
+        mor_med_3r = mean_std_sample([float(r["median_wall_ms"]) for r in rlist])[0]
+        p99_3r = mor_p99_3r
+        p95_3r = mor_p95_3r
+        med_3r = mor_med_3r
+
+        # Pooled R7 quantiles across all 3 rounds + tail-300 sensitivity (Appendix A.1)
+        pooled_vals: list[float] = []
+        tail_vals: list[float] = []
+        has_raw_windows = all(isinstance(r.get("_wall_ms_values"), list) and r["_wall_ms_values"] for r in rlist)
+        if has_raw_windows:
+            for r in rlist:
+                wseq = [float(v) for v in r["_wall_ms_values"]]
+                pooled_vals.extend(wseq)
+                if len(wseq) == WINDOW_COUNT:
+                    tail_vals.extend(wseq[-300:])
+            pooled_med = quantile_linear_r7(pooled_vals, 0.50)
+            pooled_p95 = quantile_linear_r7(pooled_vals, 0.95)
+            pooled_p99 = quantile_linear_r7(pooled_vals, 0.99)
+            pooled_minus_mor_p99 = pooled_p99 - mor_p99_3r
+            if len(tail_vals) == 900:
+                tail900_p99 = quantile_linear_r7(tail_vals, 0.99)
+                tail900_minus_full_pct = (
+                    100.0 * (tail900_p99 - pooled_p99) / pooled_p99 if pooled_p99 > 0.0 else None
+                )
+            else:
+                tail900_p99 = None
+                tail900_minus_full_pct = None
+        else:
+            pooled_med = mor_med_3r
+            pooled_p95 = mor_p95_3r
+            pooled_p99 = mor_p99_3r
+            pooled_minus_mor_p99 = 0.0
+            tail900_p99 = None
+            tail900_minus_full_pct = None
+
         max_worst = max(float(r["max_wall_ms"]) for r in rlist)
         a_3r = mean_std_sample([float(r["stage_a_mean_ms"]) for r in rlist])[0]
         b_3r = mean_std_sample([float(r["stage_b_mean_ms"]) for r in rlist])[0]
@@ -3346,6 +4658,13 @@ def _aggregate_latency_and_cv(
                 "median_wall_ms": med_3r,
                 "p95_wall_ms": p95_3r,
                 "p99_wall_ms": p99_3r,
+                "mor_p99_wall_ms": mor_p99_3r,
+                "pooled_median_wall_ms": pooled_med,
+                "pooled_p95_wall_ms": pooled_p95,
+                "pooled_p99_wall_ms": pooled_p99,
+                "pooled_minus_mor_p99_ms": pooled_minus_mor_p99,
+                "tail900_p99_wall_ms": tail900_p99,
+                "tail900_minus_full_p99_pct": tail900_minus_full_pct,
                 "max_wall_ms": max_worst,
                 "stage_a_mean_ms": a_3r,
                 "stage_b_mean_ms": b_3r,
@@ -3354,6 +4673,7 @@ def _aggregate_latency_and_cv(
                 "rtf_max": max_worst / REALTIME_DEADLINE_MS,
                 "total_overrun_count": total_overruns,
                 "all_rounds_zero_overrun_full_replay": int(all_zero_full),
+                "fidelity_passed": int(all(bool(r.get("fidelity_passed", 1)) for r in rlist)),
                 "speedup_anchor_config_id": None,
                 "speedup_vs_cpk_mean": None,
                 "speedup_vs_cpk_p99": None,
@@ -3432,11 +4752,10 @@ def _aggregate_power_and_cv(
 
         sust_w = [float(r["sustained_vdd_in_mean_w"]) for r in rlist]
         mean_3r, std_3r = mean_std_sample(sust_w)
-        cv = sample_cv(sust_w)
-        cv_passed = cv < CV_MAX_STRICT_LT  # strictly < 0.10; 0.10 itself FAILS!
+        cv, cv_passed = exact_sample_cv_check(sust_w, threshold_str="0.10")
         if not cv_passed:
             failures.append(
-                f"power CV >= {CV_MAX_STRICT_LT:.2f} FAIL for {mode}/{backend}/{cid}: "
+                f"[CHK-CV-STRICT] power CV >= {CV_MAX_STRICT_LT:.2f} FAIL for {mode}/{backend}/{cid}: "
                 f"cv={cv:.6f}, rounds={[round(v, 4) for v in sust_w]}"
             )
 
@@ -3454,6 +4773,31 @@ def _aggregate_power_and_cv(
                 "passed": cv_passed,
             }
         )
+
+        # Energy metrics: legacy incremental, total per window, trapezoid integral, and energy CV sensitivity (Appendix A.1)
+        inc_e_vals = [float(r["sustained_energy_mj_per_window"]) for r in rlist]
+        tot_e_vals = [
+            float(
+                r["sustained_total_energy_mj_per_window"]
+                if r.get("sustained_total_energy_mj_per_window") is not None
+                else float(r["sustained_vdd_in_mean_w"]) * float(r["sustained_mean_wall_ms"])
+            )
+            for r in rlist
+        ]
+        int_tot_vals = [
+            float(r["integral_total_energy_mj_per_window"])
+            for r in rlist
+            if r.get("integral_total_energy_mj_per_window") is not None
+        ]
+        int_inc_vals = [
+            float(r["integral_incremental_energy_mj_per_window"])
+            for r in rlist
+            if r.get("integral_incremental_energy_mj_per_window") is not None
+        ]
+        inc_e_mean, inc_e_sd = mean_std_sample(inc_e_vals)
+        tot_e_mean, tot_e_sd = mean_std_sample(tot_e_vals)
+        incremental_energy_cv = (inc_e_sd / abs(inc_e_mean)) if abs(inc_e_mean) > 1.0e-12 else None
+        total_energy_cv = (tot_e_sd / abs(tot_e_mean)) if abs(tot_e_mean) > 1.0e-12 else None
 
         # 1 Hz replay aggregates: NEVER fill missing/skipped rounds with 0.0!
         rep_all = [r for r in rlist if not r["replay_1hz_skipped"] and r["replay_1hz_vdd_in_mean_w"] is not None]
@@ -3486,9 +4830,16 @@ def _aggregate_power_and_cv(
                 "cv_passed": int(cv_passed),
                 "sustained_delta_w_mean": mean_std_sample([float(r["sustained_delta_w"]) for r in rlist])[0],
                 "sustained_mean_wall_ms": mean_std_sample([float(r["sustained_mean_wall_ms"]) for r in rlist])[0],
-                "sustained_energy_mj_per_window_mean": mean_std_sample(
-                    [float(r["sustained_energy_mj_per_window"]) for r in rlist]
-                )[0],
+                "sustained_energy_mj_per_window_mean": inc_e_mean,
+                "sustained_total_energy_mj_per_window_mean": tot_e_mean,
+                "integral_total_energy_mj_per_window_mean": (
+                    mean_std_sample(int_tot_vals)[0] if len(int_tot_vals) == len(rlist) else None
+                ),
+                "integral_incremental_energy_mj_per_window_mean": (
+                    mean_std_sample(int_inc_vals)[0] if len(int_inc_vals) == len(rlist) else None
+                ),
+                "incremental_energy_cv": incremental_energy_cv,
+                "total_energy_cv": total_energy_cv,
                 "replay_1hz_measured_rounds": len(rep_all),
                 "replay_1hz_compliant_rounds": len(rep_compliant),
                 "replay_1hz_skipped_rounds": rep_skipped_n,
@@ -3523,6 +4874,7 @@ def _aggregate_power_and_cv(
                 "max_tj_c": max(tj_vals) if tj_vals else None,
                 "max_gpu_freq_mhz": max(gpu_vals) if gpu_vals else None,
                 "max_cpu_freq_mhz": max(cpu_vals) if cpu_vals else None,
+                "fidelity_passed": int(all(bool(r.get("fidelity_passed", 1)) for r in rlist)),
             }
         )
 
@@ -3598,25 +4950,35 @@ def _verify_single_gate(
         try:
             manifest = load_strict_json(manifest_path)
         except Exception as exc:
-            errs.append(f"corrupt manifest.json: {exc}")
-    elif entry.get("run_dir") or entry.get("manifest_path"):
-        errs.append(f"missing manifest.json at {manifest_path}")
+            errs.append(f"[CHK-GATES-DISK-EVIDENCE] corrupt manifest.json: {exc}")
+    else:
+        errs.append(
+            f"[CHK-GATES-DISK-EVIDENCE] missing disk-backed manifest.json for {gate_name} (path={manifest_path})"
+        )
 
     if report_path is not None and report_path.is_file():
         evidence_paths["report"] = str(report_path)
         try:
             report = load_strict_json(report_path)
         except Exception as exc:
-            errs.append(f"corrupt report.json: {exc}")
-    elif entry.get("run_dir") or entry.get("report_path"):
-        errs.append(f"missing report.json at {report_path}")
+            errs.append(f"[CHK-GATES-DISK-EVIDENCE] corrupt report.json: {exc}")
+    else:
+        errs.append(
+            f"[CHK-GATES-DISK-EVIDENCE] missing disk-backed report.json for {gate_name} (path={report_path})"
+        )
 
-    if expected_suite == "smoke" and delivery_path is not None and delivery_path.is_file():
-        evidence_paths["delivery_verification"] = str(delivery_path)
-        try:
-            delivery = load_strict_json(delivery_path)
-        except Exception as exc:
-            errs.append(f"corrupt delivery-verification.json: {exc}")
+    if expected_suite == "smoke":
+        if delivery_path is not None and delivery_path.is_file():
+            evidence_paths["delivery_verification"] = str(delivery_path)
+            try:
+                delivery = load_strict_json(delivery_path)
+            except Exception as exc:
+                errs.append(f"[CHK-GATES-DISK-EVIDENCE] corrupt delivery-verification.json: {exc}")
+        else:
+            errs.append(
+                f"[CHK-GATES-DISK-EVIDENCE] missing disk-backed delivery-verification.json for {gate_name} "
+                f"(path={delivery_path})"
+            )
 
     run_id = (report or {}).get("run_id") or (manifest or {}).get("run_id") or entry.get("run_id")
     if not run_id:
@@ -3671,8 +5033,8 @@ def _verify_single_gate(
             for req in SMOKE_EXTRA_PASS_CHECKS:
                 if checks_map.get(req) != "PASS":
                     errs.append(f"smoke check {req}={checks_map.get(req)!r} != 'PASS'")
-    elif report is not None:
-        errs.append("report.json missing checks list")
+    else:
+        errs.append("[CHK-GATES-DISK-EVIDENCE] missing or empty checks[] in disk-backed report.json")
 
     delivery_status: str | None = None
     if expected_suite == "smoke":
@@ -3935,13 +5297,22 @@ def _build_key_findings(
         "comparisons": shrink_pairs,
     }
 
-    # C-E05: TensorRT precision fidelity
+    # C-E05: TensorRT precision fidelity (mutually exclusive buckets!)
     formal_only = [r for r in fidelity_rows if r["is_formal"] == 1]
+    fp32_only = [r for r in formal_only if r.get("gate_basis") == "historical_csv"]
     trt32 = [r for r in formal_only if r["backend"] == "trt_fp32"]
     trtacc = [r for r in formal_only if r["backend"] == "trt_accel"]
     c_e05 = {
         "question": "Is accuracy degradation acceptable when converting from PyTorch to TensorRT?",
         "formal_total": len(formal_only),
+        "fp32_total": len(fp32_only),
+        "fp32_passed_vs_historical_csv": sum(1 for r in fp32_only if r.get("status_vs_historical_csv") == "PASS"),
+        "fp32_failed_vs_historical_csv": sum(1 for r in fp32_only if r.get("status_vs_historical_csv") != "PASS"),
+        "fp32_passed_vs_ieee_supplementary": sum(
+            1 for r in fp32_only if r.get("status_vs_haiqin_ieee_fp32") == "PASS"
+        ),
+        "accel_passed_vs_jetson_gpu": sum(1 for r in trtacc if r["status"] == "PASS"),
+        "accel_total": len(trtacc),
         "formal_passed": sum(1 for r in formal_only if r["status"] == "PASS"),
         "trt_fp32_passed": sum(1 for r in trt32 if r["status"] == "PASS"),
         "trt_fp32_total": len(trt32),
@@ -3949,6 +5320,7 @@ def _build_key_findings(
             (r["abs_delta_mae_m"] for r in trt32 if r["abs_delta_mae_m"] is not None), default=None
         ),
         "trt_fp16_probe_passed": sum(1 for r in probe_rows if r["status"] == "PASS"),
+        "trt_fp16_probe_failed": sum(1 for r in probe_rows if r["status"] != "PASS"),
         "trt_fp16_probe_failed_configs": [r["config_id"] for r in probe_rows if r["status"] != "PASS"],
         "trt_accel_passed": sum(1 for r in trtacc if r["status"] == "PASS"),
         "trt_accel_total": len(trtacc),
@@ -4008,7 +5380,10 @@ def audit_topic11_results(
     modes: tuple[str, ...] | list[str] = ("15W", "10W"),
     gates_json: Path | str | dict[str, Any] | None = None,
     closing_gates_json: Path | str | dict[str, Any] | None = None,
+    author_exceptions: Path | str | list[dict[str, Any]] | dict[str, Any] | None = None,
+    provenance_class: str = "R1重算",
     project_root: Path | str = PROJECT,
+    allow_overwrite_r1_summary: bool = False,
 ) -> dict[str, Any]:
     """Run complete independent Topic 11 audit and write all summary artifacts.
 
@@ -4017,6 +5392,12 @@ def audit_topic11_results(
     proj = Path(project_root).resolve()
     out_dir = Path(output_dir).resolve()
     assert_not_protected_output_dir(out_dir, proj)
+    r1_protected = (proj / "output" / "data" / "topic11-jetson-edge-summary").resolve()
+    if not allow_overwrite_r1_summary and (out_dir == r1_protected or r1_protected in out_dir.parents):
+        raise PermissionError(
+            f"Refusing to overwrite protected R1 summary directory {r1_protected}; "
+            "write to an isolated review/R2 directory or pass allow_overwrite_r1_summary=True explicitly."
+        )
 
     raw_path = Path(raw_dir).resolve()
     bundle_path = Path(bundle_dir).resolve() if bundle_dir is not None else None
@@ -4025,18 +5406,40 @@ def audit_topic11_results(
     modes_tuple = tuple(str(m) for m in modes)
     if not modes_tuple or any(m not in POWER_MODE_CONTRACTS for m in modes_tuple) or len(set(modes_tuple)) != len(modes_tuple):
         raise ValueError(f"Invalid --modes {modes_tuple!r}; expected unique subset of ('15W', '10W')")
+    if provenance_class not in PROVENANCE_CLASSES:
+        raise ValueError(
+            f"Invalid --provenance-class {provenance_class!r}; expected one of {PROVENANCE_CLASSES}"
+        )
 
     plan_rows = load_asset_plan(plan_path)
     plan_by_id = {r["config_id"]: r for r in plan_rows}
     failures: list[str] = []
+
+    validated_exceptions: list[dict[str, Any]] = []
+    if author_exceptions is not None:
+        try:
+            validated_exceptions = load_author_exceptions(author_exceptions)
+        except Exception as exc:
+            failures.append(str(exc))
 
     # 1. Manifests & environment
     bundle_info = _audit_manifests_and_env(raw_path, bundle_path, plan_rows, failures)
 
     # 2. Fidelity (frontends + 116 formal + 24 FP16 probes + NPY v1.0 scores)
     fidelity_rows, formal_fidelity_by_key, frontend_summary, probe_rows = _audit_fidelity(
-        raw_path, bundle_path, plan_rows, plan_by_id, bundle_info, failures
+        raw_path,
+        bundle_path,
+        plan_rows,
+        plan_by_id,
+        bundle_info,
+        failures,
+        author_exceptions=validated_exceptions,
     )
+    formal_fidelity_preds_by_key: dict[tuple[str, str], list[float]] = {
+        k: v["_pred_range_km"]
+        for k, v in formal_fidelity_by_key.items()
+        if isinstance(v.get("_pred_range_km"), list) and len(v["_pred_range_km"]) == WINDOW_COUNT
+    }
 
     # 3. Static footprint (30 assets, binary KiB/MiB/GiB units)
     static_rows = _audit_static_resources(
@@ -4065,18 +5468,29 @@ def audit_topic11_results(
             slow_probe_info,
             bundle_info,
             failures,
+            formal_fidelity_preds_by_key=formal_fidelity_preds_by_key,
         )
         mode_results[mode] = mres
         all_latency_records.extend(mres["valid_latency_records"])
         all_power_records.extend(mres["valid_power_records"])
 
-    # 6. 3-round aggregation + strict CV < 0.10 + CPK-Net speedup
+    # 6. 3-round aggregation + strict CV < 0.10 + pooled R7 P99 + CPK-Net speedup
     latency_agg, latency_cv_entries = _aggregate_latency_and_cv(
         all_latency_records, plan_rows, plan_by_id, modes_tuple, failures
     )
     power_agg, power_cv_entries = _aggregate_power_and_cv(
         all_power_records, plan_rows, plan_by_id, modes_tuple, failures
     )
+
+    # Strip private transient fields before serialization
+    fid_engineering_failed_map: dict[tuple[str, str], bool] = {}
+    for row in fidelity_rows:
+        eng_flag = bool(row.pop("_engineering_failed", False))
+        if row.get("is_formal") == 1:
+            fid_engineering_failed_map[(str(row["config_id"]), str(row["backend"]))] = eng_flag
+        row.pop("_pred_range_km", None)
+    for row in all_latency_records:
+        row.pop("_wall_ms_values", None)
 
     # 7. Merge & verify validation gates (wave0 quick/smoke + closing quick/smoke)
     merged_gates: dict[str, Any] = {}
@@ -4102,16 +5516,162 @@ def audit_topic11_results(
         merged_gates if merged_gates else None, bundle_info, proj, failures
     )
 
-    # 8. Determine overall audit status strictly
+    # 8. Mutually exclusive fidelity buckets, downstream dependencies & 4-field independent signoff
+    formal_fid = [r for r in fidelity_rows if r["is_formal"] == 1]
+    fp32_formal = [r for r in formal_fid if r.get("gate_basis") == "historical_csv"]
+    accel_formal = [r for r in formal_fid if r.get("gate_basis") == "jetson_gpu_native_fp32"]
+
+    fp32_passed_vs_hist = sum(1 for r in fp32_formal if r.get("status_vs_historical_csv") == "PASS" and r["status"] == "PASS")
+    fp32_failed_vs_hist = sum(1 for r in fp32_formal if r.get("status_vs_historical_csv") != "PASS" or r["status"] != "PASS")
+    fp32_passed_vs_ieee = sum(1 for r in fp32_formal if r.get("status_vs_haiqin_ieee_fp32") == "PASS")
+    fp32_passed_under_exc = sum(1 for r in fp32_formal if r.get("r2_scope_status") == "PASS_UNDER_EXCEPTION")
+    accel_passed_vs_gpu = sum(1 for r in accel_formal if r["status"] == "PASS")
+    accel_failed_vs_gpu = sum(1 for r in accel_formal if r["status"] != "PASS")
+    probes_passed = sum(1 for r in probe_rows if r["status"] == "PASS")
+    probes_failed = sum(1 for r in probe_rows if r["status"] != "PASS")
+
+    # Downstream dependency accounting for historical-CSV FP32 failures (direct FP32 vs indirect trt_accel)
+    hist_failed_pairs = {
+        (str(r["config_id"]), str(r["backend"]))
+        for r in fp32_formal
+        if r.get("status_vs_historical_csv") != "PASS" or r["status"] != "PASS"
+    }
+    hist_failed_cids = sorted({cid for cid, _ in hist_failed_pairs})
+    downstream_lat_direct: list[list[Any]] = []
+    downstream_lat_indirect: list[list[Any]] = []
+    downstream_pwr_direct: list[list[Any]] = []
+    downstream_pwr_indirect: list[list[Any]] = []
+    for r in all_latency_records:
+        cid = str(r["config_id"])
+        be = str(r["backend"])
+        fid_be = BENCHMARK_BACKEND_TO_FIDELITY[be]
+        klist = [r["power_mode"], r["round"], "latency", be, cid]
+        if (cid, fid_be) in hist_failed_pairs:
+            downstream_lat_direct.append(klist)
+        elif fid_be == "trt_accel" and (cid, "gpu_native_fp32") in hist_failed_pairs:
+            downstream_lat_indirect.append(klist)
+    for r in all_power_records:
+        cid = str(r["config_id"])
+        be = str(r["backend"])
+        fid_be = BENCHMARK_BACKEND_TO_FIDELITY[be]
+        klist = [r["power_mode"], r["round"], "power", be, cid]
+        if (cid, fid_be) in hist_failed_pairs:
+            downstream_pwr_direct.append(klist)
+        elif fid_be == "trt_accel" and (cid, "gpu_native_fp32") in hist_failed_pairs:
+            downstream_pwr_indirect.append(klist)
+
+    historical_fidelity_downstream_deps = {
+        "failed_configs": hist_failed_cids,
+        "failed_fp32_paths": sorted([f"{c}/{b}" for c, b in hist_failed_pairs]),
+        "latency_direct_fp32_count": len(downstream_lat_direct),
+        "latency_indirect_trt_accel_count": len(downstream_lat_indirect),
+        "latency_total_affected_count": len(downstream_lat_direct) + len(downstream_lat_indirect),
+        "power_direct_fp32_count": len(downstream_pwr_direct),
+        "power_indirect_trt_accel_count": len(downstream_pwr_indirect),
+        "power_total_affected_count": len(downstream_pwr_direct) + len(downstream_pwr_indirect),
+        "total_affected_records": (
+            len(downstream_lat_direct)
+            + len(downstream_lat_indirect)
+            + len(downstream_pwr_direct)
+            + len(downstream_pwr_indirect)
+        ),
+        "latency_direct_keys": downstream_lat_direct,
+        "latency_indirect_keys": downstream_lat_indirect,
+        "power_direct_keys": downstream_pwr_direct,
+        "power_indirect_keys": downstream_pwr_indirect,
+    }
+
+    # Classify failures into engineering vs scientific CV vs scientific fidelity
+    engineering_failures: list[str] = []
+    scientific_cv_failures: list[str] = []
+    scientific_fidelity_failures: list[str] = []
+    unresolved_scientific_fidelity_failures: list[str] = []
+
+    for msg in failures:
+        if msg.startswith("[CHK-CV-STRICT]"):
+            scientific_cv_failures.append(msg)
+        elif msg.startswith("fidelity:") and ("[CHK-FID-HIST-FAIL]" in msg or "[CHK-FID-ACCEL-FAIL]" in msg):
+            prefix = msg.split(":", 2)[1].strip()
+            cid_part, _, be_part = prefix.partition("/")
+            if fid_engineering_failed_map.get((cid_part, be_part), True):
+                engineering_failures.append(msg)
+            else:
+                scientific_fidelity_failures.append(msg)
+                frow = formal_fidelity_by_key.get((cid_part, be_part))
+                if frow is None or frow.get("r2_scope_status") != "PASS_UNDER_EXCEPTION":
+                    unresolved_scientific_fidelity_failures.append(msg)
+        else:
+            engineering_failures.append(msg)
+
+    # Determine overall strict R1 status + 4-field independent R2 signoff
     is_dual_mode = set(modes_tuple) == {"15W", "10W"}
     if failures:
         overall_status = "FAIL"
+        r1_strict_status = "FAIL"
     elif not is_dual_mode:
         overall_status = "PROVISIONAL_PASS"
+        r1_strict_status = "PARTIAL"
     elif not gate_audit["all_four_gates_verified"]:
         overall_status = "PENDING_CLOSING_GATE"
+        r1_strict_status = "UNVERIFIED"
     else:
         overall_status = "PASS"
+        r1_strict_status = "PASS"
+
+    any_gate_verified = any(g["verified"] for g in gate_audit["gates"].values())
+    if engineering_failures:
+        r2_engineering_status = "FAIL"
+    elif gate_audit["all_four_gates_verified"]:
+        r2_engineering_status = "PASS"
+    elif any_gate_verified:
+        r2_engineering_status = "PARTIAL"
+    else:
+        r2_engineering_status = "UNVERIFIED"
+
+    if engineering_failures or scientific_cv_failures or unresolved_scientific_fidelity_failures:
+        r2_frozen_scope_status = "FAIL"
+    elif not is_dual_mode:
+        r2_frozen_scope_status = "PARTIAL"
+    elif not gate_audit["all_four_gates_verified"]:
+        r2_frozen_scope_status = "UNVERIFIED"
+    else:
+        r2_frozen_scope_status = "PASS"
+
+    if r2_frozen_scope_status == "FAIL" or r2_engineering_status == "FAIL":
+        paper_eligibility = "FAIL"
+    else:
+        # Automated auditor never lifts paper read-only lock without manual report/figure/Appendix D review
+        paper_eligibility = "UNVERIFIED"
+
+    signoff_block = {
+        "r1_strict_original_spec_status": r1_strict_status,
+        "r2_engineering_status": r2_engineering_status,
+        "r2_engineering_raw_audit_passed": not engineering_failures,
+        "r2_frozen_scope_status": r2_frozen_scope_status,
+        "paper_eligibility": paper_eligibility,
+        "provenance_class": provenance_class,
+        "applied_author_exceptions": [
+            {
+                "exception_id": exc["exception_id"],
+                "decided_date": exc["decided_date"],
+                "asset_ids": exc["asset_ids"],
+                "backends": exc["backends"],
+                "authored_by": exc["authored_by"],
+                "scope": exc["scope"],
+            }
+            for exc in validated_exceptions
+        ],
+        "failure_breakdown": {
+            "engineering_count": len(engineering_failures),
+            "scientific_cv_count": len(scientific_cv_failures),
+            "scientific_fidelity_count": len(scientific_fidelity_failures),
+            "scientific_fidelity_unresolved_count": len(unresolved_scientific_fidelity_failures),
+        },
+        "paper_eligibility_note": (
+            "Manual verification of report, figures, Appendix D, and author approval is required "
+            "before lifting paper read-only status."
+        ),
+    }
 
     # 9. Write all deliverables atomically
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -4197,6 +5757,8 @@ def audit_topic11_results(
         "max_abs_diff_m",
         "max_score_abs_diff",
         "score_argmax_flip_count",
+        "range_argmax_flip_count",
+        "min_top1_top2_margin",
         "bin_flip_count",
         "max_jump_m",
         "fallback_used",
@@ -4212,6 +5774,8 @@ def audit_topic11_results(
         "status_vs_haiqin_ieee_fp32",
         "historical_tf32_provenance_gap",
         "gate_basis",
+        "r2_scope_status",
+        "author_exception_id",
         "status",
         "fail_reason",
     ]
@@ -4263,6 +5827,9 @@ def audit_topic11_results(
         "zero_overrun_full_replay",
         "mean_abs_sum_gap_ms",
         "max_abs_sum_gap_ms",
+        "max_pred_recon_diff_m",
+        "fidelity_status",
+        "fidelity_passed",
         "engine_sha256",
         "attempt_relpath",
     ]
@@ -4301,6 +5868,13 @@ def audit_topic11_results(
         "median_wall_ms",
         "p95_wall_ms",
         "p99_wall_ms",
+        "mor_p99_wall_ms",
+        "pooled_median_wall_ms",
+        "pooled_p95_wall_ms",
+        "pooled_p99_wall_ms",
+        "pooled_minus_mor_p99_ms",
+        "tail900_p99_wall_ms",
+        "tail900_minus_full_p99_pct",
         "max_wall_ms",
         "stage_a_mean_ms",
         "stage_b_mean_ms",
@@ -4309,6 +5883,7 @@ def audit_topic11_results(
         "rtf_max",
         "total_overrun_count",
         "all_rounds_zero_overrun_full_replay",
+        "fidelity_passed",
         "speedup_anchor_config_id",
         "speedup_vs_cpk_mean",
         "speedup_vs_cpk_p99",
@@ -4320,7 +5895,10 @@ def audit_topic11_results(
         lat_agg_cols,
         latency_agg,
         title="Topic 11 Three-Round Aggregated Latency & CPK-Net Speedup",
-        note=f"CV = sample_std(ddof=1)/mean across rounds 1..3; pass requires CV < {CV_MAX_STRICT_LT:.2f} strictly.",
+        note=(
+            f"CV = sample_std(ddof=1)/mean across rounds 1..3; pass requires CV < {CV_MAX_STRICT_LT:.2f} strictly "
+            "(exact Decimal check). Primary P99 = pooled_p99_wall_ms (linear R7); mor_p99_wall_ms / p99_wall_ms preserved."
+        ),
     )
     deliverables["latency_aggregated_csv"] = str(lat_agg_csv)
     deliverables["latency_aggregated_md"] = str(lat_agg_md)
@@ -4356,6 +5934,9 @@ def audit_topic11_results(
         "sustained_delta_w",
         "sustained_mean_wall_ms",
         "sustained_energy_mj_per_window",
+        "sustained_total_energy_mj_per_window",
+        "integral_total_energy_mj_per_window",
+        "integral_incremental_energy_mj_per_window",
         "fast_check_10win_mean_ms",
         "replay_1hz_skipped",
         "replay_1hz_skip_proof_valid",
@@ -4378,6 +5959,9 @@ def audit_topic11_results(
         "cooldown_duration_s",
         "cooldown_end_tj_c",
         "cooldown_passed",
+        "max_pred_recon_diff_m",
+        "fidelity_status",
+        "fidelity_passed",
         "engine_sha256",
         "attempt_relpath",
     ]
@@ -4413,6 +5997,11 @@ def audit_topic11_results(
         "sustained_delta_w_mean",
         "sustained_mean_wall_ms",
         "sustained_energy_mj_per_window_mean",
+        "sustained_total_energy_mj_per_window_mean",
+        "integral_total_energy_mj_per_window_mean",
+        "integral_incremental_energy_mj_per_window_mean",
+        "incremental_energy_cv",
+        "total_energy_cv",
         "replay_1hz_measured_rounds",
         "replay_1hz_compliant_rounds",
         "replay_1hz_skipped_rounds",
@@ -4425,6 +6014,7 @@ def audit_topic11_results(
         "max_tj_c",
         "max_gpu_freq_mhz",
         "max_cpu_freq_mhz",
+        "fidelity_passed",
     ]
     pwr_agg_csv, pwr_agg_md = write_csv_and_md(
         out_dir,
@@ -4441,10 +6031,15 @@ def audit_topic11_results(
     repro_payload = {
         "schema": BATCH_SCHEMA_VERSION,
         "generated_utc": utc_now_iso(),
+        "provenance_class": provenance_class,
         "audited_modes": list(modes_tuple),
         "quantile_method": QUANTILE_METHOD,
         "cv_threshold_strict_lt": CV_MAX_STRICT_LT,
         "status": "PASS" if not failures else "FAIL",
+        "r1_strict_original_spec_status": r1_strict_status,
+        "r2_engineering_status": r2_engineering_status,
+        "r2_frozen_scope_status": r2_frozen_scope_status,
+        "paper_eligibility": paper_eligibility,
         "expected_counts": {
             "total": len(modes_tuple) * (333 + 138),
             "latency": len(modes_tuple) * 333,
@@ -4475,6 +6070,7 @@ def audit_topic11_results(
                 {"power_mode": m, **x} for m in modes_tuple for x in mode_results[m]["failed_fidelity_references"]
             ],
         },
+        "historical_fidelity_failure_downstream_deps": historical_fidelity_downstream_deps,
         "window_count_checks": {m: mode_results[m]["window_count_check"] for m in modes_tuple},
         "hardware_mode_checks": mode_hw_checks,
         "idle_baselines": mode_baselines,
@@ -4493,6 +6089,9 @@ def audit_topic11_results(
             {"power_mode": m, **x} for m in modes_tuple for x in mode_results[m]["cooldown_failures"]
         ],
         "frontend_checks": frontend_summary,
+        "engineering_failures": engineering_failures,
+        "scientific_cv_failures": scientific_cv_failures,
+        "scientific_fidelity_failures": scientific_fidelity_failures,
         "failures": failures,
     }
     repro_path = out_dir / "reproducibility_check.json"
@@ -4503,7 +6102,12 @@ def audit_topic11_results(
     ledger_payload = {
         "schema": BATCH_SCHEMA_VERSION,
         "generated_utc": utc_now_iso(),
+        "provenance_class": provenance_class,
         "status": overall_status,
+        "r1_strict_original_spec_status": r1_strict_status,
+        "r2_engineering_status": r2_engineering_status,
+        "r2_frozen_scope_status": r2_frozen_scope_status,
+        "paper_eligibility": paper_eligibility,
         "batch_id": bundle_info.get("batch_id"),
         "audited_modes": list(modes_tuple),
         "hashes": {
@@ -4550,7 +6154,11 @@ def audit_topic11_results(
     ledger_md_lines = [
         "# Topic 11 Validation & Evidence Run Ledger",
         "",
-        f"- **Status**: `{overall_status}`",
+        f"- **Status (strict R1)**: `{overall_status}` (`r1_strict_original_spec_status={r1_strict_status}`)",
+        f"- **R2 Engineering Status**: `{r2_engineering_status}`",
+        f"- **R2 Frozen Scope Status**: `{r2_frozen_scope_status}`",
+        f"- **Paper Eligibility**: `{paper_eligibility}`",
+        f"- **Provenance Class**: `{provenance_class}`",
         f"- **Generated (UTC)**: `{ledger_payload['generated_utc']}`",
         f"- **Batch ID**: `{bundle_info.get('batch_id') or '—'}`",
         f"- **Audited Modes**: `{', '.join(modes_tuple)}`",
@@ -4567,9 +6175,9 @@ def audit_topic11_results(
     for gname in ("wave0_quick", "wave0_smoke", "closing_quick", "closing_smoke"):
         gd = gate_audit["gates"][gname]
         ledger_md_lines.append(
-            f"| {gname} | {gd['expected_suite']} | {gd['run_id'] or '—'} | {gd['status'] or '—'} | "
-            f"{gd.get('exit_code') if gd.get('exit_code') is not None else '—'} | "
-            f"{gd['source_sha256'] or '—'} | {gd['code_sha256'] or '—'} | {gd['verified']} |"
+            f"| {_fmt_md_cell(gname)} | {_fmt_md_cell(gd['expected_suite'])} | {_fmt_md_cell(gd['run_id'])} | "
+            f"{_fmt_md_cell(gd['status'])} | {_fmt_md_cell(gd.get('exit_code'))} | "
+            f"{_fmt_md_cell(gd['source_sha256'])} | {_fmt_md_cell(gd['code_sha256'])} | {_fmt_md_cell(gd['verified'])} |"
         )
     ledger_md_lines.extend(
         [
@@ -4582,8 +6190,9 @@ def audit_topic11_results(
     )
     for r in plan_rows:
         ledger_md_lines.append(
-            f"| {r['config_id']} | {r['method']} | {r['protocol']} | {r['density']} | "
-            f"{r['kind']} | {r['model']} | {r['run_id']} |"
+            f"| {_fmt_md_cell(r['config_id'])} | {_fmt_md_cell(r['method'])} | {_fmt_md_cell(r['protocol'])} | "
+            f"{_fmt_md_cell(r['density'])} | {_fmt_md_cell(r['kind'])} | {_fmt_md_cell(r['model'])} | "
+            f"{_fmt_md_cell(r['run_id'])} |"
         )
     ledger_md_lines.append("")
     ledger_md_path = out_dir / "run-ledger.md"
@@ -4594,7 +6203,6 @@ def audit_topic11_results(
     key_findings, paired_10w_vs_15w = _build_key_findings(
         static_rows, fidelity_rows, probe_rows, latency_agg, power_agg, modes_tuple
     )
-    formal_fid = [r for r in fidelity_rows if r["is_formal"] == 1]
     summary_path = out_dir / "summary.json"
     deliverables["summary_json"] = str(summary_path)
 
@@ -4602,6 +6210,12 @@ def audit_topic11_results(
         "schema": BATCH_SCHEMA_VERSION,
         "generated_utc": utc_now_iso(),
         "status": overall_status,
+        "r1_strict_original_spec_status": r1_strict_status,
+        "r2_engineering_status": r2_engineering_status,
+        "r2_frozen_scope_status": r2_frozen_scope_status,
+        "paper_eligibility": paper_eligibility,
+        "provenance_class": provenance_class,
+        "signoff": signoff_block,
         "batch_id": bundle_info.get("batch_id"),
         "audited_modes": list(modes_tuple),
         "is_dual_mode": is_dual_mode,
@@ -4612,26 +6226,26 @@ def audit_topic11_results(
             "static_footprint_assets": len(static_rows),
             "static_footprint_expected": 30,
             "frontend_checks_status": frontend_summary["status"],
-            "fidelity_formal_passed": sum(1 for r in formal_fid if r["status"] == "PASS"),
-            "fidelity_formal_passed_vs_historical_csv": sum(
-                1
-                for r in formal_fid
-                if r["status"] == "PASS" and r.get("gate_basis") != "haiqin_ieee_fp32_dual_ref"
-            ),
-            "fidelity_formal_passed_via_haiqin_ieee_dual_ref": sum(
-                1
-                for r in formal_fid
-                if r["status"] == "PASS" and r.get("gate_basis") == "haiqin_ieee_fp32_dual_ref"
-            ),
+            # Mutually exclusive fidelity buckets (NO merging of accel into historical!)
+            "fp32_expected": len(fp32_formal),
+            "fp32_passed_vs_historical_csv": fp32_passed_vs_hist,
+            "fp32_failed_vs_historical_csv": fp32_failed_vs_hist,
+            "fp32_passed_vs_ieee_supplementary": fp32_passed_vs_ieee,
+            "fp32_passed_under_author_exception": fp32_passed_under_exc,
+            "accel_expected": len(accel_formal),
+            "accel_passed_vs_jetson_gpu": accel_passed_vs_gpu,
+            "accel_failed_vs_jetson_gpu": accel_failed_vs_gpu,
+            "probes_passed": probes_passed,
+            "probes_failed": probes_failed,
+            "fidelity_probes_total": len(probe_rows),
+            # Legacy keys fixed to truthful mutually exclusive values
+            "fidelity_formal_passed": fp32_passed_vs_hist + accel_passed_vs_gpu,
+            "fidelity_formal_passed_vs_historical_csv": fp32_passed_vs_hist,
+            "fidelity_formal_passed_via_haiqin_ieee_dual_ref": 0,
             "historical_tf32_provenance_gap_configs": sorted(
-                {
-                    r["config_id"]
-                    for r in formal_fid
-                    if r.get("gate_basis") == "haiqin_ieee_fp32_dual_ref"
-                }
+                {r["config_id"] for r in fp32_formal if r.get("historical_tf32_provenance_gap") == 1}
             ),
             "fidelity_formal_expected": 116,
-            "fidelity_probes_total": len(probe_rows),
             "latency_valid_records": len(all_latency_records),
             "latency_expected_records": len(modes_tuple) * 333,
             "power_valid_records": len(all_power_records),
@@ -4640,8 +6254,15 @@ def audit_topic11_results(
             "total_expected_records": len(modes_tuple) * 471,
             "per_mode_window_counts": {m: mode_results[m]["window_count_check"] for m in modes_tuple},
         },
+        "historical_fidelity_failure_downstream_deps": historical_fidelity_downstream_deps,
         "key_findings": key_findings,
         "paired_10w_vs_15w": paired_10w_vs_15w,
+        "engineering_failure_count": len(engineering_failures),
+        "scientific_cv_failure_count": len(scientific_cv_failures),
+        "scientific_fidelity_failure_count": len(scientific_fidelity_failures),
+        "engineering_failures": engineering_failures,
+        "scientific_cv_failures": scientific_cv_failures,
+        "scientific_fidelity_failures": scientific_fidelity_failures,
         "failure_count": len(failures),
         "failures": failures,
         "deliverables": deliverables,
@@ -4706,6 +6327,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional JSON providing or overriding closing validation gates (closing_quick, closing_smoke).",
     )
     p.add_argument(
+        "--author-exceptions",
+        type=Path,
+        default=None,
+        help="Optional JSON file of manual AuthorException records (only affects r2_frozen_scope_status; never overrides r1_strict_original_spec_status).",
+    )
+    p.add_argument(
+        "--provenance-class",
+        choices=PROVENANCE_CLASSES,
+        default="R1重算",
+        help="Provenance class tag recorded in summary/ledger artifacts.",
+    )
+    p.add_argument(
         "--allow-provisional",
         action="store_true",
         help="Return exit code 0 for PROVISIONAL_PASS or PENDING_CLOSING_GATE (never upgrades summary status to PASS).",
@@ -4723,14 +6356,23 @@ def main(argv: list[str] | None = None) -> int:
         modes=tuple(args.modes),
         gates_json=args.gates_json,
         closing_gates_json=args.closing_gates_json,
+        author_exceptions=args.author_exceptions,
+        provenance_class=args.provenance_class,
     )
     print(
         json.dumps(
             {
                 "status": summary["status"],
+                "r1_strict_original_spec_status": summary["r1_strict_original_spec_status"],
+                "r2_engineering_status": summary["r2_engineering_status"],
+                "r2_frozen_scope_status": summary["r2_frozen_scope_status"],
+                "paper_eligibility": summary["paper_eligibility"],
                 "audited_modes": summary["audited_modes"],
                 "coverage": summary["coverage"],
                 "failure_count": summary["failure_count"],
+                "engineering_failure_count": summary["engineering_failure_count"],
+                "scientific_cv_failure_count": summary["scientific_cv_failure_count"],
+                "scientific_fidelity_failure_count": summary["scientific_fidelity_failure_count"],
                 "failures_preview": summary["failures"][:10],
                 "summary_json": summary["deliverables"]["summary_json"],
             },

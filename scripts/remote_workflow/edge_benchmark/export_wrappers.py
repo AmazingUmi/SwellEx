@@ -17,9 +17,10 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import subprocess
 import time
-from typing import Any
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 import torch
@@ -40,43 +41,59 @@ from scripts.network_training.neural.paper_models.configs import (
 from scripts.network_training.neural.paper_models.ld import LabelDistributionCNN
 from scripts.network_training.neural.paper_models.mtcl import MtclPaperNet
 from scripts.remote_workflow.edge_benchmark import atomic_write_json, sha256_file
+from scripts.remote_workflow.edge_benchmark import precision_audit as _pa
 
 
-def disable_tf32_ieee() -> dict[str, Any]:
-    """Disable TF32 and AMP using the version-appropriate PyTorch IEEE FP32 API.
+def disable_tf32_ieee(
+    *,
+    torch_mod: Any = None,
+    process_role: str = "disable_tf32_ieee",
+    kind: str | None = None,
+) -> dict[str, Any]:
+    """Disable TF32 via ``precision_audit.apply_tf32_setting(..., enabled=False)``.
 
-    Never mixes the legacy ``allow_tf32`` attribute with the newer
-    ``fp32_precision`` API inside the same process (per topic11-task-spec §2.3).
+    Never mixes the legacy ``allow_tf32`` attribute with the newer ``fp32_precision``
+    API inside the same process, and captures effective TF32 flags, AMP state, and all
+    TF32 environment overrides in one ``PrecisionRecord``.
     """
+    tmod = torch if torch_mod is None else torch_mod
+    chosen_api = _pa.apply_tf32_setting(tmod, enabled=False)
+    env = {k: os.environ.get(k) for k in _pa.ENV_OVERRIDE_KEYS}
+    rec = _pa.read_effective_precision(
+        tmod,
+        chosen_api,
+        process_role=process_role,
+        pid=os.getpid(),
+        interfaces_used=(chosen_api,),
+        env=env,
+        kind=kind,
+    )
     info: dict[str, Any] = {
-        "torch_version": torch.__version__,
-        "cuda_available": bool(torch.cuda.is_available()),
-        "env_NVIDIA_TF32_OVERRIDE": os.environ.get("NVIDIA_TF32_OVERRIDE"),
-        "env_TORCH_ALLOW_TF32_CUBLAS_OVERRIDE": os.environ.get(
-            "TORCH_ALLOW_TF32_CUBLAS_OVERRIDE"
-        ),
+        "torch_version": rec.torch_version,
+        "cuda_available": rec.cuda_used,
+        "amp_enabled": rec.amp_enabled,
+        "env": dict(env),
+        "env_NVIDIA_TF32_OVERRIDE": env["NVIDIA_TF32_OVERRIDE"],
+        "env_TORCH_ALLOW_TF32_CUBLAS_OVERRIDE": env["TORCH_ALLOW_TF32_CUBLAS_OVERRIDE"],
+        "env_TORCH_ALLOW_TF32_CUDNN_OVERRIDE": env["TORCH_ALLOW_TF32_CUDNN_OVERRIDE"],
+        "precision_api": chosen_api,
+        "tf32_evidence_status": _pa.tf32_evidence_status(rec).value,
+        "precision_record": rec.to_dict(),
     }
-    if hasattr(torch.backends.cuda.matmul, "fp32_precision") and hasattr(
-        torch.backends.cudnn, "fp32_precision"
-    ):
-        torch.backends.cuda.matmul.fp32_precision = "ieee"
-        torch.backends.cudnn.fp32_precision = "ieee"
-        if hasattr(torch.backends.cudnn, "conv") and hasattr(
-            torch.backends.cudnn.conv, "fp32_precision"
-        ):
-            torch.backends.cudnn.conv.fp32_precision = "ieee"
-            info["cudnn_conv_fp32_precision"] = str(torch.backends.cudnn.conv.fp32_precision)
+    if chosen_api == _pa.API_NEW:
         info["api"] = "fp32_precision_ieee"
-        info["matmul_fp32_precision"] = str(torch.backends.cuda.matmul.fp32_precision)
-        info["cudnn_fp32_precision"] = str(torch.backends.cudnn.cudnn_fp32_precision) if hasattr(
-            torch.backends.cudnn, "cudnn_fp32_precision"
-        ) else str(torch.backends.cudnn.fp32_precision)
+        info["matmul_fp32_precision"] = str(tmod.backends.cuda.matmul.fp32_precision)
+        info["cudnn_fp32_precision"] = str(tmod.backends.cudnn.fp32_precision)
+        conv = getattr(tmod.backends.cudnn, "conv", None)
+        if conv is not None and hasattr(conv, "fp32_precision"):
+            info["cudnn_conv_fp32_precision"] = str(conv.fp32_precision)
+        rnn = getattr(tmod.backends.cudnn, "rnn", None)
+        if rnn is not None and hasattr(rnn, "fp32_precision"):
+            info["cudnn_rnn_fp32_precision"] = str(rnn.fp32_precision)
     else:
-        torch.backends.cuda.matmul.allow_tf32 = False
-        torch.backends.cudnn.allow_tf32 = False
         info["api"] = "allow_tf32_false"
-        info["matmul_allow_tf32"] = bool(torch.backends.cuda.matmul.allow_tf32)
-        info["cudnn_allow_tf32"] = bool(torch.backends.cudnn.allow_tf32)
+        info["matmul_allow_tf32"] = rec.matmul_tf32
+        info["cudnn_allow_tf32"] = rec.cudnn_tf32
     return info
 
 
@@ -253,6 +270,214 @@ def load_frozen_asset(
         model=model,
         input_signature=input_sig,
         native_input_signature=native_sig,
+        target_mean_km=y_mean,
+        target_std_km=y_std,
+        discrete=discrete,
+        range_grid_km=range_grid,
+        depth_grid_m=None,
+    )
+
+
+_TORCH_DTYPE_BY_NAME: dict[str, torch.dtype] = {
+    "float16": torch.float16,
+    "bfloat16": torch.bfloat16,
+    "float32": torch.float32,
+    "float64": torch.float64,
+    "int8": torch.int8,
+    "uint8": torch.uint8,
+    "int16": torch.int16,
+    "int32": torch.int32,
+    "int64": torch.int64,
+    "bool": torch.bool,
+    "complex64": torch.complex64,
+    "complex128": torch.complex128,
+}
+
+
+def _reconstruct_torch_tensor(value: Any) -> torch.Tensor:
+    """Convert a PyTorch tensor, ``BytesTensor``, or serialized slim tensor dict to ``torch.Tensor``."""
+    from scripts.remote_workflow.edge_benchmark.deploy_loader import BytesTensor
+
+    if torch.is_tensor(value):
+        return value.detach().cpu().contiguous()
+    if isinstance(value, Mapping) and (
+        "__slim_tensor__" in value
+        or ("shape" in value and "dtype" in value and ("data_b64" in value or "raw_bytes" in value))
+    ):
+        value = BytesTensor.from_dict(value)
+    if isinstance(value, BytesTensor):
+        tdtype = _TORCH_DTYPE_BY_NAME.get(value.dtype)
+        if tdtype is None:
+            raise ValueError(f"Unsupported slim tensor dtype: {value.dtype!r}")
+        raw_bytes = value.tobytes()
+        if len(raw_bytes) == 0:
+            return torch.empty(value.shape, dtype=tdtype)
+        arr = torch.frombuffer(bytearray(raw_bytes), dtype=tdtype)
+        return arr.reshape(value.shape).clone()
+    if isinstance(value, np.ndarray):
+        return torch.from_numpy(np.ascontiguousarray(value))
+    raise ValueError(f"Cannot reconstruct torch.Tensor from {type(value).__name__}")
+
+
+def _reconstruct_extra_state(obj: Any) -> Any:
+    """Recursively convert any serialized ``BytesTensor`` entries inside ``extra_state``."""
+    from scripts.remote_workflow.edge_benchmark.deploy_loader import BytesTensor
+
+    if isinstance(obj, BytesTensor):
+        return _reconstruct_torch_tensor(obj)
+    if isinstance(obj, Mapping):
+        if "__slim_tensor__" in obj or (
+            "shape" in obj and "dtype" in obj and ("data_b64" in obj or "raw_bytes" in obj)
+        ):
+            return _reconstruct_torch_tensor(obj)
+        return {k: _reconstruct_extra_state(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_reconstruct_extra_state(v) for v in obj]
+    return obj
+
+
+def load_slim_asset(
+    config_row: Mapping[str, Any],
+    slim_payload_path: Path | str,
+    device: str | torch.device = "cpu",
+    *,
+    expected_input_signature: Mapping[str, Any] | None = None,
+) -> LoadedAsset:
+    """Load an inference asset strictly from a verified slim deployment payload.
+
+    Uses ``deploy_loader.load_slim_payload`` ONLY (never loads a full legacy checkpoint).
+    Allows ``strict=False`` missing keys strictly for legally waivable training counters /
+    accumulators (e.g. ``num_batches_tracked``, ``pending_*``), rejecting any missing
+    active weights, persistent buffers, grids, or prototypes.
+    """
+    from scripts.remote_workflow.edge_benchmark import deploy_loader as dl
+
+    slim_path = Path(slim_payload_path)
+    slim_payload = dl.load_slim_payload(
+        slim_path,
+        verify_sha256=True,
+        expected_input_signature=expected_input_signature,
+    )
+
+    cid = str(config_row["config_id"])
+    kind = str(config_row["kind"])
+    model_key = str(config_row["model"])
+    discrete = bool(config_row.get("discrete", False))
+
+    if slim_payload.get("config_id") not in (cid, None):
+        raise ValueError(f"{cid}: slim payload belongs to {slim_payload['config_id']!r}")
+    scalars = dict(slim_payload.get("scalars") or {})
+    model_meta = dict(slim_payload.get("model_meta") or {})
+    extra_state_raw = slim_payload.get("extra_state") or {}
+    extra_state = _reconstruct_extra_state(extra_state_raw) if isinstance(extra_state_raw, Mapping) else {}
+
+    meta: dict[str, Any] = {}
+    if isinstance(extra_state, Mapping) and isinstance(extra_state.get("metadata"), Mapping):
+        meta.update(extra_state["metadata"])
+    meta.update(scalars)
+    meta.update(model_meta)
+
+    model_cfg = meta.get("model_config") or meta.get("config") or config_row.get("model_config")
+    if not isinstance(model_cfg, Mapping):
+        raise ValueError(f"{cid}: slim payload missing model_config in scalars/model_meta/config_row")
+
+    if kind == "neural":
+        m_name_raw = str(meta.get("model_name") or model_key)
+        m_name, cfg = model_config_from_checkpoint({"model_name": m_name_raw, "model_config": dict(model_cfg)})
+        if m_name != model_key:
+            raise ValueError(f"{cid}: slim payload model_name {m_name!r} != {model_key!r}")
+        model: nn.Module = build_model(m_name, cfg)
+    elif kind == "nativeq-target":
+        if model_key == "ACA_Author":
+            model = AcaAuthorNet(AcaAuthorConfig(**dict(model_cfg)))
+        elif model_key == "LD_Paper":
+            model = LabelDistributionCNN(LabelDistributionConfig(**dict(model_cfg)))
+        elif model_key == "MTCL_Paper":
+            model = MtclPaperNet(MtclPaperConfig(**dict(model_cfg)))
+        else:
+            raise ValueError(f"{cid}: unknown nativeq-target model {model_key!r} for slim loader")
+    else:
+        raise ValueError(f"{cid}: unsupported asset kind {kind!r} for load_slim_asset")
+
+    state_dict: dict[str, Any] = {}
+    for k, v in (slim_payload.get("tensors") or {}).items():
+        state_dict[str(k)] = _reconstruct_torch_tensor(v)
+    for k, v in (slim_payload.get("non_persistent") or {}).items():
+        if str(k) not in state_dict:
+            state_dict[str(k)] = _reconstruct_torch_tensor(v)
+
+    if isinstance(extra_state, Mapping):
+        if "_extra_state" in extra_state:
+            state_dict["_extra_state"] = extra_state["_extra_state"]
+        elif "version" in extra_state and "support_state" in extra_state:
+            state_dict["_extra_state"] = dict(extra_state)
+
+    incomp = model.load_state_dict(state_dict, strict=False)
+    waived_missing: list[str] = []
+    illegal_missing: list[str] = []
+    for k in incomp.missing_keys:
+        if dl.is_waivable_tensor(k):
+            waived_missing.append(k)
+        else:
+            illegal_missing.append(k)
+    if illegal_missing:
+        raise ValueError(
+            f"{cid}: slim_deploy missing non-waivable weights/buffers/prototypes: {illegal_missing}"
+        )
+    if incomp.unexpected_keys:
+        raise ValueError(f"{cid}: slim_deploy unexpected state_dict keys: {list(incomp.unexpected_keys)}")
+
+    model.to(device).eval()
+
+    input_sig = slim_payload.get("input_signature")
+    if expected_input_signature is not None and isinstance(input_sig, Mapping):
+        if "frequencies_hz" in expected_input_signature and "frequencies_hz" in input_sig:
+            require_matching_input_signature(dict(input_sig), dict(expected_input_signature), cid)
+
+    def _resolve_scalar(name: str) -> float | None:
+        for src in (scalars, model_meta, extra_state if isinstance(extra_state, Mapping) else {}):
+            val = src.get(name)
+            if val is not None and not isinstance(val, bool):
+                return float(val)
+        attr = getattr(model, name, None)
+        if torch.is_tensor(attr) and attr.numel() == 1:
+            return float(attr.detach().cpu().item())
+        return None
+
+    y_mean = _resolve_scalar("target_mean_km")
+    y_std = _resolve_scalar("target_std_km")
+
+    range_grid: np.ndarray | None = None
+    raw_grid = slim_payload.get("range_grid_km")
+    if raw_grid is not None:
+        if torch.is_tensor(raw_grid) or isinstance(raw_grid, dl.BytesTensor) or isinstance(raw_grid, Mapping):
+            range_grid = _reconstruct_torch_tensor(raw_grid).detach().cpu().numpy().astype(np.float32)
+        else:
+            range_grid = np.asarray(raw_grid, dtype=np.float32)
+    elif model_key == "scm_niu_fnn_range" and hasattr(model, "range_centers_km"):
+        range_grid = model.range_centers_km.detach().cpu().numpy().astype(np.float32)
+    elif model_key == "LD_Paper" and hasattr(model, "range_grid_km"):
+        range_grid = model.range_grid_km.detach().cpu().numpy().astype(np.float32)
+
+    native_sig = meta.get("native_input_signature")
+    return LoadedAsset(
+        config_id=cid,
+        kind=kind,
+        model_key=model_key,
+        artifact_path=slim_path,
+        artifact_sha256=str(slim_payload["file_sha256"]),
+        raw_checkpoint={
+            "slim_payload": True,
+            "loader_variant": dl.SLIM_LOADER_IDENTITY,
+            "loader_version": slim_payload.get("loader_version"),
+            "source_checkpoint_sha256": slim_payload.get("source_checkpoint_sha256"),
+            "slim_file_bytes": slim_payload.get("file_bytes"),
+            "slim_file_sha256": slim_payload.get("file_sha256"),
+            "waived_missing_keys": waived_missing,
+        },
+        model=model,
+        input_signature=dict(input_sig) if isinstance(input_sig, Mapping) else {},
+        native_input_signature=dict(native_sig) if isinstance(native_sig, Mapping) else None,
         target_mean_km=y_mean,
         target_std_km=y_std,
         discrete=discrete,
@@ -581,8 +806,8 @@ class StaticBridgeProtoWrapper(nn.Module):
             e_q = None
         return h_cal, z_dir, c_ind, e_q, z_str
 
-    def forward(self, features: torch.Tensor) -> torch.Tensor:
-        h_cal, z_dir, c_ind, e_q, z_str = self._encode_eval(features)
+    def retrieve(self, z_dir, c_ind, e_q, z_str):
+        """Only matching and weighted reads. The pilot reuses pre-encoded queries."""
         cos_sim = torch.matmul(z_dir, self.mem_z.transpose(0, 1))
         logits = self.scale_const.to(dtype=cos_sim.dtype, device=cos_sim.device) * cos_sim
 
@@ -603,9 +828,14 @@ class StaticBridgeProtoWrapper(nn.Module):
         y_nw = torch.matmul(weights, self.mem_y)
         z_ctx = torch.matmul(weights, self.mem_z)
 
+        e_ctx = torch.matmul(weights, self.mem_e) if self.use_radial_clean else None
+        return cos_sim, weights, y_nw, z_ctx, e_ctx
+
+    def forward(self, features: torch.Tensor) -> torch.Tensor:
+        h_cal, z_dir, c_ind, e_q, z_str = self._encode_eval(features)
+        cos_sim, weights, y_nw, z_ctx, e_ctx = self.retrieve(z_dir, c_ind, e_q, z_str)
         if self.use_radial_clean:
-            assert e_q is not None
-            e_ctx = torch.matmul(weights, self.mem_e)
+            assert e_q is not None and e_ctx is not None
             delta_e = (e_q - e_ctx).clamp(-2.5, 2.5)
             res_in = torch.cat([h_cal, z_dir - z_ctx, delta_e], dim=-1)
         else:
@@ -1213,57 +1443,168 @@ def export_wrapper_to_onnx(
     }
 
 
-def inspect_trt_layer_info(layer_info_path: Path | str) -> dict[str, Any]:
-    """Parse TensorRT 10.3 --exportLayerInfo JSON using stdlib only."""
+_ONNX_META_RE = re.compile(r"\[ONNX Layer: ([^\]]+)\]")
+
+
+def inspect_trt_layer_info(
+    layer_info_path: Path | str,
+    *,
+    requested_mode: str | None = None,
+    protected_fp32_layers: Sequence[str] | None = None,
+    command: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Audit TensorRT ``--exportLayerInfo`` JSON via ``precision_audit``.
+
+    Explicitly separates requested precision, visible I/O tensor formats, verifiable
+    weight formats, and opaque Myelin/fused layers (always tagged with
+    ``internal_accumulation_precision="unknown"``).  Consults
+    ``precision_audit.classify_layer`` and ``precision_audit.precision_claim_allowed``
+    and never emits unqualified half-precision claims.
+    """
     data = json.loads(Path(layer_info_path).read_text(encoding="utf-8"))
-    layers = data.get("Layers", data) if isinstance(data, dict) else data
-    if not isinstance(layers, list):
-        layers = []
-    precision_counts: dict[str, int] = {}
-    fp32_layers: list[str] = []
-    fp16_layers: list[str] = []
-    other_layers: list[str] = []
+    raw_layers = data.get("Layers", data) if isinstance(data, dict) else data
+    layers: list[Mapping[str, Any]] = (
+        [layer for layer in raw_layers if isinstance(layer, Mapping)] if isinstance(raw_layers, list) else []
+    )
+    bindings: list[str] = [str(b) for b in (data.get("Bindings") or ())] if isinstance(data, dict) else []
+
+    tier_counts: dict[str, int] = {}
+    io_format_counts: dict[str, int] = {}
+    binding_formats: dict[str, set[str]] = {b: set() for b in bindings}
+    weight_counts: dict[str, int] = {}
+    opaque_const_counts: dict[str, int] = {}
+    opaque_layers: list[dict[str, Any]] = []
+    fused_layers: list[dict[str, Any]] = []
+
     for layer in layers:
-        if not isinstance(layer, dict):
-            continue
         name = str(layer.get("Name", ""))
-        # TensorRT 10.3 reports explicit Precision on older builds or tensor Format/Datatype on Inputs/Outputs
-        raw_prec = str(layer.get("Precision") or "").strip().upper()
-        if raw_prec in ("FP16", "HALF"):
-            cls = "FP16"
-        elif raw_prec in ("FP32", "FLOAT"):
-            cls = "FP32"
-        else:
-            fmts: list[str] = []
-            for key in ("Outputs", "Inputs"):
-                for tinfo in layer.get(key) or []:
-                    if isinstance(tinfo, dict):
-                        ft = str(tinfo.get("Format/Datatype") or "").upper()
-                        if ft:
-                            fmts.append(ft)
-            has_half = any("HALF" in ft or "FP16" in ft for ft in fmts)
-            has_float = any("FLOAT" in ft or "FP32" in ft for ft in fmts)
-            if has_half:
-                cls = "FP16"
-            elif has_float:
-                cls = "FP32"
-            else:
-                cls = "OTHER"
-        precision_counts[cls] = precision_counts.get(cls, 0) + 1
-        if cls == "FP32":
-            fp32_layers.append(name)
-        elif cls == "FP16":
-            fp16_layers.append(name)
-        else:
-            other_layers.append(name)
+        ltype = str(layer.get("LayerType", ""))
+        tier = _pa.classify_layer(layer)
+        tier_counts[tier] = tier_counts.get(tier, 0) + 1
+
+        layer_io_fmts: set[str] = set()
+        for side in ("Inputs", "Outputs"):
+            for tinfo in layer.get(side) or ():
+                if not isinstance(tinfo, Mapping):
+                    continue
+                tname = str(tinfo.get("Name", ""))
+                fmt = _pa.normalise_tensor_format(tinfo.get("Format/Datatype"))
+                layer_io_fmts.add(fmt)
+                io_format_counts[fmt] = io_format_counts.get(fmt, 0) + 1
+                if tname in binding_formats:
+                    binding_formats[tname].add(fmt)
+                if tier == "OPAQUE_MYELIN" and "const" in tname.lower():
+                    opaque_const_counts[fmt] = opaque_const_counts.get(fmt, 0) + 1
+
+        for val in layer.values():
+            if isinstance(val, Mapping) and "Type" in val and "Count" in val:
+                wfmt = _pa.normalise_tensor_format(val.get("Type"))
+                weight_counts[wfmt] = weight_counts.get(wfmt, 0) + 1
+
+        onnx_nodes = _ONNX_META_RE.findall(str(layer.get("Metadata") or ""))
+        if tier == "OPAQUE_MYELIN":
+            opaque_layers.append(
+                {
+                    "name": name,
+                    "layer_type": ltype,
+                    "tier": tier,
+                    "visible_io_formats": sorted(layer_io_fmts),
+                    "internal_accumulation_precision": "unknown",
+                }
+            )
+        if " + " in name or len(onnx_nodes) > 1:
+            fused_layers.append(
+                {
+                    "name": name,
+                    "layer_type": ltype,
+                    "tier": tier,
+                    "onnx_node_count": len(onnx_nodes),
+                    "internal_accumulation_precision": "unknown",
+                }
+            )
+
+    protected_list = list(protected_fp32_layers or ())
+    protected_mapping = _pa.map_protected_nodes(protected_list, layers) if protected_list else []
+    protected_realisation = {
+        verdict: sum(1 for row in protected_mapping if row["verdict"] == verdict)
+        for verdict in ("VERIFIED_FP32", "CONTRADICTED_FP16", "UNVERIFIED_OPAQUE", "NOT_FOUND")
+    }
+
+    parsed_flags: list[str] = []
+    if command:
+        parsed_cmd = _pa.parse_trtexec_flags(command)
+        for fname in ("--noTF32", "--fp16", "--int8", "--bf16", "--fp8", "--best", "--tf32", "--precisionConstraints"):
+            for val in parsed_cmd["flags"].get(fname, ()):
+                parsed_flags.append(fname if val is True else f"{fname}={val}")
+
+    protection_verified = bool(protected_mapping) and (
+        protected_realisation["VERIFIED_FP32"] == len(protected_mapping)
+    )
+    claim_probe_report = {
+        "claims": {
+            "pure_half_graph_claim_allowed": False,
+            "protection_fully_verified": protection_verified,
+        }
+    }
+    all_half_allowed = bool(_pa.precision_claim_allowed(claim_probe_report, "all_layers_fp16"))
+    half_only_allowed = bool(_pa.precision_claim_allowed(claim_probe_report, "pure_half"))
+    protection_claim_allowed = bool(_pa.precision_claim_allowed(claim_probe_report, "protected nodes run in FP32"))
+
+    fp32_count = tier_counts.get("IO_FP32", 0)
+    fp16_count = tier_counts.get("IO_FP16", 0)
+    mixed_count = tier_counts.get("IO_MIXED", 0)
+    opaque_count = tier_counts.get("OPAQUE_MYELIN", 0)
+    no_float_count = tier_counts.get("NO_FLOAT_TENSORS", 0)
+
+    mode_label_map = {
+        "fp32": "fp32_no_tf32",
+        "fp16": "fp16_enabled_io_only",
+        "fp16_mixed": "fp16_mixed_constrained",
+    }
+    precision_label = mode_label_map.get(requested_mode or "", "unspecified")
+
     return {
         "total_layers": len(layers),
-        "precision_counts": precision_counts,
-        "fp32_layer_count": len(fp32_layers),
-        "fp16_layer_count": len(fp16_layers),
-        "unknown_precision_count": len(other_layers),
-        "has_fp16_layers": len(fp16_layers) > 0,
-        "has_fp32_layers": len(fp32_layers) > 0,
+        "precision_label": precision_label,
+        "layer_tiers": dict(sorted(tier_counts.items())),
+        "precision_counts": dict(sorted(tier_counts.items())),
+        "fp32_layer_count": fp32_count,
+        "fp16_layer_count": fp16_count,
+        "mixed_layer_count": mixed_count,
+        "opaque_myelin_count": opaque_count,
+        "unknown_precision_count": opaque_count + no_float_count,
+        "has_fp16_layers": (fp16_count + mixed_count) > 0,
+        "has_fp32_layers": (fp32_count + mixed_count) > 0,
+        "internal_accumulation_precision": "unknown",
+        "requested_precision": {
+            "mode": requested_mode or "unspecified",
+            "flags": parsed_flags,
+            "protected_fp32_nodes_requested": protected_list,
+        },
+        "visible_io_formats": {
+            "bindings": {k: sorted(v) for k, v in binding_formats.items()},
+            "all_layer_io_formats": sorted(io_format_counts.keys()),
+            "layer_io_format_counts": dict(sorted(io_format_counts.items())),
+        },
+        "verifiable_weight_formats": {
+            "layer_weight_types": dict(sorted(weight_counts.items())),
+            "opaque_layer_constant_formats": dict(sorted(opaque_const_counts.items())),
+            "note": "weight formats are verifiable only for non-opaque layers and named constants of opaque layers",
+        },
+        "opaque_and_fused_layers": {
+            "opaque_myelin_count": len(opaque_layers),
+            "opaque_myelin_layers": opaque_layers,
+            "fused_layer_count": len(fused_layers),
+            "fused_layers": fused_layers,
+            "internal_accumulation_precision": "unknown",
+        },
+        "protected_request_realisation": protected_realisation,
+        "protected_node_mapping": protected_mapping,
+        "claims": {
+            "all_half_graph_claim_allowed": all_half_allowed,
+            "half_precision_only_claim_allowed": half_only_allowed,
+            "protection_fully_verified": protection_claim_allowed,
+        },
     }
 
 
@@ -1353,6 +1694,25 @@ def build_trt_engine(
     reuse_existing: bool = False,
 ) -> dict[str, Any]:
     """Build a TensorRT 10.3 engine via trtexec with --noTF32 and detailed layer info."""
+    if mode not in ("fp32", "fp16", "fp16_mixed"):
+        raise ValueError(f"Unsupported TRT build mode: {mode!r}")
+
+    if mode == "fp16_mixed":
+        if not fp32_layer_names:
+            raise ValueError(
+                "mode='fp16_mixed' requires non-empty fp32_layer_names so "
+                "--precisionConstraints=obey and --layerPrecisions are never silently dropped"
+            )
+        cleaned_layers: list[str] = []
+        for layer_name in fp32_layer_names:
+            if not isinstance(layer_name, str) or not layer_name.strip():
+                raise ValueError(f"mode='fp16_mixed' received invalid fp32 layer name: {layer_name!r}")
+            cleaned_layers.append(layer_name.strip())
+    else:
+        if fp32_layer_names:
+            raise ValueError(f"fp32_layer_names is only permitted for mode='fp16_mixed', got mode={mode!r}")
+        cleaned_layers = []
+
     onnx_p = Path(onnx_path)
     eng_p = Path(engine_path)
     bdir = Path(build_dir)
@@ -1367,17 +1727,32 @@ def build_trt_engine(
         try:
             old_meta = json.loads(meta_path.read_text(encoding="utf-8"))
             cur_onnx_sha = sha256_file(onnx_p)
-            expected_layers = list(fp32_layer_names or [])
+            old_cmd = old_meta.get("command") or []
+            old_parsed = _pa.parse_trtexec_flags(old_cmd) if isinstance(old_cmd, list) else {"flags": {}, "values": {}}
+            mixed_flags_ok = (
+                mode != "fp16_mixed"
+                or (
+                    old_parsed["values"].get("--precisionConstraints") == "obey"
+                    and "--layerPrecisions" in old_parsed["flags"]
+                )
+            )
             if (
                 old_meta.get("status") == "BUILT"
                 and old_meta.get("mode") == mode
                 and old_meta.get("no_tf32") is True
+                and "--noTF32" in old_parsed["flags"]
+                and mixed_flags_ok
                 and old_meta.get("onnx_sha256") == cur_onnx_sha
-                and list(old_meta.get("protected_fp32_layers") or []) == expected_layers
+                and list(old_meta.get("protected_fp32_layers") or []) == cleaned_layers
                 and old_meta.get("engine_sha256") == sha256_file(eng_p)
             ):
-                if not old_meta.get("layer_summary"):
-                    old_meta["layer_summary"] = inspect_trt_layer_info(layer_info_path)
+                if not old_meta.get("layer_summary") or "internal_accumulation_precision" not in old_meta["layer_summary"]:
+                    old_meta["layer_summary"] = inspect_trt_layer_info(
+                        layer_info_path,
+                        requested_mode=mode,
+                        protected_fp32_layers=cleaned_layers,
+                        command=old_cmd if isinstance(old_cmd, list) else None,
+                    )
                     atomic_write_json(meta_path, old_meta)
                 return old_meta
         except Exception:
@@ -1405,12 +1780,17 @@ def build_trt_engine(
         cmd.append("--fp16")
     elif mode == "fp16_mixed":
         cmd.append("--fp16")
-        if fp32_layer_names:
-            spec = ",".join(f"{name}:fp32" for name in fp32_layer_names)
-            cmd.append("--precisionConstraints=obey")
-            cmd.append(f"--layerPrecisions={spec}")
-    else:
-        raise ValueError(f"Unsupported TRT build mode: {mode!r}")
+        spec = ",".join(f"{name}:fp32" for name in cleaned_layers)
+        cmd.append("--precisionConstraints=obey")
+        cmd.append(f"--layerPrecisions={spec}")
+
+    # Hard guard: --noTF32 MUST always be present for fp32, fp16, and fp16_mixed builds.
+    if "--noTF32" not in cmd:
+        raise RuntimeError("Internal error: --noTF32 missing from trtexec command")
+    if mode == "fp16_mixed" and (
+        "--precisionConstraints=obey" not in cmd or not any(tok.startswith("--layerPrecisions=") for tok in cmd)
+    ):
+        raise RuntimeError("Internal error: fp16_mixed missing precision constraints")
 
     t0 = time.perf_counter()
     proc = subprocess.run(
@@ -1433,7 +1813,7 @@ def build_trt_engine(
         "engine_path": str(eng_p),
         "timing_cache_path": str(timing_cache_path) if timing_cache_path else None,
         "timing_cache_existed_before": cache_existed,
-        "protected_fp32_layers": list(fp32_layer_names or []),
+        "protected_fp32_layers": cleaned_layers,
         "layer_info_path": str(layer_info_path),
         "build_log_path": str(log_path),
         "no_tf32": True,
@@ -1444,7 +1824,12 @@ def build_trt_engine(
         meta["engine_size_bytes"] = int(eng_p.stat().st_size)
         meta["engine_sha256"] = sha256_file(eng_p)
         if layer_info_path.is_file():
-            meta["layer_summary"] = inspect_trt_layer_info(layer_info_path)
+            meta["layer_summary"] = inspect_trt_layer_info(
+                layer_info_path,
+                requested_mode=mode,
+                protected_fp32_layers=cleaned_layers,
+                command=cmd,
+            )
     else:
         meta["status"] = "BUILD_FAILED"
         meta["engine_size_bytes"] = None
@@ -1471,6 +1856,18 @@ class TrtEngineRunner:
         self.engine = self.runtime.deserialize_cuda_engine(p.read_bytes())
         if self.engine is None:
             raise RuntimeError(f"Failed to deserialize TRT engine: {p}")
+        raw_ctx_bytes = getattr(
+            self.engine,
+            "device_memory_size_v2",
+            getattr(self.engine, "device_memory_size", None),
+        )
+        if callable(raw_ctx_bytes):
+            raw_ctx_bytes = raw_ctx_bytes()
+        self.trt_context_requested_bytes: int | None = (
+            int(raw_ctx_bytes)
+            if isinstance(raw_ctx_bytes, (int, float)) and not isinstance(raw_ctx_bytes, bool)
+            else None
+        )
         self.context = self.engine.create_execution_context()
         self.input_names: list[str] = []
         self.output_names: list[str] = []

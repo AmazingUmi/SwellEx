@@ -43,6 +43,101 @@ from scripts.remote_workflow.edge_benchmark import (
     validate_safe_relpath,
     write_npy_v1_f32,
 )
+from scripts.remote_workflow.edge_benchmark.precision_audit import (
+    API_LEGACY,
+    API_NEW,
+    ENV_OVERRIDE_KEYS,
+    PrecisionAuditError,
+    Tf32Evidence,
+    apply_tf32_setting,
+    read_effective_precision,
+    require_single_precision_interface,
+    select_precision_api,
+    tf32_evidence_status,
+)
+
+
+def _capture_precision_record(
+    torch_mod: Any,
+    role: str,
+    interfaces_used: tuple[str, ...] | None = None,
+    *,
+    kind: str = "bundle_pack",
+    r2_id: str | None = None,
+) -> Any:
+    """Read back the effective TF32/AMP state through the single interface in use.
+
+    Numerics are untouched: this only reads flags.  ``NVIDIA_TF32_OVERRIDE`` and the
+    ``TORCH_ALLOW_TF32_*`` overrides are recorded verbatim.  ``kind`` defaults to
+    ``"bundle_pack"`` (never hardcoded to ``"run"``).
+    """
+    import os
+
+    api = select_precision_api(torch_mod)
+    env = {k: os.environ.get(k) for k in ENV_OVERRIDE_KEYS}
+    rec = read_effective_precision(
+        torch_mod,
+        api,
+        process_role=role,
+        pid=os.getpid(),
+        interfaces_used=interfaces_used or (api,),
+        env=env,
+        kind=kind,
+        r2_id=r2_id,
+    )
+    return rec  # type: ignore[return-value]
+
+
+def _fp32_precision_label(flag: Any) -> str:
+    if flag is True:
+        return "tf32"
+    if flag is False:
+        return "ieee"
+    return "unknown"
+
+
+def _tf32_repro_api_fields(tf32_precision_record: dict[str, Any]) -> dict[str, Any]:
+    """Build active-API TF32 reproduction metadata from the actual captured PrecisionRecord.
+
+    Never hardcodes legacy ``cudnn_allow_tf32`` / ``matmul_allow_tf32`` when the active
+    interface is ``fp32_precision``.
+    """
+    api = tf32_precision_record.get("api")
+    matmul_tf32 = tf32_precision_record.get("matmul_tf32")
+    cudnn_tf32 = tf32_precision_record.get("cudnn_tf32")
+    fields: dict[str, Any] = {
+        "precision_api": api,
+        "matmul_tf32": matmul_tf32,
+        "cudnn_tf32": cudnn_tf32,
+    }
+    if api == API_NEW:
+        conv_tf32 = tf32_precision_record.get("cudnn_conv_tf32")
+        fields["matmul_fp32_precision"] = _fp32_precision_label(matmul_tf32)
+        fields["cudnn_fp32_precision"] = _fp32_precision_label(cudnn_tf32)
+        fields["cudnn_conv_tf32"] = conv_tf32
+        fields["cudnn_conv_fp32_precision"] = _fp32_precision_label(conv_tf32)
+        if tf32_precision_record.get("cudnn_rnn_present") is True or (
+            tf32_precision_record.get("cudnn_rnn_tf32") is not None
+        ):
+            rnn_tf32 = tf32_precision_record.get("cudnn_rnn_tf32")
+            fields["cudnn_rnn_tf32"] = rnn_tf32
+            fields["cudnn_rnn_fp32_precision"] = _fp32_precision_label(rnn_tf32)
+    elif api == API_LEGACY:
+        fields["matmul_allow_tf32"] = matmul_tf32
+        fields["cudnn_allow_tf32"] = cudnn_tf32
+    return fields
+
+
+def _require_tf32_off(rec: Any, context: str) -> dict[str, Any]:
+    """Fail loudly when TF32 is not proven off right after ``disable_tf32_ieee``."""
+    status = tf32_evidence_status(rec)
+    if status is not Tf32Evidence.PROVEN_OFF:
+        raise PrecisionAuditError(
+            f"{context}: TF32 evidence is {status.value} after disable_tf32_ieee()",
+            check_id=f"PA-TF32-{status.value}",
+            detail=rec.to_dict(),
+        )
+    return rec.to_dict()
 
 
 def _read_positions_cr_safe(path: Path) -> Any:
@@ -226,6 +321,9 @@ def export_discrete_references(
     )
 
     fp32_info = disable_tf32_ieee()
+    precision_record = _require_tf32_off(
+        _capture_precision_record(torch, "haiqin_discrete_reference_export"), "discrete reference export"
+    )
     exec_device = torch.device(device if (device == "cpu" or torch.cuda.is_available()) else "cpu")
     if device == "cuda" and exec_device.type != "cuda":
         raise RuntimeError("CUDA requested for haiqin discrete reference export but unavailable")
@@ -311,6 +409,7 @@ def export_discrete_references(
                     "density": row["density"],
                     "precision": "fp32_no_tf32",
                     "fp32_info": fp32_info,
+                    "precision_record": precision_record,
                     "window_center_s": centers_csv.tolist(),
                     "source_segment_idx": seg_csv.tolist(),
                     "scores_shape": list(scores_arr.shape),
@@ -345,6 +444,7 @@ def export_discrete_references(
                     "max_window_diff_m": max_win_diff_m,
                     "bin_flip_count_vs_hist": bin_flips,
                     "fp32_info": fp32_info,
+                    "precision_record": precision_record,
                 }
             )
     return records
@@ -375,7 +475,12 @@ def export_haiqin_ieee_fp32_references(
         load_frozen_asset,
     )
 
-    exec_device = torch.device(device if (device == "cuda" and torch.cuda.is_available()) else "cpu")
+    if (device == "cuda" or str(device).startswith("cuda:")) and not torch.cuda.is_available():
+        raise RuntimeError(
+            "CUDA requested for export_haiqin_ieee_fp32_references but CUDA is unavailable; "
+            "refusing silent CPU fallback"
+        )
+    exec_device = torch.device(device)
     fp32_info = disable_tf32_ieee()
     ref_dir = out_dir / "supplementary" / "haiqin_ieee_fp32_refs"
     ref_dir.mkdir(parents=True, exist_ok=True)
@@ -458,6 +563,9 @@ def export_haiqin_ieee_fp32_references(
 
             # Strict IEEE FP32 (TF32=OFF, B=1)
             fp32_info = disable_tf32_ieee()
+            ieee_precision_record = _require_tf32_off(
+                _capture_precision_record(torch, "haiqin_ieee_fp32_reference_export"), f"{cid} IEEE reference"
+            )
             pred_ieee_km = _run_model(batch_size=1)
             if pred_ieee_km.shape != (WINDOW_COUNT,) or not np.isfinite(pred_ieee_km).all():
                 raise RuntimeError(f"{cid}: nonfinite haiqin IEEE FP32 reference predictions")
@@ -506,9 +614,14 @@ def export_haiqin_ieee_fp32_references(
                             repro_bs = int(raw_bs)
                     except Exception:
                         repro_bs = 1
+                # One interface only (the one disable_tf32_ieee() selects): never mix the legacy
+                # allow_tf32 attributes with the fp32_precision API inside one process.
+                tf32_api = select_precision_api(torch)
                 try:
-                    torch.backends.cudnn.allow_tf32 = True
-                    torch.backends.cuda.matmul.allow_tf32 = False
+                    apply_tf32_setting(torch, matmul=False, cudnn=True, api=tf32_api)
+                    tf32_precision_record = _capture_precision_record(
+                        torch, "haiqin_tf32_provenance_repro", interfaces_used=(tf32_api,)
+                    ).to_dict()
                     pred_tf32_km = _run_model(batch_size=repro_bs)
                 finally:
                     disable_tf32_ieee()
@@ -519,8 +632,8 @@ def export_haiqin_ieee_fp32_references(
                 repro_max_m = float(np.max(repro_diff_m))
                 verified_origin = bool(repro_dmae_m <= 0.005 and repro_max_m <= 0.005)
                 tf32_repro = {
-                    "cudnn_allow_tf32": True,
-                    "matmul_allow_tf32": False,
+                    **_tf32_repro_api_fields(tf32_precision_record),
+                    "precision_record": tf32_precision_record,
                     "batch_size": repro_bs,
                     "mae_m": mae_tf32_m,
                     "abs_delta_mae_m": repro_dmae_m,
@@ -553,8 +666,20 @@ def export_haiqin_ieee_fp32_references(
                     "historical_tf32_provenance_gap": hist_tf32_gap,
                     "tf32_repro_check": tf32_repro,
                     "fp32_info": fp32_info,
+                    "precision_record": ieee_precision_record,
                 }
             )
+
+    from scripts.remote_workflow.edge_benchmark.precision_audit import PrecisionRecord
+
+    process_apis = require_single_precision_interface(
+        [PrecisionRecord.from_dict(r["precision_record"]) for r in records]
+        + [
+            PrecisionRecord.from_dict(r["tf32_repro_check"]["precision_record"])
+            for r in records
+            if r.get("tf32_repro_check")
+        ]
+    )
 
     summary_rel = "supplementary/haiqin_ieee_fp32_refs/summary.json"
     summary_path = out_dir / summary_rel
@@ -563,6 +688,7 @@ def export_haiqin_ieee_fp32_references(
         "generated_utc": utc_now_iso(),
         "device": str(exec_device),
         "fp32_info": fp32_info,
+        "precision_interface_by_process": {f"{k[0]}:{k[1]}": v for k, v in process_apis.items()},
         "total_configs": len(records),
         "passes_vs_hist_count": sum(1 for r in records if r["passes_vs_hist_under_ieee_fp32"]),
         "historical_tf32_provenance_gap_configs": [
@@ -595,6 +721,7 @@ def pack_haiqin_bundle(
     """Execute Step 2.3 completely on haiqin and produce bundle_manifest.json."""
     import numpy as np
     from scripts.remote_workflow.edge_benchmark.streaming_frontends import (
+        DEFAULT_Q3_FUNCTIONAL_SEQUENCE,
         verify_frontend_against_h5,
         verify_q3_ring_vs_cold_1ulp,
     )
@@ -628,7 +755,11 @@ def pack_haiqin_bundle(
         frontend_checks[fk] = res
         if res["status"] != "PASS":
             raise RuntimeError(f"Haiqin frontend check FAILED for {fk}: {res}")
-    q3_ulp_check = verify_q3_ring_vs_cold_1ulp(pressure, num_windows=30)
+    q3_ulp_check = verify_q3_ring_vs_cold_1ulp(
+        pressure,
+        num_windows=30,
+        functional_sequence=DEFAULT_Q3_FUNCTIONAL_SEQUENCE,
+    )
     if q3_ulp_check["status"] != "PASS":
         raise RuntimeError(f"Haiqin Q3 1-ULP check FAILED: {q3_ulp_check}")
 

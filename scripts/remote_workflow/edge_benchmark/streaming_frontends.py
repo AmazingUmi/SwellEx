@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import numpy as np
 from scipy.signal.windows import hann as scipy_hann
@@ -440,17 +440,96 @@ def _h5_x_to_chw(x_sample: np.ndarray) -> np.ndarray:
     return np.ascontiguousarray(arr.transpose(2, 0, 1)[None, ...])
 
 
-def _float32_ulp_distance(a: np.ndarray, b: np.ndarray) -> int:
-    """Maximum ULP distance between two finite float32 arrays."""
+DEFAULT_Q3_FUNCTIONAL_SEQUENCE: tuple[int, ...] = (0, 1, 2, 57, 698, 699, 0)
+
+
+def float32_ordered_keys(a: np.ndarray) -> np.ndarray:
+    """Monotonic int64 keys of float32 values: -0.0 and +0.0 share key 0; adjacent floats differ by 1.
+
+    Negative values map to ``-(bits & 0x7FFFFFFF)``.  Round 1 used ``0x80000000 - bits`` on
+    int64 values, which made ULP(+0.0, -0.0) = 2**32 and inflated every cross-zero distance.
+    """
+    arr = np.asarray(a, dtype=np.float32)
+    bits = np.ascontiguousarray(arr).view(np.uint32).astype(np.int64)
+    return np.where(bits >= 0x80000000, -(bits & 0x7FFFFFFF), bits)
+
+
+def _validated_float32_pair_and_ulps(
+    a: np.ndarray, b: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple[int, ...]]:
+    """Validate two float32 array-likes (exact shape match, non-empty, finite) and compute ULP diffs."""
     fa = np.asarray(a, dtype=np.float32)
     fb = np.asarray(b, dtype=np.float32)
+    if fa.shape != fb.shape:
+        raise ValueError(
+            f"Shape mismatch in ULP calculation (broadcasting forbidden): {fa.shape} vs {fb.shape}"
+        )
+    if fa.size == 0:
+        raise ValueError("Empty arrays are not allowed in ULP calculation")
     if not (np.isfinite(fa).all() and np.isfinite(fb).all()):
         raise ValueError("Nonfinite values in ULP calculation")
-    ia = fa.view(np.int32).astype(np.int64)
-    ib = fb.view(np.int32).astype(np.int64)
-    ia = np.where(ia < 0, np.int64(0x80000000) - ia, ia)
-    ib = np.where(ib < 0, np.int64(0x80000000) - ib, ib)
-    return int(np.max(np.abs(ia - ib)))
+    orig_shape = tuple(int(d) for d in fa.shape)
+    fa_flat = np.ascontiguousarray(fa).reshape(-1)
+    fb_flat = np.ascontiguousarray(fb).reshape(-1)
+    ulps = np.abs(float32_ordered_keys(fa_flat) - float32_ordered_keys(fb_flat))
+    return fa_flat, fb_flat, ulps, orig_shape
+
+
+def _float32_ulp_distance(a: np.ndarray, b: np.ndarray) -> int:
+    """Maximum ULP distance between two finite, non-empty, same-shape float32 arrays.
+
+    Rejects mismatched shapes (including broadcastable shapes), empty arrays, and NaN/Inf.
+    Same-side neighbours are 1 apart, +0/-0 are 0 apart, a cross-zero pair is the sum of
+    both sides' distances to zero, and subnormals are continuous with normals.
+    """
+    _, _, ulps, _ = _validated_float32_pair_and_ulps(a, b)
+    return int(np.max(ulps))
+
+
+def compare_ulp_cross_platform(
+    a: np.ndarray,
+    b: np.ndarray,
+    *,
+    near_zero_abs_tol: float = 1.0e-6,
+) -> dict[str, Any]:
+    """Cross-platform float32 ULP diagnostic (explicitly separate from same-env <= 1 ULP gate).
+
+    Across heterogeneous platforms (e.g. haiqin x86_64 vs Jetson aarch64 FFT/BLAS libraries),
+    values near zero can flip sign across 0.0 with negligible absolute error (e.g. +1e-17 vs
+    -1e-17) yet huge ULP distance.  This helper reports the exact ULP distribution, near-zero
+    pair count, near-zero sign-flip count, away-from-zero max ULP, and ``max_abs_diff``
+    without imposing an unverified 1-ULP hard gate across heterogeneous platforms.
+    """
+    tol = float(near_zero_abs_tol)
+    if not math.isfinite(tol) or tol < 0.0:
+        raise ValueError(f"near_zero_abs_tol must be finite and >= 0, got {near_zero_abs_tol!r}")
+    fa_flat, fb_flat, ulps, orig_shape = _validated_float32_pair_and_ulps(a, b)
+    abs_diff = np.abs(fa_flat.astype(np.float64) - fb_flat.astype(np.float64))
+    near_zero_mask = (np.abs(fa_flat) <= tol) & (np.abs(fb_flat) <= tol)
+    cross_zero_mask = ((fa_flat > 0.0) & (fb_flat < 0.0)) | ((fa_flat < 0.0) & (fb_flat > 0.0))
+    near_zero_sign_flip_mask = near_zero_mask & cross_zero_mask
+    away_mask = ~near_zero_mask
+    max_ulp_away = int(np.max(ulps[away_mask])) if bool(np.any(away_mask)) else 0
+    return {
+        "comparison_scope": "cross_platform_diagnostic",
+        "hard_1ulp_gate_applied": False,
+        "shape": list(orig_shape),
+        "element_count": int(fa_flat.size),
+        "near_zero_abs_tol": tol,
+        "near_zero_pair_count": int(np.sum(near_zero_mask)),
+        "sign_flip_count_total": int(np.sum(cross_zero_mask)),
+        "sign_flip_count_near_zero": int(np.sum(near_zero_sign_flip_mask)),
+        "max_ulp_away_from_zero": max_ulp_away,
+        "max_abs_diff": float(np.max(abs_diff)),
+        "ulp_distribution": {
+            "min_ulp": int(np.min(ulps)),
+            "p50_ulp": float(np.percentile(ulps, 50)),
+            "p95_ulp": float(np.percentile(ulps, 95)),
+            "p99_ulp": float(np.percentile(ulps, 99)),
+            "max_ulp": int(np.max(ulps)),
+            "count_gt_1_ulp": int(np.sum(ulps > 1)),
+        },
+    }
 
 
 def verify_frontend_against_h5(
@@ -530,6 +609,9 @@ def verify_frontend_against_h5(
         else:
             ref_x = hf["X"]
             max_ulp = 0
+            max_ulp_away = 0
+            near_zero_pairs = 0
+            near_zero_sign_flips = 0
             for k in range(num_windows):
                 out = fe.process_buffer_window(pressure_slice, k)
                 ref = _h5_x_to_chw(ref_x[k])
@@ -539,9 +621,21 @@ def verify_frontend_against_h5(
                     worst_diff = d
                     worst_idx = k
                 if frontend_kind == "q3_scm":
-                    max_ulp = max(max_ulp, _float32_ulp_distance(out, ref))
+                    diag = compare_ulp_cross_platform(out, ref)
+                    max_ulp = max(max_ulp, int(diag["ulp_distribution"]["max_ulp"]))
+                    max_ulp_away = max(max_ulp_away, int(diag["max_ulp_away_from_zero"]))
+                    near_zero_pairs += int(diag["near_zero_pair_count"])
+                    near_zero_sign_flips += int(diag["sign_flip_count_near_zero"])
             if frontend_kind == "q3_scm":
                 extra["max_ulp_vs_h5"] = max_ulp
+                extra["ulp_vs_h5_diagnostic"] = {
+                    "comparison_scope": "cross_platform_diagnostic",
+                    "hard_1ulp_gate_applied": False,
+                    "max_ulp": max_ulp,
+                    "max_ulp_away_from_zero": max_ulp_away,
+                    "near_zero_pair_count": near_zero_pairs,
+                    "sign_flip_count_near_zero": near_zero_sign_flips,
+                }
             if frontend_kind in ("q1_scm", "q3_scm"):
                 threshold = 1.0e-5
                 passed = worst_diff <= threshold
@@ -564,12 +658,89 @@ def verify_frontend_against_h5(
     }
 
 
+def verify_q3_functional_sequence(
+    pressure_slice: np.ndarray,
+    *,
+    sequence: Sequence[int] = DEFAULT_Q3_FUNCTIONAL_SEQUENCE,
+) -> dict[str, Any]:
+    """Same-environment Q3 ring-buffer functional sequence check (jump, last 699, 699->0 wraparound).
+
+    Executes ``sequence`` sequentially on a single stateful ``Q3ScmFrontend`` instance and
+    compares every output against an independent cold 17-snapshot calculation, updating both
+    ``max_ulp`` and ``max_abs_diff`` at every step and gating on ``max_ulp <= 1``.
+    """
+    seq = [int(idx) for idx in sequence]
+    if not seq:
+        raise ValueError("functional_sequence must be non-empty")
+    if pressure_slice.ndim != 2 or pressure_slice.shape[0] != NUM_ELEMENTS:
+        raise ValueError(f"Expected pressure_slice shape ({NUM_ELEMENTS}, N), got {pressure_slice.shape}")
+    for idx in seq:
+        _, stop = slice_bounds_local("q3_scm", idx)
+        if stop > pressure_slice.shape[1]:
+            raise ValueError(
+                f"pressure_slice length {pressure_slice.shape[1]} too short for window_idx={idx} (needs >= {stop})"
+            )
+
+    stream = Q3ScmFrontend()
+    cold = Q3ScmFrontend()
+    max_ulp = 0
+    max_abs = 0.0
+    steps: list[dict[str, Any]] = []
+    prev_idx: int | None = None
+    for step_i, idx in enumerate(seq):
+        s, e = slice_bounds_local("q3_scm", idx)
+        out_inc = stream.process_buffer_window(pressure_slice, idx)
+        out_cold = cold.cold_start_9s(pressure_slice[:, s:e], window_idx=idx)
+        ulp = _float32_ulp_distance(out_inc, out_cold)
+        diff = float(np.max(np.abs(out_inc.astype(np.float64) - out_cold.astype(np.float64))))
+        max_ulp = max(max_ulp, ulp)
+        max_abs = max(max_abs, diff)
+        if prev_idx is None:
+            transition = "init"
+        elif idx == prev_idx + 1:
+            transition = "contiguous_step"
+        elif idx < prev_idx:
+            transition = "wraparound"
+        elif idx == prev_idx:
+            transition = "repeat"
+        else:
+            transition = "forward_jump"
+        steps.append(
+            {
+                "step": step_i,
+                "window_idx": idx,
+                "prev_window_idx": prev_idx,
+                "transition": transition,
+                "ulp": ulp,
+                "max_abs_diff": diff,
+            }
+        )
+        prev_idx = idx
+
+    return {
+        "comparison_scope": "same_environment_ring_vs_cold",
+        "sequence": seq,
+        "num_steps": len(seq),
+        "max_ulp": max_ulp,
+        "max_abs_diff": max_abs,
+        "tested_last_window": (WINDOW_COUNT - 1) in seq,
+        "tested_wraparound": any(b < a for a, b in zip(seq, seq[1:])),
+        "tested_699_to_0_wraparound": any(a == WINDOW_COUNT - 1 and b == 0 for a, b in zip(seq, seq[1:])),
+        "tested_jump": any(b > a + 1 for a, b in zip(seq, seq[1:])),
+        "steps": steps,
+        "status": "PASS" if max_ulp <= 1 else "FAIL",
+    }
+
+
 def verify_q3_ring_vs_cold_1ulp(
     pressure_slice: np.ndarray,
     *,
     num_windows: int = 20,
+    functional_sequence: Sequence[int] | None = None,
 ) -> dict[str, Any]:
     """Same-environment unit check: Q3 incremental ring buffer vs cold 17-snapshot <= 1 ULP."""
+    if num_windows < 1:
+        raise ValueError(f"num_windows must be >= 1, got {num_windows}")
     stream = Q3ScmFrontend()
     cold = Q3ScmFrontend()
     max_ulp = 0
@@ -579,20 +750,36 @@ def verify_q3_ring_vs_cold_1ulp(
         out_inc = stream.process_buffer_window(pressure_slice, k)
         out_cold = cold.cold_start_9s(pressure_slice[:, s:e], window_idx=k)
         ulp = _float32_ulp_distance(out_inc, out_cold)
-        diff = float(np.max(np.abs(out_inc - out_cold)))
+        diff = float(np.max(np.abs(out_inc.astype(np.float64) - out_cold.astype(np.float64))))
         max_ulp = max(max_ulp, ulp)
         max_abs = max(max_abs, diff)
-    # Also test non-adjacent jump recovery
+    # Also test non-adjacent jump recovery (update BOTH max_ulp and max_abs!)
     jump_idx = min(num_windows + 7, WINDOW_COUNT - 1)
     sj, ej = slice_bounds_local("q3_scm", jump_idx)
     out_jump = stream.process_buffer_window(pressure_slice, jump_idx)
     out_jump_cold = cold.cold_start_9s(pressure_slice[:, sj:ej], window_idx=jump_idx)
     jump_ulp = _float32_ulp_distance(out_jump, out_jump_cold)
+    jump_diff = float(np.max(np.abs(out_jump.astype(np.float64) - out_jump_cold.astype(np.float64))))
     max_ulp = max(max_ulp, jump_ulp)
-    return {
+    max_abs = max(max_abs, jump_diff)
+
+    result: dict[str, Any] = {
+        "comparison_scope": "same_environment_ring_vs_cold",
         "num_windows": num_windows,
         "jump_window_idx": jump_idx,
+        "jump_ulp": jump_ulp,
+        "jump_max_abs_diff": jump_diff,
         "max_ulp": max_ulp,
         "max_abs_diff": max_abs,
-        "status": "PASS" if max_ulp <= 1 else "FAIL",
     }
+    passed = max_ulp <= 1
+    if functional_sequence is not None:
+        func_res = verify_q3_functional_sequence(pressure_slice, sequence=functional_sequence)
+        max_ulp = max(max_ulp, int(func_res["max_ulp"]))
+        max_abs = max(max_abs, float(func_res["max_abs_diff"]))
+        result["max_ulp"] = max_ulp
+        result["max_abs_diff"] = max_abs
+        result["functional_sequence_check"] = func_res
+        passed = passed and (func_res["status"] == "PASS")
+    result["status"] = "PASS" if passed else "FAIL"
+    return result
