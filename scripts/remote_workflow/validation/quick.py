@@ -574,6 +574,7 @@ def quick(report, device):
     usable = report.check("runtime.device", lambda: device_check(device))
     report.check("shared.paths_and_splits", shared_check)
     report.check("workflow.unit_tests", lambda: package_tests_check("scripts/remote_workflow/tests"))
+    report.check("workflow.jetson_unit_tests", lambda: package_tests_check("scripts/remote_workflow/jetson_pack/tests/unit"))
     report.check("workflow.model_registry", workflow_registry_check)
     report.check("visualization.unit_tests", visualization_tests_check)
     report.check("network.contract_tests", lambda: package_tests_check("scripts/network_training/neural/tests"))

@@ -26,6 +26,7 @@ from scripts.remote_workflow.config import (
 )
 from scripts.remote_workflow.model_plan import ARCHITECTURES, METHODS, model_plan, resolve_selection
 from scripts.remote_workflow.packs import DEFAULT_PACK
+from scripts.remote_workflow.source_snapshot import EXCLUDED, source_files
 from scripts.remote_workflow.run_identity import make_run_id, validate_filters
 from scripts.remote_workflow.paper_study_identity import (
     make_study_run_id, native_study_selection, parse_study_run_id, verify_study_report_route,
@@ -37,9 +38,6 @@ PACK = DEFAULT_PACK
 LOCAL_RUNS = PROJECT / "output" / "data"
 LOCAL_FIGURES = PROJECT / "output" / "figure"
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
-SOURCE_ROOTS = {"scripts", "simulation", "doc"}
-SOURCE_FILES = {"README.md", "AGENTS.md", ".gitignore", ".gitattributes", "pyproject.toml", "uv.lock", ".python-version"}
-EXCLUDED = {"output", "outputs", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".DS_Store"}
 TERMINAL = {"PASS", "FAIL"}
 
 
@@ -59,22 +57,7 @@ def sha256(path: Path) -> str:
 
 
 def source_paths(project: Path = PROJECT) -> list[Path]:
-    proc = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=project, check=True, capture_output=True)
-    paths = []
-    for raw in sorted(set(proc.stdout.split(b"\0")) - {b""}):
-        name = raw.decode("utf-8")
-        rel = Path(name)
-        if rel.is_absolute() or ".." in rel.parts:
-            raise ValueError(f"Unsafe source path: {name}")
-        if rel.parts[0] not in SOURCE_ROOTS and name not in SOURCE_FILES:
-            continue
-        if any(part in EXCLUDED or part.startswith("._") for part in rel.parts) or rel.suffix in {".pyc", ".pyo", ".asv"} or rel.name.endswith("~"):
-            continue
-        path = project / rel
-        if path.is_symlink() or any(parent.is_symlink() for parent in path.parents if parent != project and project in parent.parents):
-            raise ValueError(f"Symlink source files are not supported: {name}")
-        if path.exists() and path.is_file():
-            paths.append(rel)
+    paths = source_files(project, use_git=True)
     if Path("scripts/remote_workflow/worker.py") not in paths:
         raise ValueError("Snapshot does not contain the remote worker")
     return paths
@@ -456,13 +439,13 @@ def main(argv: list[str] | None = None) -> int:
     args = make_parser().parse_args(argv)
     if args.command == "edge-benchmark":
         # Topic 11 R2 ({verification,run,status,fetch}): hand over lazily before any config/remote work.
-        from scripts.remote_workflow.edge_dispatch import main as edge_main
-        from scripts.remote_workflow.edge_haiqin_verifier import default_haiqin_verifier
+        from scripts.remote_workflow.jetson_pack.dispatch.cli import main as edge_main
+        from scripts.remote_workflow.jetson_pack.verification.haiqin import SshHaiqinVerifier
         is_sim_cli = any(
             arg == "--simulate-device" or arg.startswith("--simulate-device=")
             for arg in args.edge_argv
         )
-        verifier = None if is_sim_cli else default_haiqin_verifier()
+        verifier = None if is_sim_cli else SshHaiqinVerifier()
         return edge_main(args.edge_argv, haiqin_verifier=verifier)
     try:
         from scripts.remote_workflow.pack_cli import config_path

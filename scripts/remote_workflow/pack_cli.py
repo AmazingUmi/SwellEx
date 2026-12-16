@@ -19,11 +19,6 @@ EDGE_VERIFICATION_OPTIONS = (
     "--phase",
     "--stop-after-phase",
     "--include-conditional",
-    "--bundle-dir",
-    "--remote-project-root",
-    "--haiqin-host",
-    "--haiqin-workspace",
-    "--author-confirmation",
 )
 
 
@@ -33,7 +28,7 @@ class PackArgumentParser(argparse.ArgumentParser):
         if arguments and arguments[0] == EDGE_COMMAND:
             # Topic 11 R2: strict parsing (including verification --profile/--include-conditional,
             # run, status, fetch) lives in the lazily imported standard-library dispatcher.
-            from scripts.remote_workflow.edge_dispatch import parse_edge_args
+            from scripts.remote_workflow.jetson_pack.dispatch.cli import parse_edge_args
             parse_edge_args(arguments[1:])  # exits 2 on empty/mistyped/missing/duplicate/unknown input
             return argparse.Namespace(command=EDGE_COMMAND, edge_argv=arguments[1:])
         seen = set()

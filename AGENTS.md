@@ -29,6 +29,11 @@ SwellEx 工作区智能体协作与工程契约指南。
 ## 架构契约
 
 - 三大代码根目录为 `scripts/data_processing/`、`scripts/network_training/` 与 `scripts/remote_workflow/`，业务模块直接平铺于对应根目录下（`base_pack` 仅作为实验包与运行身份标识）。统一使用规范导入路径 `scripts.data_processing.*`、`scripts.network_training.*` 与 `scripts.remote_workflow.*`，不设兼容别名，并严格维护三层依赖隔离（`data_processing` 严禁导入 PyTorch/matplotlib/训练/调度模块；`network_training` 仅消费 HDF5，严禁导入 `scipy`/`Origindata`/`remote_workflow`）。
+- 专题 11 例外按职责集中在 `scripts/remote_workflow/jetson_pack/`，沿用 `base_pack edge-benchmark` 运行身份。脚本与测试遵循[专题目录规范](doc/topic11/README.md)。报告写入 `doc/topic11/reports/`，`doc/topic11/acceptance/` 保留 A–C 历史验收页，封存原件留在对应批次。
+- **专题 11 用于科研验证。** 任务书列验收条件，执行主机记录任务码、运行号、起止时间、脚本退出码、业务判定及产物。D–J 按[交接规则](doc/topic11/tasks/README.md#handoff)每卡每修订只在 `receipt.json` 签收，报告写分析。下达任务即同意范围内必要的测试。下达正式采集任务即同意本次采集、同次恢复与取回，不另索本人确认。暂停实验的指令优先。
+- 专题 11 固定根目录为 Jetson `/home/nvidia/cpk_edge_bench/SwellEx-topic11/`、haiqin `/mnt/SDD/project/SwellEx_validation/SwellEx-topic11/`。脚本仅在本地开发和管理。查[任务记录和锁](doc/topic11/tasks/README.md#records)确认空闲后，从本地交付并核验代码。两端仅在各自 `project/` 执行专题任务，禁止自定部署路径。Jetson 共用根目录的 `.r2_device.lock`。
+- 两端分设输入 `bundle/`、记录 `records/` 和结果 `results/`。仅临测可用 `tmp/<本次测试>/` 下的隔离副本，无论成败均及时清理，断线重连后复查。不得清除原件、失败记录或续传现场。公共 `validate` 保留独立运行目录。
+- 断线先查原任务，状态不明即停。I-01 按原 `job_id` 补传，收件中不重复取回。逐段核对两端原件，保留失败原码。仅按 [I-01 有序暂停约定](doc/topic11/tasks/I-01.md#resume) 在原预算内补未测项。累计机时超限不得通过。J-02 仅查表走临测目录，正式修订一次出齐表图。
 - `network_training/` 包含 `neural/`（RBD/SCM 共享神经网络运行时）、`grnn/`、`mfp/`（通用 `.env` 简正波拷贝场求解与 Bartlett/LFDMFP 评估器）、`common/`（跨模型族共享路径、HDF5 工具与参数类型）以及纯标准库模型目录 `catalog.py`。HDF5 路径解析与数据集切分统一复用 `common/h5_utils.py`；特征名称 `METHODS` 与坐标轴元数据统一源自 `data_processing/input_contract.py`。
 - 神经网络 CLI 入口为 `network_training/neural/main.py {train,predict} --method RBD|SCM`；GRNN 入口为 `network_training/grnn/main.py {build,predict} --method RBD|SCM`；MFP 入口为 `network_training/mfp/main.py {build,predict} --method RBD|SCM --processor bartlett|lfdmfp`。公共 Shell 方法名与输出子目录保持大写（`RBD`、`SCM`）。通过 `MethodBindings`（`neural/bindings.py`）封装训练/预测依赖，普通 RBD 与 SCM 在数据集类与模型配置数据类上区分；论文核心模块按注册的原生输入契约选择数据适配器。
 - RBD 特征张量 `/X` 维度为 `[sample,element,frequency,real_imag]`；SCM 维度为 `[sample,pair,frequency,real_imag]`，按列优先顺序存储 `i<=j` 的 1-based 上三角阵元对索引。
