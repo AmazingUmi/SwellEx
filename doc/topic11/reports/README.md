@@ -38,6 +38,13 @@
 | [C-10 整理 Jetson 工程包与历史文档](C-10.md) | 脚本归位、路径表与快照 | [任务书](../tasks/C-10.md) · [验收](../acceptance/C-10.md) |
 | [C-11 拆分任务书与统一交接](C-11.md) | 阶段编号与任务交接 | [任务书](../tasks/C-11.md) · [验收](../acceptance/C-11.md) |
 
-## 后续任务
+<a id="phase-d"></a>
+
+## D　范围与证据登记
+
+| 阶段报告 | 实施范围 | 同号材料 |
+| --- | --- | --- |
+| [D-01 方案 B 研究范围登记](v01/D-01.md) | 五项研究问题、13 份候选资产的去向与拟测四条路径 | [任务书](../tasks/D-01.md) · [v01 签收单](../../../output/data/topic11-plan-b/v01/D-01/receipt.json) |
+| [D-02 批次与证据来源盘点](v01/D-02.md) | R1 封存与有效键、两份 Q3 CPK 来源、P2 试跑及候选参数依据 | [任务书](../tasks/D-02.md) · [v01 签收单](../../../output/data/topic11-plan-b/v01/D-02/receipt.json) |
 
 D–J 按 `reports/<revision>/<卡号>.md` 归档，[签收单](../tasks/receipt.md)为唯一结论。进度见[总任务书](../tasks/README.md)。
