@@ -1,6 +1,6 @@
 # 专题 11 总任务书 · Jetson 边缘部署
 
-**2026-12-17 · 方案 B 的 [D 阶段](#phase-d)、[E 阶段](#phase-e)及 [F-01 至 F-05](#phase-f) 均已独立签收。** E-05 采用 v02 更正，其余为 v01。本次范围至 [F-06](F-06.md)，逐卡结论见[分卡签收](../reports/README.md#phase-f)。G–J 余 16 项未下达。[单卡接手指令](#start) · [交接规则](#handoff) · [旧编号对照](../archive/task-ids.csv)
+**2026-12-17 · 方案 B 的 [D 阶段](#phase-d)、[E 阶段](#phase-e)及 [F 阶段](#phase-f) 均已独立签收 PASS。** E-05 采用 v02 更正，其余为 v01。下一项 [G-01 必要参数独立确认](G-01.md)待另行下达。G–J 余 16 项未启动。[单卡接手指令](#start) · [交接规则](#handoff) · [旧编号对照](../archive/task-ids.csv)
 
 **这是科研验证。任务书定要求，脚本记录事实，逐项验收后才移交。** 接手时先查[当前记录](#records)，再按本卡标准核对。
 
@@ -17,7 +17,7 @@
 | [C 15 W 试跑与工程交接](#phase-c) | 11 | P2 复测完成，P3 止于准备。目录和任务书已整理 |
 | [D 范围与证据登记](#phase-d) | 2 | v01 两项均已独立签收 PASS，仅覆盖范围登记与本地证据盘点 |
 | [E 历史结果复核](#phase-e) | 5 | 五项历史复核交付 PASS，R1 整包 FAIL 不变 |
-| [F 部署工程与离线验收](#phase-f) | 6 | F-01 至 F-05 交付 PASS，[F-06 候选快照验收](../../../output/data/topic11-plan-b/v01/F-06/receipt.json)单列，未放行实机 |
+| [F 部署工程与离线验收](#phase-f) | 6 | 六项均已独立签收 PASS，[F-06](../../../output/data/topic11-plan-b/v01/F-06/receipt.json)仅确认离线候选就绪，未签发实机凭据 |
 | [G 参数确认与计划冻结](#phase-g) | 4 | 待办，确认必要参数、正式范围与预算 |
 | [H 正式验证](#phase-h) | 4 | 待办，逐路径复核保真及正式凭据 |
 | [I 正式采集与资源复核](#phase-i) | 3 | 待办，核对逐次启动与资源证据 |
@@ -131,7 +131,7 @@ v01 的 [D-01 签收单](../../../output/data/topic11-plan-b/v01/D-01/receipt.js
 
 ### F　部署工程与离线验收
 
-[F-01 报告与签收单](../reports/README.md#phase-f)仅覆盖静态调用链及缺口。[F-02](../reports/v01/F-02.md) 已确定预登记方法与预算。F-03 与 F-04 共用该契约，已分别独立签收，F-05 已完成联测并独立签收。F-06 另由非实现者验收，须从副本核对引擎文件，缺件不放行。未进入实机阶段。
+[F-01 至 F-06 的报告与签收](../reports/README.md#phase-f)覆盖调用链、预登记、开发、独立复算与候选快照验收。[38 项对照表](../../../output/data/topic11-plan-b/v01/F-06/gap-checks.csv)列出 16 项整改、9 项待证的离线依据与实机边界，以及 13 项保留能力。F-06 首轮缺两份引擎，补充授权只读取件后在同一快照补验通过。未启动实机确认。
 
 | 子任务 | 工作类型 | 直接上游 |
 | --- | --- | --- |
@@ -145,6 +145,8 @@ v01 的 [D-01 签收单](../../../output/data/topic11-plan-b/v01/D-01/receipt.js
 <a id="phase-g"></a>
 
 ### G　参数确认与计划冻结
+
+接手时核对 [F-06 签收单](../../../output/data/topic11-plan-b/v01/F-06/receipt.json)、[就绪清单](../../../output/data/topic11-plan-b/v01/F-06/readiness.json)、[确认计划](../../../scripts/remote_workflow/jetson_pack/configs/pilot-plan-b-v01.json)与 [F-02 预算](../../../output/data/topic11-plan-b/v01/F-02/limits.csv)。F-06 验收快照对应提交 `b6cf665`。区分后续导航更新与执行文件变化，保留原快照摘要。G-01 须另行下达，设档由本人完成。
 
 | 子任务 | 工作类型 | 直接上游 |
 | --- | --- | --- |
