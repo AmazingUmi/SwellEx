@@ -2559,6 +2559,8 @@ def _verification_full(
                                     "verification_id": vid, "mode": mode, "digests": freeze["digests"],
                                     "dependencies": {d["dep_id"]: d.get("binding", {}) for d in plan["dependencies"]},
                                     "drills": FAILURE_DRILLS,
+                                    **({"mem_available_policy": plan["mem_available_policy"]}
+                                       if "mem_available_policy" in plan else {}),
                                     **({"branch": ep.PLAN_B, "bundle_files": plan["bundle_files"]}
                                        if plan.get("branch") == ep.PLAN_B else {}),
                                 },

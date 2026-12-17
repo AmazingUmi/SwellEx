@@ -49,6 +49,17 @@ class PlanBDispatchTests(TestCase):
         self.root = Path(temp.name).resolve()
         self.pilot = ep.load_plan(PILOT)
 
+    def test_mem_available_policy_is_bound_to_formal_plan(self):
+        original = formal_plan()
+        revised = ep.finalize_plan(dict(original, mem_available_policy="record_only"))
+        self.assertNotEqual(revised["plan_id"], original["plan_id"])
+        self.assertEqual(revised["budget"], original["budget"])
+        self.assertEqual(revised["task_manifest"], original["task_manifest"])
+        for altered in (dict(original, mem_available_policy="off"),
+                        dict(self.pilot, mem_available_policy="record_only")):
+            with self.assertRaises(ep.PlanError):
+                ep.finalize_plan(altered)
+
     def test_old_five_files_and_identity(self):
         for name, digest in {
             "": "391d43b05b5ed7d4cd4912806c7ea18cebda0cdc12b8ca9ab1c161ef03f5e70b",

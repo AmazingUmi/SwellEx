@@ -1,0 +1,1102 @@
+{
+  "schema": "topic11-edge-plan-v2",
+  "kind": "formal",
+  "branch": "plan_b_v01",
+  "version": "plan_b_v01-formal",
+  "r2_id": "topic11-plan-b-v01",
+  "modes": [
+    "15W"
+  ],
+  "source_pilot": {
+    "r2_id": "20261215T074500Z-topic11-r2",
+    "source_pilot_id": "20261216T075408Z-pilot-15W-84c6b110-6676",
+    "source_plan_id": "84c6b1105fad407151585233a2b26a702f98666c5a56aa0b463bf6cc9bcc5442",
+    "parameters_sha256": "3b0a99af0776cf2b518dd6d52877103c77befa6fa71a5958af24ae19b36c8c4a",
+    "source_materials_sha256": "3046854755d5d71566032a00bdc55a52530195d9ff14af55e287c18057d654fe"
+  },
+  "bundle_files": {
+    "supplementary/s5_pressure_3598_4306_f64.npy": "21ec463d34db372e07e7a1d95561bf703e926abcf86e940134c37a8a79e8974f",
+    "supplementary/topic11-asset-plan.csv": "9aec659f49de9a69c42c518b2ab82b17d06d523a0da10f06195b6c693b32a49d",
+    "runs/20261112T061430Z-base-before-SCM-complex_BridgeProtoNet-5d5e29db/project/outputs/Datasets/range_overlap_train_before_800s_gap15s_scm_upper_diag_mel64_snap1s_ns17_ov15_37621823509c/SCM_freq_nn_S5_selected_s2726_to_s4302_min_s3541_step_s1_scm_upper_diag_mel64_snap1s_ns17_ov15_test.h5": "14554e7ae408278f83017fe8458275faa50f812c0940c8591e74174c9f4fd0fb",
+    "runs/20261112T061430Z-base-before-SCM-complex_BridgeProtoNet-5d5e29db/project/outputs/networks_results/SCM/scm_complex_bridge_proto_net_range/train_outputs/range_overlap_train_before_800s_gap15s_scm_upper_diag_mel64_snap1s_ns17_ov15_37621823509c_best_1112_143322.pt": "c8159ff7ac987a6570b4619ce45b31a5bd899653e3ed80cc2490d40450ef03ae",
+    "engines/cpk_Q3_full__trt_accel.engine": "8a857b820a114813f2661cbec57f3a361b299a4ccaf6dc8ec4371e705142f41c",
+    "runs/20261112T061430Z-base-before-SCM-complex_BridgeProtoNet-5d5e29db/project/outputs/networks_results/SCM/scm_complex_bridge_proto_net_range/test_outputs/range_overlap_train_before_800s_gap15s_scm_upper_diag_mel64_snap1s_ns17_ov15_37621823509c_predictions_1112_143830.csv": "b6ee70f3d041d6e3e2b600a803b4040fd4c58129cc385c1678a33dd3dfc6946e",
+    "fidelity/trt_builds/cpk_Q3_full__fp16_probe/build_meta.json": "3dc03bcddfcec371d6f8a1c4b06acd33a9c168cc5d920ca8e7f851f13d1e73ac",
+    "fidelity/trt_builds/cpk_Q3_full__fp16_probe/layer_info.json": "4b3eedff444f76fab57d85cf2f4dfc12fd971afcc3843d3c9c8212caf24f7f83",
+    "fidelity/trt_builds/cpk_Q3_full__fp16_probe/build.log": "7176d9f3078f6315b026728a8312f91a3ad880216edd4ef020ef45cee4ec3d85",
+    "runs/20261112T082411Z-base-before-SCM-complex_BridgeProtoNet-c5f59e46/project/outputs/Datasets/range_overlap_train_before_800s_gap15s_scm_upper_diag_mel64_snap1s_ns17_ov15_37621823509c/SCM_freq_nn_S5_selected_s2726_to_s4302_min_s3541_step_s1_scm_upper_diag_mel64_snap1s_ns17_ov15_test.h5": "14554e7ae408278f83017fe8458275faa50f812c0940c8591e74174c9f4fd0fb",
+    "runs/20261112T082411Z-base-before-SCM-complex_BridgeProtoNet-c5f59e46/project/outputs/networks_results/SCM/scm_complex_bridge_proto_net_range/train_outputs/range_overlap_train_before_800s_gap15s_scm_upper_diag_mel64_snap1s_ns17_ov15_37621823509c_best_1112_162823.pt": "f7ab82971f67176729283a64b974d7e01979dd2b3d072c3ec4aa1288bafc9f3a",
+    "engines/cpk_Q3_sparse__trt_accel.engine": "420c016a1d01927d0c5d21086db0b593ff125b3ae5e55a82932ea7a75982a874",
+    "runs/20261112T082411Z-base-before-SCM-complex_BridgeProtoNet-c5f59e46/project/outputs/networks_results/SCM/scm_complex_bridge_proto_net_range/test_outputs/range_overlap_train_before_800s_gap15s_scm_upper_diag_mel64_snap1s_ns17_ov15_37621823509c_predictions_1112_162929.csv": "795072ede081abffd83511d00c1983b813ecab5282125542cbad555133992665",
+    "fidelity/trt_builds/cpk_Q3_sparse__fp16_probe/build_meta.json": "3a44dd4bce2f3d611436eda56f00baea8202ab4c3aa7231377135c2e78ecbf9a",
+    "fidelity/trt_builds/cpk_Q3_sparse__fp16_probe/layer_info.json": "b82cc16b0bd9b685ad04eb7ddaaaed56e08da11b06c7cd7bb62311b2637c6711",
+    "fidelity/trt_builds/cpk_Q3_sparse__fp16_probe/build.log": "efe459b395b08665b4f57ec5d13dda4d0d3a2f46fce81a48df1c3cb49d7a1e1e"
+  },
+  "assets": [
+    {
+      "config_id": "cpk_Q3_full",
+      "method": "CPK-Net",
+      "latency": false,
+      "power": false,
+      "trt": true,
+      "static_gpu": false,
+      "discrete": false
+    },
+    {
+      "config_id": "cpk_Q3_sparse",
+      "method": "CPK-Net",
+      "latency": false,
+      "power": false,
+      "trt": true,
+      "static_gpu": false,
+      "discrete": false
+    }
+  ],
+  "backend_rules": {
+    "latency": {
+      "always": []
+    },
+    "power": {
+      "always": []
+    }
+  },
+  "order": {
+    "policy": "fixed",
+    "seed_base": 2026,
+    "kind_order": [],
+    "backend_order": {
+      "latency": [],
+      "power": []
+    }
+  },
+  "rounds": [
+    1,
+    2,
+    3
+  ],
+  "threads": {
+    "cpu1": 1,
+    "trt_accel": 1
+  },
+  "warmup": {
+    "windows": 10,
+    "min_seconds": 2,
+    "slow_probe_threshold_ms": 100,
+    "slow_warmup_windows": 10
+  },
+  "measurement": {
+    "windows": 50,
+    "slow_sampled_windows": 50,
+    "deadline_ms": 1000
+  },
+  "power_exclusion": "No power measurements or power-dependent tasks. The 6676 power intervals remain unresolved.",
+  "sampling": {
+    "power_interval_ms": {
+      "candidates": [
+        50,
+        97,
+        200
+      ],
+      "selected": null
+    },
+    "replay_interval_ms": {
+      "candidates": [
+        50,
+        97
+      ],
+      "selected": null
+    },
+    "memory_interval_ms": {
+      "candidates": [
+        20
+      ],
+      "selected": 20
+    },
+    "telemetry_interval_ms": {
+      "candidates": [
+        200
+      ],
+      "selected": 200
+    }
+  },
+  "cooldown": {
+    "min_s": 30,
+    "max_s": 120,
+    "temp_margin_c": 3
+  },
+  "tolerances": {
+    "cv_max": 0.1,
+    "observer_overhead_pct": 2,
+    "memory_increment_pct": 5,
+    "extra": {
+      "memory_read_p95_ms": 4,
+      "max_gap_ms": 40,
+      "interval_p95_ms": 25,
+      "steady_samples": 450,
+      "active_samples": 20,
+      "prediction_abs_km": 1e-06
+    }
+  },
+  "criteria": {
+    "valid": [
+      "Explicit ordered manifest, 15W, no skips, required raw evidence, independent processes."
+    ],
+    "invalid": [
+      "Timeout, abnormal exit, OOM, identity mismatch, swap growth above 1 MiB, incomplete evidence."
+    ]
+  },
+  "stop_conditions": [
+    {
+      "id": "stop",
+      "condition": "Stop at first error or insufficient budget. No retries."
+    }
+  ],
+  "budget": {
+    "per_item_max_s": 300,
+    "total_max_s": 4200,
+    "disk_max_bytes": 8589934592,
+    "safety_margin_frac": 0.25,
+    "credential_ttl_s": 86400
+  },
+  "dependencies": [
+    {
+      "dep_id": "cpk_Q3_full__cpu1",
+      "required": true,
+      "binding": {
+        "config_id": "cpk_Q3_full",
+        "backend": "cpu1",
+        "threads": 1,
+        "method": "execute_r2"
+      },
+      "allowed_methods": [
+        "execute_r2"
+      ],
+      "description": "V4 S5 0-699 vs historical CSV"
+    },
+    {
+      "dep_id": "cpk_Q3_full__gpu_native_fp32",
+      "required": true,
+      "binding": {
+        "config_id": "cpk_Q3_full",
+        "backend": "gpu_native_fp32",
+        "threads": 1,
+        "method": "execute_r2"
+      },
+      "allowed_methods": [
+        "execute_r2"
+      ],
+      "description": "V4 S5 0-699 vs historical CSV"
+    },
+    {
+      "dep_id": "cpk_Q3_full__trt_accel",
+      "required": true,
+      "binding": {
+        "config_id": "cpk_Q3_full",
+        "backend": "trt_accel",
+        "threads": 1,
+        "method": "execute_r2",
+        "build_meta_path": "fidelity/trt_builds/cpk_Q3_full__fp16_probe/build_meta.json"
+      },
+      "allowed_methods": [
+        "execute_r2"
+      ],
+      "description": "V4 S5 0-699 vs cpk_Q3_full__gpu_native_fp32"
+    },
+    {
+      "dep_id": "cpk_Q3_sparse__cpu1",
+      "required": true,
+      "binding": {
+        "config_id": "cpk_Q3_sparse",
+        "backend": "cpu1",
+        "threads": 1,
+        "method": "execute_r2"
+      },
+      "allowed_methods": [
+        "execute_r2"
+      ],
+      "description": "V4 S5 0-699 vs historical CSV"
+    },
+    {
+      "dep_id": "cpk_Q3_sparse__gpu_native_fp32",
+      "required": true,
+      "binding": {
+        "config_id": "cpk_Q3_sparse",
+        "backend": "gpu_native_fp32",
+        "threads": 1,
+        "method": "execute_r2"
+      },
+      "allowed_methods": [
+        "execute_r2"
+      ],
+      "description": "V4 S5 0-699 vs historical CSV"
+    },
+    {
+      "dep_id": "cpk_Q3_sparse__trt_accel",
+      "required": true,
+      "binding": {
+        "config_id": "cpk_Q3_sparse",
+        "backend": "trt_accel",
+        "threads": 1,
+        "method": "execute_r2",
+        "build_meta_path": "fidelity/trt_builds/cpk_Q3_sparse__fp16_probe/build_meta.json"
+      },
+      "allowed_methods": [
+        "execute_r2"
+      ],
+      "description": "V4 S5 0-699 vs cpk_Q3_sparse__gpu_native_fp32"
+    }
+  ],
+  "task_manifest": {
+    "tasks": [
+      {
+        "task_id": "15W__run__plan_b_v01__01",
+        "phase": "run",
+        "profile": "run",
+        "tier": "minimal",
+        "experiment_kind": "memory_startup",
+        "mode": "15W",
+        "config_id": "cpk_Q3_full",
+        "backend": "cpu1",
+        "loader": "legacy_checkpoint",
+        "variant": "fresh_single_backend",
+        "round": 1,
+        "repeat": 1,
+        "order": 1,
+        "window_indices": {
+          "mode": "contiguous",
+          "start": 300,
+          "count": 50
+        },
+        "warmup_policy": {
+          "windows": 10,
+          "min_seconds": 2.0,
+          "record_trajectory": false
+        },
+        "telemetry_policy": {
+          "observer": "off",
+          "interval_ms": 20,
+          "record_ina": false,
+          "record_tegrastats": false,
+          "record_memory": true
+        },
+        "calibration_parameters": {
+          "steady_observe_s": 10,
+          "pre_import_handshake": true,
+          "post_exit_recovery_check": true,
+          "net_max_s": 180
+        },
+        "dependencies": [
+          "cpk_Q3_full__cpu1"
+        ],
+        "expected_outputs": [
+          "rss_trace.csv",
+          "phase_events.jsonl",
+          "memory_startup_row.json",
+          "prediction_check.csv",
+          "post_exit_recovery.json"
+        ],
+        "estimated_seconds": 55,
+        "max_seconds": 300,
+        "estimate_basis": "formula_estimate",
+        "stop_conditions": [
+          "wrong_mode",
+          "budget_item",
+          "budget_total",
+          "residual_process",
+          "disk",
+          "cooldown_120",
+          "missing_evidence",
+          "invalid_measurement"
+        ],
+        "threads": 1,
+        "post_exit_recheck": true,
+        "key": [
+          "15W",
+          1,
+          "memory_startup",
+          "cpu1",
+          "cpk_Q3_full"
+        ]
+      },
+      {
+        "task_id": "15W__run__plan_b_v01__02",
+        "phase": "run",
+        "profile": "run",
+        "tier": "minimal",
+        "experiment_kind": "memory_startup",
+        "mode": "15W",
+        "config_id": "cpk_Q3_full",
+        "backend": "trt_accel",
+        "loader": "trt_host",
+        "variant": "fresh_single_backend",
+        "round": 1,
+        "repeat": 1,
+        "order": 2,
+        "window_indices": {
+          "mode": "contiguous",
+          "start": 300,
+          "count": 50
+        },
+        "warmup_policy": {
+          "windows": 10,
+          "min_seconds": 2.0,
+          "record_trajectory": false
+        },
+        "telemetry_policy": {
+          "observer": "off",
+          "interval_ms": 20,
+          "record_ina": false,
+          "record_tegrastats": false,
+          "record_memory": true
+        },
+        "calibration_parameters": {
+          "steady_observe_s": 10,
+          "pre_import_handshake": true,
+          "post_exit_recovery_check": true,
+          "net_max_s": 180
+        },
+        "dependencies": [
+          "cpk_Q3_full__gpu_native_fp32",
+          "cpk_Q3_full__trt_accel"
+        ],
+        "expected_outputs": [
+          "rss_trace.csv",
+          "phase_events.jsonl",
+          "memory_startup_row.json",
+          "prediction_check.csv",
+          "post_exit_recovery.json"
+        ],
+        "estimated_seconds": 50,
+        "max_seconds": 300,
+        "estimate_basis": "formula_estimate",
+        "stop_conditions": [
+          "wrong_mode",
+          "budget_item",
+          "budget_total",
+          "residual_process",
+          "disk",
+          "cooldown_120",
+          "missing_evidence",
+          "invalid_measurement"
+        ],
+        "threads": 1,
+        "post_exit_recheck": true,
+        "key": [
+          "15W",
+          1,
+          "memory_startup",
+          "trt_accel",
+          "cpk_Q3_full"
+        ]
+      },
+      {
+        "task_id": "15W__run__plan_b_v01__03",
+        "phase": "run",
+        "profile": "run",
+        "tier": "minimal",
+        "experiment_kind": "memory_startup",
+        "mode": "15W",
+        "config_id": "cpk_Q3_sparse",
+        "backend": "cpu1",
+        "loader": "legacy_checkpoint",
+        "variant": "fresh_single_backend",
+        "round": 1,
+        "repeat": 1,
+        "order": 3,
+        "window_indices": {
+          "mode": "contiguous",
+          "start": 300,
+          "count": 50
+        },
+        "warmup_policy": {
+          "windows": 10,
+          "min_seconds": 2.0,
+          "record_trajectory": false
+        },
+        "telemetry_policy": {
+          "observer": "off",
+          "interval_ms": 20,
+          "record_ina": false,
+          "record_tegrastats": false,
+          "record_memory": true
+        },
+        "calibration_parameters": {
+          "steady_observe_s": 10,
+          "pre_import_handshake": true,
+          "net_max_s": 180,
+          "post_exit_recovery_check": true
+        },
+        "dependencies": [
+          "cpk_Q3_sparse__cpu1"
+        ],
+        "expected_outputs": [
+          "rss_trace.csv",
+          "phase_events.jsonl",
+          "memory_startup_row.json",
+          "prediction_check.csv",
+          "post_exit_recovery.json"
+        ],
+        "estimated_seconds": 55,
+        "max_seconds": 300,
+        "estimate_basis": "formula_estimate",
+        "stop_conditions": [
+          "wrong_mode",
+          "budget_item",
+          "budget_total",
+          "residual_process",
+          "disk",
+          "cooldown_120",
+          "missing_evidence",
+          "invalid_measurement"
+        ],
+        "threads": 1,
+        "post_exit_recheck": true,
+        "key": [
+          "15W",
+          1,
+          "memory_startup",
+          "cpu1",
+          "cpk_Q3_sparse"
+        ]
+      },
+      {
+        "task_id": "15W__run__plan_b_v01__04",
+        "phase": "run",
+        "profile": "run",
+        "tier": "minimal",
+        "experiment_kind": "memory_startup",
+        "mode": "15W",
+        "config_id": "cpk_Q3_sparse",
+        "backend": "trt_accel",
+        "loader": "trt_host",
+        "variant": "fresh_single_backend",
+        "round": 1,
+        "repeat": 1,
+        "order": 4,
+        "window_indices": {
+          "mode": "contiguous",
+          "start": 300,
+          "count": 50
+        },
+        "warmup_policy": {
+          "windows": 10,
+          "min_seconds": 2.0,
+          "record_trajectory": false
+        },
+        "telemetry_policy": {
+          "observer": "off",
+          "interval_ms": 20,
+          "record_ina": false,
+          "record_tegrastats": false,
+          "record_memory": true
+        },
+        "calibration_parameters": {
+          "steady_observe_s": 10,
+          "pre_import_handshake": true,
+          "net_max_s": 180,
+          "post_exit_recovery_check": true
+        },
+        "dependencies": [
+          "cpk_Q3_sparse__gpu_native_fp32",
+          "cpk_Q3_sparse__trt_accel"
+        ],
+        "expected_outputs": [
+          "rss_trace.csv",
+          "phase_events.jsonl",
+          "memory_startup_row.json",
+          "prediction_check.csv",
+          "post_exit_recovery.json"
+        ],
+        "estimated_seconds": 50,
+        "max_seconds": 300,
+        "estimate_basis": "formula_estimate",
+        "stop_conditions": [
+          "wrong_mode",
+          "budget_item",
+          "budget_total",
+          "residual_process",
+          "disk",
+          "cooldown_120",
+          "missing_evidence",
+          "invalid_measurement"
+        ],
+        "threads": 1,
+        "post_exit_recheck": true,
+        "key": [
+          "15W",
+          1,
+          "memory_startup",
+          "trt_accel",
+          "cpk_Q3_sparse"
+        ]
+      },
+      {
+        "task_id": "15W__run__plan_b_v01__05",
+        "phase": "run",
+        "profile": "run",
+        "tier": "minimal",
+        "experiment_kind": "memory_startup",
+        "mode": "15W",
+        "config_id": "cpk_Q3_full",
+        "backend": "cpu1",
+        "loader": "legacy_checkpoint",
+        "variant": "fresh_single_backend",
+        "round": 2,
+        "repeat": 1,
+        "order": 5,
+        "window_indices": {
+          "mode": "contiguous",
+          "start": 300,
+          "count": 50
+        },
+        "warmup_policy": {
+          "windows": 10,
+          "min_seconds": 2.0,
+          "record_trajectory": false
+        },
+        "telemetry_policy": {
+          "observer": "off",
+          "interval_ms": 20,
+          "record_ina": false,
+          "record_tegrastats": false,
+          "record_memory": true
+        },
+        "calibration_parameters": {
+          "steady_observe_s": 10,
+          "pre_import_handshake": true,
+          "post_exit_recovery_check": true,
+          "net_max_s": 180
+        },
+        "dependencies": [
+          "cpk_Q3_full__cpu1"
+        ],
+        "expected_outputs": [
+          "rss_trace.csv",
+          "phase_events.jsonl",
+          "memory_startup_row.json",
+          "prediction_check.csv",
+          "post_exit_recovery.json"
+        ],
+        "estimated_seconds": 55,
+        "max_seconds": 300,
+        "estimate_basis": "formula_estimate",
+        "stop_conditions": [
+          "wrong_mode",
+          "budget_item",
+          "budget_total",
+          "residual_process",
+          "disk",
+          "cooldown_120",
+          "missing_evidence",
+          "invalid_measurement"
+        ],
+        "threads": 1,
+        "post_exit_recheck": true,
+        "key": [
+          "15W",
+          2,
+          "memory_startup",
+          "cpu1",
+          "cpk_Q3_full"
+        ]
+      },
+      {
+        "task_id": "15W__run__plan_b_v01__06",
+        "phase": "run",
+        "profile": "run",
+        "tier": "minimal",
+        "experiment_kind": "memory_startup",
+        "mode": "15W",
+        "config_id": "cpk_Q3_full",
+        "backend": "trt_accel",
+        "loader": "trt_host",
+        "variant": "fresh_single_backend",
+        "round": 2,
+        "repeat": 1,
+        "order": 6,
+        "window_indices": {
+          "mode": "contiguous",
+          "start": 300,
+          "count": 50
+        },
+        "warmup_policy": {
+          "windows": 10,
+          "min_seconds": 2.0,
+          "record_trajectory": false
+        },
+        "telemetry_policy": {
+          "observer": "off",
+          "interval_ms": 20,
+          "record_ina": false,
+          "record_tegrastats": false,
+          "record_memory": true
+        },
+        "calibration_parameters": {
+          "steady_observe_s": 10,
+          "pre_import_handshake": true,
+          "post_exit_recovery_check": true,
+          "net_max_s": 180
+        },
+        "dependencies": [
+          "cpk_Q3_full__gpu_native_fp32",
+          "cpk_Q3_full__trt_accel"
+        ],
+        "expected_outputs": [
+          "rss_trace.csv",
+          "phase_events.jsonl",
+          "memory_startup_row.json",
+          "prediction_check.csv",
+          "post_exit_recovery.json"
+        ],
+        "estimated_seconds": 50,
+        "max_seconds": 300,
+        "estimate_basis": "formula_estimate",
+        "stop_conditions": [
+          "wrong_mode",
+          "budget_item",
+          "budget_total",
+          "residual_process",
+          "disk",
+          "cooldown_120",
+          "missing_evidence",
+          "invalid_measurement"
+        ],
+        "threads": 1,
+        "post_exit_recheck": true,
+        "key": [
+          "15W",
+          2,
+          "memory_startup",
+          "trt_accel",
+          "cpk_Q3_full"
+        ]
+      },
+      {
+        "task_id": "15W__run__plan_b_v01__07",
+        "phase": "run",
+        "profile": "run",
+        "tier": "minimal",
+        "experiment_kind": "memory_startup",
+        "mode": "15W",
+        "config_id": "cpk_Q3_sparse",
+        "backend": "cpu1",
+        "loader": "legacy_checkpoint",
+        "variant": "fresh_single_backend",
+        "round": 2,
+        "repeat": 1,
+        "order": 7,
+        "window_indices": {
+          "mode": "contiguous",
+          "start": 300,
+          "count": 50
+        },
+        "warmup_policy": {
+          "windows": 10,
+          "min_seconds": 2.0,
+          "record_trajectory": false
+        },
+        "telemetry_policy": {
+          "observer": "off",
+          "interval_ms": 20,
+          "record_ina": false,
+          "record_tegrastats": false,
+          "record_memory": true
+        },
+        "calibration_parameters": {
+          "steady_observe_s": 10,
+          "pre_import_handshake": true,
+          "net_max_s": 180,
+          "post_exit_recovery_check": true
+        },
+        "dependencies": [
+          "cpk_Q3_sparse__cpu1"
+        ],
+        "expected_outputs": [
+          "rss_trace.csv",
+          "phase_events.jsonl",
+          "memory_startup_row.json",
+          "prediction_check.csv",
+          "post_exit_recovery.json"
+        ],
+        "estimated_seconds": 55,
+        "max_seconds": 300,
+        "estimate_basis": "formula_estimate",
+        "stop_conditions": [
+          "wrong_mode",
+          "budget_item",
+          "budget_total",
+          "residual_process",
+          "disk",
+          "cooldown_120",
+          "missing_evidence",
+          "invalid_measurement"
+        ],
+        "threads": 1,
+        "post_exit_recheck": true,
+        "key": [
+          "15W",
+          2,
+          "memory_startup",
+          "cpu1",
+          "cpk_Q3_sparse"
+        ]
+      },
+      {
+        "task_id": "15W__run__plan_b_v01__08",
+        "phase": "run",
+        "profile": "run",
+        "tier": "minimal",
+        "experiment_kind": "memory_startup",
+        "mode": "15W",
+        "config_id": "cpk_Q3_sparse",
+        "backend": "trt_accel",
+        "loader": "trt_host",
+        "variant": "fresh_single_backend",
+        "round": 2,
+        "repeat": 1,
+        "order": 8,
+        "window_indices": {
+          "mode": "contiguous",
+          "start": 300,
+          "count": 50
+        },
+        "warmup_policy": {
+          "windows": 10,
+          "min_seconds": 2.0,
+          "record_trajectory": false
+        },
+        "telemetry_policy": {
+          "observer": "off",
+          "interval_ms": 20,
+          "record_ina": false,
+          "record_tegrastats": false,
+          "record_memory": true
+        },
+        "calibration_parameters": {
+          "steady_observe_s": 10,
+          "pre_import_handshake": true,
+          "net_max_s": 180,
+          "post_exit_recovery_check": true
+        },
+        "dependencies": [
+          "cpk_Q3_sparse__gpu_native_fp32",
+          "cpk_Q3_sparse__trt_accel"
+        ],
+        "expected_outputs": [
+          "rss_trace.csv",
+          "phase_events.jsonl",
+          "memory_startup_row.json",
+          "prediction_check.csv",
+          "post_exit_recovery.json"
+        ],
+        "estimated_seconds": 50,
+        "max_seconds": 300,
+        "estimate_basis": "formula_estimate",
+        "stop_conditions": [
+          "wrong_mode",
+          "budget_item",
+          "budget_total",
+          "residual_process",
+          "disk",
+          "cooldown_120",
+          "missing_evidence",
+          "invalid_measurement"
+        ],
+        "threads": 1,
+        "post_exit_recheck": true,
+        "key": [
+          "15W",
+          2,
+          "memory_startup",
+          "trt_accel",
+          "cpk_Q3_sparse"
+        ]
+      },
+      {
+        "task_id": "15W__run__plan_b_v01__09",
+        "phase": "run",
+        "profile": "run",
+        "tier": "minimal",
+        "experiment_kind": "memory_startup",
+        "mode": "15W",
+        "config_id": "cpk_Q3_full",
+        "backend": "cpu1",
+        "loader": "legacy_checkpoint",
+        "variant": "fresh_single_backend",
+        "round": 3,
+        "repeat": 1,
+        "order": 9,
+        "window_indices": {
+          "mode": "contiguous",
+          "start": 300,
+          "count": 50
+        },
+        "warmup_policy": {
+          "windows": 10,
+          "min_seconds": 2.0,
+          "record_trajectory": false
+        },
+        "telemetry_policy": {
+          "observer": "off",
+          "interval_ms": 20,
+          "record_ina": false,
+          "record_tegrastats": false,
+          "record_memory": true
+        },
+        "calibration_parameters": {
+          "steady_observe_s": 10,
+          "pre_import_handshake": true,
+          "post_exit_recovery_check": true,
+          "net_max_s": 180
+        },
+        "dependencies": [
+          "cpk_Q3_full__cpu1"
+        ],
+        "expected_outputs": [
+          "rss_trace.csv",
+          "phase_events.jsonl",
+          "memory_startup_row.json",
+          "prediction_check.csv",
+          "post_exit_recovery.json"
+        ],
+        "estimated_seconds": 55,
+        "max_seconds": 300,
+        "estimate_basis": "formula_estimate",
+        "stop_conditions": [
+          "wrong_mode",
+          "budget_item",
+          "budget_total",
+          "residual_process",
+          "disk",
+          "cooldown_120",
+          "missing_evidence",
+          "invalid_measurement"
+        ],
+        "threads": 1,
+        "post_exit_recheck": true,
+        "key": [
+          "15W",
+          3,
+          "memory_startup",
+          "cpu1",
+          "cpk_Q3_full"
+        ]
+      },
+      {
+        "task_id": "15W__run__plan_b_v01__10",
+        "phase": "run",
+        "profile": "run",
+        "tier": "minimal",
+        "experiment_kind": "memory_startup",
+        "mode": "15W",
+        "config_id": "cpk_Q3_full",
+        "backend": "trt_accel",
+        "loader": "trt_host",
+        "variant": "fresh_single_backend",
+        "round": 3,
+        "repeat": 1,
+        "order": 10,
+        "window_indices": {
+          "mode": "contiguous",
+          "start": 300,
+          "count": 50
+        },
+        "warmup_policy": {
+          "windows": 10,
+          "min_seconds": 2.0,
+          "record_trajectory": false
+        },
+        "telemetry_policy": {
+          "observer": "off",
+          "interval_ms": 20,
+          "record_ina": false,
+          "record_tegrastats": false,
+          "record_memory": true
+        },
+        "calibration_parameters": {
+          "steady_observe_s": 10,
+          "pre_import_handshake": true,
+          "post_exit_recovery_check": true,
+          "net_max_s": 180
+        },
+        "dependencies": [
+          "cpk_Q3_full__gpu_native_fp32",
+          "cpk_Q3_full__trt_accel"
+        ],
+        "expected_outputs": [
+          "rss_trace.csv",
+          "phase_events.jsonl",
+          "memory_startup_row.json",
+          "prediction_check.csv",
+          "post_exit_recovery.json"
+        ],
+        "estimated_seconds": 50,
+        "max_seconds": 300,
+        "estimate_basis": "formula_estimate",
+        "stop_conditions": [
+          "wrong_mode",
+          "budget_item",
+          "budget_total",
+          "residual_process",
+          "disk",
+          "cooldown_120",
+          "missing_evidence",
+          "invalid_measurement"
+        ],
+        "threads": 1,
+        "post_exit_recheck": true,
+        "key": [
+          "15W",
+          3,
+          "memory_startup",
+          "trt_accel",
+          "cpk_Q3_full"
+        ]
+      },
+      {
+        "task_id": "15W__run__plan_b_v01__11",
+        "phase": "run",
+        "profile": "run",
+        "tier": "minimal",
+        "experiment_kind": "memory_startup",
+        "mode": "15W",
+        "config_id": "cpk_Q3_sparse",
+        "backend": "cpu1",
+        "loader": "legacy_checkpoint",
+        "variant": "fresh_single_backend",
+        "round": 3,
+        "repeat": 1,
+        "order": 11,
+        "window_indices": {
+          "mode": "contiguous",
+          "start": 300,
+          "count": 50
+        },
+        "warmup_policy": {
+          "windows": 10,
+          "min_seconds": 2.0,
+          "record_trajectory": false
+        },
+        "telemetry_policy": {
+          "observer": "off",
+          "interval_ms": 20,
+          "record_ina": false,
+          "record_tegrastats": false,
+          "record_memory": true
+        },
+        "calibration_parameters": {
+          "steady_observe_s": 10,
+          "pre_import_handshake": true,
+          "net_max_s": 180,
+          "post_exit_recovery_check": true
+        },
+        "dependencies": [
+          "cpk_Q3_sparse__cpu1"
+        ],
+        "expected_outputs": [
+          "rss_trace.csv",
+          "phase_events.jsonl",
+          "memory_startup_row.json",
+          "prediction_check.csv",
+          "post_exit_recovery.json"
+        ],
+        "estimated_seconds": 55,
+        "max_seconds": 300,
+        "estimate_basis": "formula_estimate",
+        "stop_conditions": [
+          "wrong_mode",
+          "budget_item",
+          "budget_total",
+          "residual_process",
+          "disk",
+          "cooldown_120",
+          "missing_evidence",
+          "invalid_measurement"
+        ],
+        "threads": 1,
+        "post_exit_recheck": true,
+        "key": [
+          "15W",
+          3,
+          "memory_startup",
+          "cpu1",
+          "cpk_Q3_sparse"
+        ]
+      },
+      {
+        "task_id": "15W__run__plan_b_v01__12",
+        "phase": "run",
+        "profile": "run",
+        "tier": "minimal",
+        "experiment_kind": "memory_startup",
+        "mode": "15W",
+        "config_id": "cpk_Q3_sparse",
+        "backend": "trt_accel",
+        "loader": "trt_host",
+        "variant": "fresh_single_backend",
+        "round": 3,
+        "repeat": 1,
+        "order": 12,
+        "window_indices": {
+          "mode": "contiguous",
+          "start": 300,
+          "count": 50
+        },
+        "warmup_policy": {
+          "windows": 10,
+          "min_seconds": 2.0,
+          "record_trajectory": false
+        },
+        "telemetry_policy": {
+          "observer": "off",
+          "interval_ms": 20,
+          "record_ina": false,
+          "record_tegrastats": false,
+          "record_memory": true
+        },
+        "calibration_parameters": {
+          "steady_observe_s": 10,
+          "pre_import_handshake": true,
+          "net_max_s": 180,
+          "post_exit_recovery_check": true
+        },
+        "dependencies": [
+          "cpk_Q3_sparse__gpu_native_fp32",
+          "cpk_Q3_sparse__trt_accel"
+        ],
+        "expected_outputs": [
+          "rss_trace.csv",
+          "phase_events.jsonl",
+          "memory_startup_row.json",
+          "prediction_check.csv",
+          "post_exit_recovery.json"
+        ],
+        "estimated_seconds": 50,
+        "max_seconds": 300,
+        "estimate_basis": "formula_estimate",
+        "stop_conditions": [
+          "wrong_mode",
+          "budget_item",
+          "budget_total",
+          "residual_process",
+          "disk",
+          "cooldown_120",
+          "missing_evidence",
+          "invalid_measurement"
+        ],
+        "threads": 1,
+        "post_exit_recheck": true,
+        "key": [
+          "15W",
+          3,
+          "memory_startup",
+          "trt_accel",
+          "cpk_Q3_sparse"
+        ]
+      }
+    ]
+  },
+  "plan_id": "2c83ee4d4e1500fa03cf1c95c836525f1fdcd14cd34329168c34b469b192e62b",
+  "description": "15 W Q3 formal v03. Record signed system MemAvailable drop after exit without a limit in V5 and I-01. Require complete readings. Retain all other gates and v02 sealed file transfer rules. New validation and complete run only.",
+  "mem_available_policy": "record_only"
+}

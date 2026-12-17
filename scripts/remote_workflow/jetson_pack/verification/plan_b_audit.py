@@ -392,6 +392,46 @@ def _rss(rows, doc, t):
     return dict(**summary, **burst, waiting_samples=len(wait))
 
 
+def _recovery(ctx, rec):
+    """Only a frozen plan may waive the MemAvailable threshold, never the observation."""
+    a, b, d = rec["pre_baseline"], rec["post_baseline"], rec["details"]
+    require(all(isinstance(s, dict) and type(s.get(k)) is int and s[k] >= 0 for s in (a, b)
+                for k in ("mem_available_bytes", "swap_free_bytes", "oom_kill")),
+            "recovery counters")
+    require(rec["measured_after_child_exit"] is True and rec["recovered"] is True
+            and rec["pause_next_round"] is False and d["failure_codes"] == []
+            and a["oom_kill"] == b["oom_kill"]
+            and a["swap_free_bytes"] - b["swap_free_bytes"] <= 2**20
+            and all(type(s["tj_c"]) in (int, float) and math.isfinite(s["tj_c"]) for s in (a, b))
+            and b["tj_c"] - a["tj_c"] <= 3, "recovery")
+    drop = a["mem_available_bytes"] - b["mem_available_bytes"]
+    if "mem_available_policy" not in ctx:
+        require("mem_available_policy" not in d and drop <= 32 * 2**20, "legacy MemAvailable recovery")
+        return {}
+    require(ctx["branch"] == BRANCH and ctx["mem_available_policy"] == "record_only"
+            and all("mem_available_mib" not in s for s in (a, b))
+            and d.get("mem_available_policy") == "record_only" and not d.get("warning_codes")
+            and d["recovered"] is True and d["pause_next_round"] is False
+            and d["thresholds"] == dict(max_mem_available_drop_mib=None, max_rss_drift_mib=32,
+                                        max_swap_drift_mib=1, max_temp_drift_c=3),
+            "MemAvailable policy")
+    require(type(d.get("mem_available_drop_bytes")) is int and d["mem_available_drop_bytes"] == drop
+            and type(d.get("mem_available_drop_mib")) in (int, float)
+            and d["mem_available_drop_mib"] == drop / 2**20, "signed MemAvailable change")
+    return dict(mem_available_policy="record_only", mem_available_drop_bytes=drop,
+                mem_available_drop_mib=drop / 2**20)
+
+
+def _recovery_source(raw, result):
+    """The formal run seals the parent observation in addition to the V5-format record."""
+    rec = document(raw/"post_exit_recovery.json")
+    original = document(checked(raw, "worker/recovery_observation.json", None))
+    fields = ("measured_after_child_exit", "child_pid", "child_exit_code", "pre_baseline",
+              "post_baseline", "recovered", "pause_next_round", "reasons", "details")
+    require(ep.canonical_bytes(original) == ep.canonical_bytes(result["post_exit_recovery"])
+            == ep.canonical_bytes({name: rec[name] for name in fields}), "recovery observation")
+
+
 def _startup(folder, key, ctx, refs, mean, kind, seen):
     _, rnd, _, backend, cid = key
     gpu = backend == "trt_accel"
@@ -437,12 +477,9 @@ def _startup(folder, key, ctx, refs, mean, kind, seen):
     times, summary = _phases(events,doc,predictions,gpu)
     rows = _rows(folder/"rss_trace.csv")
     summary.update(_rss(rows,doc,times))
+    summary.update(_recovery(ctx, rec))
     a,b = rec["pre_baseline"], rec["post_baseline"]
-    require(rec["measured_after_child_exit"] is True and rec["recovered"] is True and rec["pause_next_round"] is False
-            and not rec["details"]["failure_codes"] and a["oom_kill"] == b["oom_kill"]
-            and a["mem_available_bytes"]-b["mem_available_bytes"] <= 32*2**20
-            and a["swap_free_bytes"]-b["swap_free_bytes"] <= 2**20 and b["tj_c"]-a["tj_c"] <= 3
-            and a["t_mono_ns"]+a["read_ns"] <= e["launch_ns"] <= int(rows[0]["t_mono_ns"])
+    require(a["t_mono_ns"]+a["read_ns"] <= e["launch_ns"] <= int(rows[0]["t_mono_ns"])
             and int(rows[-1]["t_mono_ns"])+int(rows[-1]["read_ns"]) <= b["t_mono_ns"], "recovery")
     _cooldown(document(folder/"thermal.json"), mean, b["t_mono_ns"]+b["read_ns"])
     return summary
@@ -522,6 +559,8 @@ def audit_segment(data, verification, plan):
             require(ep.sha256_file(checked(raw,filename,None)) == result["raw_evidence"][filename]["sha256"],
                     "original "+filename)
         summary = _startup(raw,key,ctx,refs,mean,"run",seen)
+        if "mem_available_policy" in plan:
+            _recovery_source(raw, result)
         require(result["summary"]["steady_rss_median_bytes"] == summary["steady_rss_median_bytes"]
                 and result["effective_parameters"] == document(raw/"memory_startup_row.json")["effective_parameters"]
                 and result["cooldown"] == document(raw/"thermal.json") and result["idle_mean_tj_c"] == mean,

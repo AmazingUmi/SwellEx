@@ -550,6 +550,7 @@ PLAN_SPEC = _v_obj(
     },
     optional={
         "branch": _v_enum("plan_b_v01"),
+        "mem_available_policy": _v_enum("record_only"),
         "source_pilot": _v_obj({"r2_id": _v_id, "source_plan_id": _v_sha, "source_pilot_id": _v_id,
                                 "source_materials_sha256": _v_sha, "parameters_sha256": _v_sha}),
         "bundle_files": _v_map(_v_sha, min_len=1),
@@ -742,7 +743,7 @@ def _validate_b(plan):
     if pilot["plan_id"] != PLAN_B_PILOT_ID or compute_plan_id(pilot) != PLAN_B_PILOT_ID:
         _fail("plan", "untrusted confirmation template")
     variable = {"kind", "version", "plan_id", "budget", "rounds", "dependencies", "task_manifest",
-                "verification_paths", "description"}
+                "verification_paths", "description", "mem_available_policy"}
     if (canonical_bytes({k: v for k, v in plan.items() if k not in variable})
             != canonical_bytes({k: v for k, v in pilot.items() if k not in variable})
             or plan["version"] != "plan_b_v01-formal" or plan["rounds"] != [1, 2, 3]
@@ -787,6 +788,8 @@ def _validate_b(plan):
 def validate_plan(plan: Any) -> dict[str, Any]:
     """Strictly validate a ``topic11-edge-plan-v2`` mapping and return it."""
     PLAN_SPEC(plan, "plan")
+    if "mem_available_policy" in plan and (plan.get("branch") != PLAN_B or plan["kind"] != "formal"):
+        _fail("plan.mem_available_policy", "only allowed for formal plan B")
     if plan["plan_id"] != compute_plan_id(plan):
         raise PlanError("E_PLAN_ID", "plan_id does not equal the SHA-256 of the canonical plan content")
     if plan.get("branch") == PLAN_B:

@@ -97,6 +97,8 @@ v01 四项均由 Grok CLI 独立签收 `PASS`。签收范围止于准备验证�
 
 [G-03 v02 计划与传输预算](v02/G-03.md)（[签收单](../../../output/data/topic11-plan-b/v02/G-03/receipt.json)）和 [G-04 v02 重新冻结](v02/G-04.md)（[签收单](../../../output/data/topic11-plan-b/v02/G-04/receipt.json)）均已独立签收 PASS。执行分支保留原名，冻结件由新计划 ID 区分。
 
+按[重测指令](../../../output/data/topic11-plan-b/v03/instruction.txt)，[G-03 修订计划](v03/G-03.md)（[签收单](../../../output/data/topic11-plan-b/v03/G-03/receipt.json)）和 [G-04 工程门禁与冻结](v03/G-04.md)（[签收单](../../../output/data/topic11-plan-b/v03/G-04/receipt.json)）已独立通过。仅正式 V5 和正式采集的系统 MemAvailable 降幅改为记录。
+
 <a id="phase-h"></a>
 
 ## H　正式验证
@@ -116,5 +118,25 @@ v02 的 V1–V7 均通过，三个端点各 52 件共享原件一致。主机计
 | [H-04 凭据与允许键](v02/H-04.md) | 12 键，6 条依赖，18 个绑定，未启动采集 | [签收单](../../../output/data/topic11-plan-b/v02/H-04/receipt.json) · [核验结果](../../../output/data/topic11-plan-b/v02/H-04/release.json) · [绑定](../../../output/data/topic11-plan-b/v02/H-04/bindings.csv) |
 
 **H-01 v02 签收说明**　首次复核在签收后达到会话轮次上限，CLI 退出 1。[独立只读复核](../../../output/data/topic11-plan-b/v02/H-01/reviews/65fd72e1-7873-42d0-8cb2-2c70f11bcbf5.json)正常结束，核定五条签收依据及 223 条路径摘要完整。原单保留。其 `blocked_scope` 中“6676 个功率区间”应读作“[试次 6676](C-08.md) 的两种功率周期”。满载周期未分辨，1 Hz 回放增量反号且未分辨，两周期均留空，仍排除功耗专项。
+
+v03 新验证号 `20261217T114936Z-verify-15W-2c83ee4d-32bb`，四卡独立签收 PASS。三端各 52 件共享原件一致，计入机时 862.831 秒。
+
+[H-01 完整验证](v03/H-01.md)（[签收单](../../../output/data/topic11-plan-b/v03/H-01/receipt.json)） · [H-02 CPU1](v03/H-02.md)（[签收单](../../../output/data/topic11-plan-b/v03/H-02/receipt.json)） · [H-03 GPU 与 TRT](v03/H-03.md)（[签收单](../../../output/data/topic11-plan-b/v03/H-03/receipt.json)） · [H-04 凭据与绑定](v03/H-04.md)（[签收单](../../../output/data/topic11-plan-b/v03/H-04/receipt.json)）
+
+<a id="phase-i"></a>
+
+## I　正式采集与资源复核
+
+[I-01 v01](v01/I-01.md) 首段在第 11 键因系统可用内存恢复超限终止。原生有效 10/12，审计退出 1，禁止续测。见[尝试表](../../../output/data/topic11-plan-b/v01/I-01/attempts.csv)、[三端对账](../../../output/data/topic11-plan-b/v01/I-01/seg_001-files.csv)与[签收单](../../../output/data/topic11-plan-b/v01/I-01/receipt.json)。[Grok 独立复核](../../../output/data/topic11-plan-b/v01/I-01/reviews/8158c421-70ac-4e17-9bef-5f88c4758183.json)确认验收第 2、3 条未满足，未签收，下游未放行。
+
+新号重测一次完成，三卡独立签收 PASS。
+
+| 本次交付 | 原表 |
+|---|---|
+| [I-01 采集与封存](v02/I-01.md)（[签收单](../../../output/data/topic11-plan-b/v02/I-01/receipt.json)） | [attempts.csv](../../../output/data/topic11-plan-b/v02/I-01/attempts.csv) · [seg_001-files.csv](../../../output/data/topic11-plan-b/v02/I-01/seg_001-files.csv) |
+| [I-02 启动与 RSS](v01/I-02.md)（[签收单](../../../output/data/topic11-plan-b/v01/I-02/receipt.json)） | [startups.csv](../../../output/data/topic11-plan-b/v01/I-02/startups.csv) · [resources.csv](../../../output/data/topic11-plan-b/v01/I-02/resources.csv) |
+| [I-03 身份与资源](v01/I-03.md)（[签收单](../../../output/data/topic11-plan-b/v01/I-03/receipt.json)） | [validity.csv](../../../output/data/topic11-plan-b/v01/I-03/validity.csv) · [device.csv](../../../output/data/topic11-plan-b/v01/I-03/device.csv) |
+
+**I-02 计时定位**　签收报告所链第 2596 行是 CUDA 分支入口。正式首输出计到 [runner.py 的 first_window_end](../../../scripts/remote_workflow/jetson_pack/benchmark/runner.py#L2613)，起点为[父进程发起](../../../scripts/remote_workflow/jetson_pack/benchmark/pilot_executors.py#L3890)。已核对原始时钟，数值不变。系统可用内存按启动前减退出后列示，正值表示下降。I-01 验交付，I-02 验计时和 RSS 重建，I-03 验身份与资源有效性。三张签收单的科学判定字段依次为 `UNVERIFIED`、`N/A`、`PASS`。
 
 D–J 按 `reports/<revision>/<卡号>.md` 归档，[签收单](../tasks/receipt.md)为唯一结论。进度见[总任务书](../tasks/README.md)。

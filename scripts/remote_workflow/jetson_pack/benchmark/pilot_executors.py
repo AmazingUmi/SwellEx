@@ -3767,6 +3767,14 @@ def _slim_numerical_comparison(
             "status": "PASS" if report["PASS"] else "FAIL"}
 
 
+def _mem_available_policy(req: Mapping[str, Any]) -> str | None:
+    """Take the recovery policy only from the formal Plan B used by V5 and I-01."""
+    if (bm.selected(req) and req.get("execution_env") == "formal"
+            and req["plan"].get("kind") == "formal" and req.get("step") in (None, "V5")):
+        return req["plan"].get("mem_available_policy")
+    return None
+
+
 def execute_memory_startup(
     req: Mapping[str, Any],
     *,
@@ -3951,6 +3959,7 @@ def execute_memory_startup(
             rec_res = mp.check_post_exit_recovery(
                 pre_baseline, post_baseline,
                 bartlett_pilot=not formal and ea.is_bartlett_pilot(task),
+                mem_available_policy=_mem_available_policy(req),
             )
             recovery_paused = rec_res["pause_next_round"]
         recovery_doc = {

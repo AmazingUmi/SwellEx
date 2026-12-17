@@ -4,6 +4,8 @@
 
 第一轮双档测量已完成，整包验收为 `FAIL`。第二轮 15 W P2 v2.4 的[试次 6676](reports/C-08.md) 完成 41 项试跑，1 Hz 功耗增量仍未分辨。P3 只有候选计划，方案 B 不续跑它。
 
+**[方案 B 的 I 阶段已独立签收](reports/README.md#phase-i)。** 15 W 单档 12 次新进程启动，三端各 260 件原件一致。仅正式 V5 和本次采集的系统可用内存降幅改为记录。[I-01 v01](reports/v01/I-01.md) 原失败保留。J 尚未启动。
+
 ## 从哪里接手
 
 | 要找的内容 | 入口 |
@@ -11,8 +13,9 @@
 | 研究问题、判据和上下游依赖 | [总任务书](tasks/README.md) · [签收单](tasks/receipt.md) |
 | 测量方法与历史依据 | [测量与验收方法](tasks/remediation.md) · [原第二轮计划](archive/remediation-v1.md) · [P2 问题记录](tasks/p2-issues.md) |
 | 方案 B 历史复核与工程验收 | [E-01 至 E-05 的报告与签收](reports/README.md#phase-e) · [F 阶段报告与签收](reports/README.md#phase-f) · [E-05 更正后的比较表](../../output/data/topic11-plan-b/v02/E-05/comparison.csv) |
-| 方案 B 参数确认与计划冻结 | [四卡报告与签收](reports/README.md#phase-g) · [v02 冻结清单](../../output/data/topic11-jetson-supplement-r2/topic11-plan-b-v01/frozen/4a0d6ea32397023bd07e7254f199ade790b3ccc1c48d076c1e21439799783d0b/freeze_manifest.json) · [v02 正式计划](../../scripts/remote_workflow/jetson_pack/configs/formal-plan-b-v02.json) · [G 阶段任务与依赖](tasks/README.md#phase-g) · [F-06 就绪清单](../../output/data/topic11-plan-b/v01/F-06/readiness.json) · [15 W 九项确认计划](../../scripts/remote_workflow/jetson_pack/configs/pilot-plan-b-v01.json) · [分项预算](../../output/data/topic11-plan-b/v01/F-02/limits.csv) |
-| 方案 B 正式验证 | [H 阶段报告与签收](reports/README.md#phase-h) · [v02 逐步证据](../../output/data/topic11-plan-b/v02/H-01/evidence.csv) · [H-04 核验](../../output/data/topic11-plan-b/v02/H-04/release.json) · [12 键绑定](../../output/data/topic11-plan-b/v02/H-04/bindings.csv) · [验证凭据](../../output/data/topic11-jetson-supplement-r2/topic11-plan-b-v01/verification/20261217T084135Z-verify-15W-4a0d6ea3-2893/verification.json) · [v01 失败原号](reports/v01/H-01.md) |
+| 方案 B 参数确认与计划冻结 | [四卡报告与签收](reports/README.md#phase-g) · [v03 冻结清单](../../output/data/topic11-jetson-supplement-r2/topic11-plan-b-v01/frozen/2c83ee4d4e1500fa03cf1c95c836525f1fdcd14cd34329168c34b469b192e62b/freeze_manifest.json) · [v03 正式计划](../../scripts/remote_workflow/jetson_pack/configs/formal-plan-b-v03.json) · [G 阶段任务与依赖](tasks/README.md#phase-g) · [F-06 就绪清单](../../output/data/topic11-plan-b/v01/F-06/readiness.json) · [15 W 九项确认计划](../../scripts/remote_workflow/jetson_pack/configs/pilot-plan-b-v01.json) · [分项预算](../../output/data/topic11-plan-b/v01/F-02/limits.csv) |
+| 方案 B 正式验证 | [H 阶段报告与签收](reports/README.md#phase-h) · [v03 逐步证据](../../output/data/topic11-plan-b/v03/H-01/evidence.csv) · [H-04 核验](../../output/data/topic11-plan-b/v03/H-04/release.json) · [12 键绑定](../../output/data/topic11-plan-b/v03/H-04/bindings.csv) · [验证凭据](../../output/data/topic11-jetson-supplement-r2/topic11-plan-b-v01/verification/20261217T114936Z-verify-15W-2c83ee4d-32bb/verification.json) · [v01 失败原号](reports/v01/H-01.md) |
+| 方案 B 正式采集与复核 | [采集与封存](reports/v02/I-01.md) · [逐次启动与 RSS](reports/v01/I-02.md) · [身份与设备资源](reports/v01/I-03.md) · [签收与原表](reports/README.md#phase-i) |
 | 已完成的工作与当时的限制 | [阶段报告](reports/README.md) · [验收结论](acceptance/README.md) |
 | 第一轮双档测量 | [原报告](../report/11-jetson-edge-deployment-report.md) · [独立验收 FAIL](acceptance/A-03.md) · [可复用范围](reports/B-02.md) |
 | 旧命令、交接和路径 | [历史版本及路径对照](archive/README.md) |
@@ -36,7 +39,7 @@
 
 ## 代码交付
 
-先按[恢复规则](tasks/README.md#recovery)确认两端空闲，再在本地仓库根目录执行。`haiqin` 与 `jetson` 各交付一次。
+先按[恢复规则](tasks/README.md#recovery)确认目标端空闲，再在本地仓库根目录执行对应命令。上板任务向两端各交付一次。[J 阶段](tasks/README.md#phase-j)仅向 `haiqin` 交付，跳过第二条。
 
 ```bash
 python3 -m scripts.remote_workflow.jetson_pack.dispatch.deliver haiqin

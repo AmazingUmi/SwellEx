@@ -2966,12 +2966,16 @@ def check_post_exit_recovery(
     max_temp_drift_c: float = 3.0,
     max_swap_drift_mib: float = 1.0,
     bartlett_pilot: bool = False,
+    mem_available_policy: str | None = None,
 ) -> dict[str, Any]:
     """Verify post-exit system memory, swap and temperature recovered within bounds (Appendix A.2).
 
-    Only a Bartlett Pilot may treat system MemAvailable drift as advisory.
-    A warning is not evidence of recovery. Only hard failures require a pause.
+    A formal record-only plan still requires both raw MemAvailable readings.
+    Only a Bartlett Pilot has a warning threshold. Legacy plans retain their limit.
     """
+    if mem_available_policy is not None and (mem_available_policy != "record_only" or bartlett_pilot):
+        raise ValueError("unsupported MemAvailable recovery policy")
+    record_only = mem_available_policy == "record_only"
     failure_codes: list[str] = []
     warnings: list[str] = []
     reasons: list[str] = []
@@ -2992,8 +2996,6 @@ def check_post_exit_recovery(
             failure_codes.append(F_MISSING_RECOVERY_BASELINE)
             reasons.append("asymmetric Bartlett RSS baseline")
 
-    pre_avail = _baseline_mib(pre_baseline, "mem_available_mib", "mem_available_bytes")
-    post_avail = _baseline_mib(post_baseline, "mem_available_mib", "mem_available_bytes")
     pre_rss = _baseline_mib(pre_baseline, "rss_mib", "vm_rss_bytes")
     post_rss = _baseline_mib(post_baseline, "rss_mib", "vm_rss_bytes")
     if pre_rss is None:
@@ -3001,12 +3003,24 @@ def check_post_exit_recovery(
     if post_rss is None:
         post_rss = _baseline_mib(post_baseline, "rss_mib", "rss_bytes")
 
+    mem_drop_bytes: int | None = None
     mem_drop_mib: float | None = None
     rss_drift_mib: float | None = None
-    has_mem_check = False
-    if pre_avail is not None and post_avail is not None:
-        has_mem_check = True
-        mem_drop_mib = pre_avail - post_avail  # positive means available RAM decreased
+    if record_only:
+        # Use the signed difference of the original counters before conversion.
+        if any(type(b.get("mem_available_bytes")) is not int or b["mem_available_bytes"] < 0
+               or "mem_available_mib" in b for b in (pre_baseline, post_baseline)):
+            failure_codes.append(F_MISSING_RECOVERY_BASELINE)
+            reasons.append("invalid or missing MemAvailable byte counter")
+        else:
+            mem_drop_bytes = pre_baseline["mem_available_bytes"] - post_baseline["mem_available_bytes"]
+            mem_drop_mib = mem_drop_bytes / _MIB
+    else:
+        pre_avail = _baseline_mib(pre_baseline, "mem_available_mib", "mem_available_bytes")
+        post_avail = _baseline_mib(post_baseline, "mem_available_mib", "mem_available_bytes")
+        if pre_avail is not None and post_avail is not None:
+            mem_drop_mib = pre_avail - post_avail  # positive means available RAM decreased
+    if mem_drop_mib is not None and not record_only:
         if bartlett_pilot and mem_drop_mib > warning_mib:
             warnings.append("MEM_AVAILABLE_DROP")
             reasons.append(f"MemAvailable drop {mem_drop_mib:.3f} MiB > {warning_mib:.3f} MiB (advisory)")
@@ -3014,13 +3028,12 @@ def check_post_exit_recovery(
             failure_codes.append(F_MEM_RECOVERY_EXCEEDED)
             reasons.append(f"MemAvailable drop {mem_drop_mib:.3f} MiB > {max_rss_drift_mib:.3f} MiB")
     if pre_rss is not None and post_rss is not None:
-        has_mem_check = True
         rss_drift_mib = post_rss - pre_rss
         if rss_drift_mib > max_rss_drift_mib:
             if F_MEM_RECOVERY_EXCEEDED not in failure_codes:
                 failure_codes.append(F_MEM_RECOVERY_EXCEEDED)
             reasons.append(f"RSS drift {rss_drift_mib:.3f} MiB > {max_rss_drift_mib:.3f} MiB")
-    if not has_mem_check:
+    if not record_only and mem_drop_mib is None and rss_drift_mib is None:
         failure_codes.append(F_MISSING_RECOVERY_BASELINE)
         reasons.append("missing pre/post memory baseline (mem_available or rss)")
 
@@ -3064,6 +3077,10 @@ def check_post_exit_recovery(
         "attribution_note": "unlocated residual memory must not be attributed to a specific driver",
         "unified_memory_note": UNIFIED_MEMORY_NOTE,
     }
+    if record_only:
+        out["mem_available_policy"] = mem_available_policy
+        out["mem_available_drop_bytes"] = mem_drop_bytes
+        out["thresholds"]["max_mem_available_drop_mib"] = None
     if bartlett_pilot:
         out["warning_codes"] = warnings
         out["above_original_32_mib"] = mem_drop_mib is not None and mem_drop_mib > 32.0
