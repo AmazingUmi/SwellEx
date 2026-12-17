@@ -4,7 +4,9 @@
 
 第一轮双档测量已完成，整包验收为 `FAIL`。第二轮 15 W P2 v2.4 的[试次 6676](reports/C-08.md) 完成 41 项试跑，1 Hz 功耗增量仍未分辨。P3 只有候选计划，方案 B 不续跑它。
 
-**[方案 B 的 I 阶段已独立签收](reports/README.md#phase-i)。** 15 W 单档 12 次新进程启动，三端各 260 件原件一致。仅正式 V5 和本次采集的系统可用内存降幅改为记录。[I-01 v01](reports/v01/I-01.md) 原失败保留。J 尚未启动。
+**[方案 B 的 I 阶段已独立签收](reports/README.md#phase-i)。** 15 W 单档 12 次新进程启动，三端各 260 件原件一致。仅正式 V5 和本次采集的系统可用内存降幅改为记录。[I-01 v01](reports/v01/I-01.md) 原失败保留。
+
+[方案 B 补充报告](../report/11-jetson-plan-b-report.md)给出首次出值、按秒更新、资源与保真结果。[J 阶段索引](reports/README.md#phase-j)列出审阅表图及核对依据。最终以 [J-05 签收单](../../output/data/topic11-plan-b/v01/J-05/receipt.json)为准。
 
 ## 从哪里接手
 

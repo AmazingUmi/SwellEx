@@ -28,7 +28,9 @@
 
 [I-01 v01](topic11/reports/v01/I-01.md) 正式采集用时 608.111 秒。前 10 键原生有效，第 11 键第三轮稀疏 CPU1 退出后系统可用内存下降 34.2890625 MiB，超过 32 MiB 硬限。原段测量和审计均退出 1，第 12 键未启动。三端各 237 件原件一致。原号禁止续测，原判保留。
 
-按用户指令，仅调整正式 V5 与正式采集的系统可用内存降幅判定，保留前后值和差值。[G-04 v03](topic11/reports/v03/G-04.md) 重新冻结后，[H 四卡 v03](topic11/reports/README.md#phase-h) 独立签收通过。[I-01 v02](topic11/reports/v02/I-01.md) 新号一次采齐 12 键，累计机时 686.861 秒，三端各 260 件一致。[I-02](topic11/reports/v01/I-02.md) 和 [I-03](topic11/reports/v01/I-03.md) 分别重建启动和资源、核验身份及逐窗回连。[I 三卡](topic11/reports/README.md#phase-i)均独立签收 PASS，止于 I。独立进程结果不支持冷磁盘启动、整机净内存、完整回放时限或能耗结论。
+按用户指令，仅调整正式 V5 与正式采集的系统可用内存降幅判定，保留前后值和差值。[G-04 v03](topic11/reports/v03/G-04.md) 重新冻结后，[H 四卡 v03](topic11/reports/README.md#phase-h) 独立签收通过。[I-01 v02](topic11/reports/v02/I-01.md) 新号一次采齐 12 键，累计机时 686.861 秒，三端各 260 件一致。[I-02](topic11/reports/v01/I-02.md) 和 [I-03](topic11/reports/v01/I-03.md) 分别重建启动和资源、核验身份及逐窗回连。[I 三卡](topic11/reports/README.md#phase-i)均独立签收 PASS。独立进程结果不支持冷磁盘启动、整机净内存、完整回放时限或能耗结论。
+
+[方案 B 补充报告](report/11-jetson-plan-b-report.md)已交付。[J-01 至 J-04](topic11/reports/README.md#phase-j)独立签收 PASS。15 W Q3 两种密度在 S5 回放中 CPU1 和 TRT 整窗均值分别约 40 和 15 ms，已备输入的新进程典型首输出为 4.21–4.46 s。原失败和功率分辨限制保留。[J-05 签收单](../output/data/topic11-plan-b/v01/J-05/receipt.json)分别裁决历史、工程、冻结范围和论文资格。
 
 [第一轮双档测量](report/11-jetson-edge-deployment-report.md)共 945 次尝试，3 次失效单列，942 条有效记录。[整包验收](topic11/acceptance/A-03.md)仍为 `FAIL`，保留 12 组 CPU4 时延重复性失败及 12 条历史 FP32 保真失败。第二轮 [15 W P2 v2.4](topic11/reports/C-08.md) 的 41 项试跑仅供标定。
 

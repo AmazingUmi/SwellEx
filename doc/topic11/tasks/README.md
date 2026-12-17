@@ -1,6 +1,6 @@
 # 专题 11 总任务书 · Jetson 边缘部署
 
-**2026-12-17 · 方案 B 的 [D 阶段](#phase-d)、[E 阶段](#phase-e)及 [F 阶段](#phase-f) 均已独立签收 PASS。** E-05 采用 v02 更正，其余为 v01。[G 阶段](../reports/README.md#phase-g)采用 G-01、G-02 v01 和 G-03、G-04 v03。[H 四卡 v03](../reports/README.md#phase-h)及 [I 三卡](../reports/README.md#phase-i)均已独立签收 PASS。止于 I，J 待另行下达。[单卡接手指令](#start) · [交接规则](#handoff) · [旧编号对照](../archive/task-ids.csv)
+**2026-12-17 · 方案 B 的 [D 阶段](#phase-d)、[E 阶段](#phase-e)及 [F 阶段](#phase-f) 均已独立签收 PASS。** E-05 采用 v02 更正，其余为 v01。[G 阶段](../reports/README.md#phase-g)采用 G-01、G-02 v01 和 G-03、G-04 v03。[H 四卡 v03](../reports/README.md#phase-h)及 [I 三卡](../reports/README.md#phase-i)均已独立签收 PASS。[J 阶段](../reports/README.md#phase-j)已下达，J-01 至 J-04 独立签收 PASS。最终四项裁决见 [J-05 签收单](../../../output/data/topic11-plan-b/v01/J-05/receipt.json)。[单卡接手指令](#start) · [交接规则](#handoff) · [旧编号对照](../archive/task-ids.csv)
 
 **这是科研验证。任务书定要求，脚本记录事实，逐项验收后才移交。** 接手时先查[当前记录](#records)，再按本卡标准核对。
 
@@ -21,7 +21,7 @@
 | [G 参数确认与计划冻结](#phase-g) | 4 | 四卡签收 PASS，已封存 15 W 单档正式计划，现用 G-03、G-04 v03 |
 | [H 正式验证](#phase-h) | 4 | 四项独立签收 PASS，见 [H-04 交接](../reports/v03/H-04.md)。原 v01 失败保留 |
 | [I 正式采集与资源复核](#phase-i) | 3 | I-01 v02、I-02 和 I-03 v01 独立签收 PASS。I-01 v01 失败保留 |
-| [J 汇总、报告与签收](#phase-j) | 5 | 待办，分别裁决工程、实测与论文采用资格 |
+| [J 汇总、报告与签收](#phase-j) | 5 | [补充报告](../../report/11-jetson-plan-b-report.md)已交付，工程、冻结范围和论文资格分签 |
 
 ## 要回答的问题
 
@@ -202,7 +202,7 @@ VERIFICATION_JSON=output/data/topic11-jetson-supplement-r2/topic11-plan-b-v01/ve
 
 **慢网与停点**　正常流程自动收件。[正式采集传回](../../../scripts/remote_workflow/jetson_pack/verification/collection.py)由 haiqin 直取 Jetson 封存件，再传回本地。当前 haiqin 收件与复算调用、本地 rsync 调用各限 300 秒，和 H-01 的文件重试机制分开。超时或断线先查 `status`、两端记录及收件进程，保留 haiqin 和本地的 `.partial/`。确认原段已封存、仅待传回且无活动收件时，才按原号 `fetch`。文件传输单列，不暂停凭据时钟。仅按 [I-01 的有序暂停条件](I-01.md#resume)补未测键。
 
-I-01 独立签收后，I-02 与 I-03 在 haiqin 冻结环境并行复核，各自读取原件。I-03 先独立形成判定，不读 I-02 的汇总值。两卡分别独立签收后停止，J 阶段另行下达。
+I-01 独立签收后，I-02 与 I-03 在 haiqin 冻结环境并行复核，各自读取原件。I-03 先独立形成判定，不读 I-02 的汇总值。两卡分别独立签收后结束 I 阶段。J 阶段按后续指令单独下达。
 
 | 子任务 | 工作类型 | 直接上游 |
 | --- | --- | --- |

@@ -139,4 +139,18 @@ v03 新验证号 `20261217T114936Z-verify-15W-2c83ee4d-32bb`，四卡独立签�
 
 **I-02 计时定位**　签收报告所链第 2596 行是 CUDA 分支入口。正式首输出计到 [runner.py 的 first_window_end](../../../scripts/remote_workflow/jetson_pack/benchmark/runner.py#L2613)，起点为[父进程发起](../../../scripts/remote_workflow/jetson_pack/benchmark/pilot_executors.py#L3890)。已核对原始时钟，数值不变。系统可用内存按启动前减退出后列示，正值表示下降。I-01 验交付，I-02 验计时和 RSS 重建，I-03 验身份与资源有效性。三张签收单的科学判定字段依次为 `UNVERIFIED`、`N/A`、`PASS`。
 
+<a id="phase-j"></a>
+
+## J　审阅表图、补充报告与收口
+
+J-01 至 J-04 的 v01 均已独立签收 PASS。四项最终裁决只查 J-05 原单。表图与签收单须在保留原始 `output/` 的工作区查看。
+
+| 阶段说明 | 交付 | 独立签收 |
+|---|---|---|
+| [J-01 主张与底表](v01/J-01.md) | [主张清单](../../../output/data/topic11-plan-b/v01/J-01/claims.csv) | [原单](../../../output/data/topic11-plan-b/v01/J-01/receipt.json) |
+| [J-02 审阅导出](v01/J-02.md) | [主表](../../../output/data/topic11-plan-b/v01/J-02/table.md) · [图一](../../../output/figure/topic11-plan-b/v01/J-02/tradeoff.png) · [图二](../../../output/figure/topic11-plan-b/v01/J-02/replay.png) | [原单](../../../output/data/topic11-plan-b/v01/J-02/receipt.json) |
+| [J-03 独立核图](v01/J-03.md) | [721 项核对](../../../output/data/topic11-plan-b/v01/J-03/visual-checks.csv) | [原单](../../../output/data/topic11-plan-b/v01/J-03/receipt.json) |
+| [J-04 报告范围](v01/J-04.md) | [补充报告](../../report/11-jetson-plan-b-report.md) · [段落映射](../../../output/data/topic11-plan-b/v01/J-04/report-map.csv) | [原单](../../../output/data/topic11-plan-b/v01/J-04/receipt.json) |
+| [J-05 工程收口](v01/J-05.md) | [运行引用](../../../output/data/topic11-plan-b/v01/J-05/run-ledger.json) · [论文资格](../../../output/data/topic11-plan-b/v01/J-05/paper-eligibility.csv) | [四项裁决](../../../output/data/topic11-plan-b/v01/J-05/receipt.json) |
+
 D–J 按 `reports/<revision>/<卡号>.md` 归档，[签收单](../tasks/receipt.md)为唯一结论。进度见[总任务书](../tasks/README.md)。
