@@ -29,6 +29,7 @@ from typing import Any, Callable, Mapping, Sequence
 from scripts.remote_workflow.jetson_pack.verification import artifacts as ea
 from scripts.remote_workflow.jetson_pack.verification import plan_b_audit
 from scripts.remote_workflow.jetson_pack.dispatch import plan as ep
+from scripts.remote_workflow.jetson_pack.dispatch import transfer
 
 DEFAULT_HAIQIN_HOST = "haiqin"
 SSH_OPTIONS: tuple[str, ...] = (
@@ -113,6 +114,13 @@ binary = set()
 if contract.get("branch") == "plan_b_v01":
     from scripts.remote_workflow.jetson_pack.verification import plan_b_audit
     binary = plan_b_audit.BINARY
+    # Check the received tree too. A partial file left by rsync must not
+    # disappear from the audit just because it was absent from the request.
+    actual = {p.relative_to(root).as_posix() for p in (root / "raw").rglob("*")
+              if p.is_file() or p.is_symlink()}
+    actual.discard("raw/V7_evidence.json")  # cross-review only covers V1–V6
+    if len(set(relpaths)) != len(relpaths) or actual != set(relpaths):
+        errors.append("E_V7_RAW_INVENTORY: different or duplicate raw evidence paths")
 for rel in sorted(set(str(r) for r in relpaths)):
     if not rel or rel.startswith("/") or "\\" in rel or any(p in ("", ".", "..") for p in rel.split("/")):
         errors.append(f"E_BAD_NAME: {rel}")
@@ -346,17 +354,28 @@ class SshHaiqinVerifier:
         vid = ep.validate_identifier(verification_id, "verification_id")
         return str(ep.HAIQIN_ROOT / "results/H-01" / vid / "data")
 
-    def build_stage_command(self, local_dir: Path, verification_id: str) -> list[str]:
+    def build_stage_command(self, local_dir: Path, verification_id: str, *, resumable: bool = False) -> list[str]:
         """Construct ``rsync -a --checksum`` staging command to ``haiqin``."""
         src = str(Path(local_dir)).rstrip("/") + "/"
         dest_dir = self._v7_dir(verification_id)
         ssh_cmd = shlex.join(["ssh", *SSH_OPTIONS])
         dest = shlex.quote(dest_dir)
-        rsync_path = _in_project(f'test "$(realpath -m {dest})" = {dest} && mkdir -p {dest} && rsync')
+        receiver = f'test "$(realpath -m {dest})" = {dest} && mkdir -p {dest} && '
+        options = []
+        if resumable:
+            # A disconnected receiver can outlive the client. Serialize the next
+            # transfer and never write over evidence once a V7 task has started.
+            record = shlex.quote(str(ep.HAIQIN_ROOT / "records/H-01" / verification_id / "task.json"))
+            receiver += (f'test ! -e {record} && test ! -L {record} && '
+                         f'test -z "$(find {dest} -type l -print -quit)" && flock -w 90 {dest} ')
+            # Idle I/O timeout only. A slow, progressing upload has no wall limit.
+            options = ["--partial", "--partial-dir=.rsync-partial", "--timeout=120"]
+        rsync_path = _in_project(receiver + "rsync")
         return [
             "rsync",
             "-a",
             "--checksum",
+            *options,
             "-e",
             ssh_cmd,
             "--rsync-path",
@@ -440,15 +459,15 @@ sys.exit(rc)
 
         remote_dir = self._v7_dir(verification_id)
 
-        stage_cmd = self.build_stage_command(vdir, verification_id)
+        resumable = (ctx.get("contract") or {}).get("branch") == plan_b_audit.BRANCH
+        stage_cmd = self.build_stage_command(vdir, verification_id, resumable=resumable)
         try:
-            stage_proc = self._runner(
-                stage_cmd,
-                capture_output=True,
-                text=True,
-                timeout=self.timeout_s,
-                check=False,
-            )
+            if resumable:
+                stage_proc = transfer.run_rsync(stage_cmd, vdir=vdir, label="V7", runner=self._runner)
+            else:
+                stage_proc = self._runner(
+                    stage_cmd, capture_output=True, text=True, timeout=self.timeout_s, check=False,
+                )
         except (OSError, subprocess.SubprocessError) as exc:
             raise HaiqinVerifierError(f"haiqin staging transport failed: {exc}", code="E_V7_STAGE_FAILED") from exc
         if int(stage_proc.returncode) != 0:
@@ -458,6 +477,7 @@ sys.exit(rc)
                 code="E_V7_STAGE_FAILED",
             )
 
+        # Compute is a single recorded operation. Never replay it after a disconnect.
         verify_cmd = self.build_verify_command(verification_id, relpaths, ctx.get("contract"))
         try:
             verify_proc = self._runner(

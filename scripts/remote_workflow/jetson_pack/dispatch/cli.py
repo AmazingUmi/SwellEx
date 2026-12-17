@@ -35,7 +35,7 @@ from typing import Any, Callable, Mapping, Protocol, Sequence
 
 from scripts.remote_workflow.jetson_pack.verification import artifacts as ea
 from scripts.remote_workflow.jetson_pack.verification import haiqin as ehv
-from scripts.remote_workflow.jetson_pack.dispatch import plan as ep, recovery
+from scripts.remote_workflow.jetson_pack.dispatch import plan as ep, recovery, transfer
 
 PROJECT = Path(__file__).resolve().parents[4]
 
@@ -826,6 +826,9 @@ class SshDevice:
 
     def run_step(self, step: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         req = {"step": step, "r2_id": self.r2_id, **payload}
+        if (step in transfer.FOLDERS and payload.get("execution_env") == "formal"
+                and payload.get("plan", {}).get("branch") == ep.PLAN_B):
+            req["evidence_transport"] = transfer.TRANSPORT
         return self._exec("step", self._with_real_defaults(req), timeout_s=ep.VERIFICATION_STEP_MAX_S + 60)
 
     def pilot_collect(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -2155,7 +2158,7 @@ def _verification_pilot(
         lock.release(exit_code)
 
 
-def _check_b_v3(vdir, refs, payloads):
+def _check_b_v3(vdir, refs, payloads, *, transferred=False):
     """Check transport and bit identity only. V7 independently reconstructs the differences."""
     meta = "raw/V3_evidence.json"
     arrays = json.loads((vdir / meta).read_bytes(), object_pairs_hook=ep._unique_object)["v3_arrays"]
@@ -2189,10 +2192,11 @@ def _check_b_v3(vdir, refs, payloads):
                               shape=shape, sha256=ep.sha256_file(file))
             if (ep.canonical_bytes(group[side]) != ep.canonical_bytes(descriptor)
                     or file.stat().st_size != descriptor["size_bytes"]
-                    or payloads[rel]["encoding"] != "base64"
+                    or (not transferred and payloads[rel]["encoding"] != "base64")
                     or (name == "zeros" and file.read_bytes() != zero_bytes[side])):
                 raise ValueError(f"lost or changed raw array: {rel}")
-    if set(payloads) != expected or len(refs) != len(expected) or {r["relpath"] for r in refs} != expected:
+    if (set(payloads) != ({meta} if transferred else expected)
+            or len(refs) != len(expected) or {r["relpath"] for r in refs} != expected):
         raise ValueError("V3 requires metadata and eight individual binary files")
 
 
@@ -2201,11 +2205,17 @@ def _collect_and_verify_step_evidence(
     reply: Mapping[str, Any],
     vdir: Path,
     guard: ep.PathGuard,
-    *, plan_b: bool = False,
+    *, plan_b: bool = False, ssh_device: SshDevice | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Verify raw evidence files returned by a verification step on disk (rejects missing/tampered/stub files)."""
     errors: list[str] = []
     verified_refs: list[dict[str, Any]] = []
+    transferred = plan_b and step in transfer.FOLDERS and ssh_device is not None
+    if transferred:
+        try:
+            transfer.fetch_step(step, reply, vdir, guard, assignment=ssh_device.assignment, runner=ssh_device._runner)
+        except (KeyError, TypeError, OSError, ValueError, ep.EdgePlanError, subprocess.SubprocessError) as exc:
+            raise DeviceError(f"E_TRANSFER: {step}: {exc}") from exc
     # Optional inline raw payloads (used when remote SSH runner returns evidence bytes/JSON to be persisted locally)
     for rel, content in (reply.get("evidence_payloads") or {}).items():
         safe_rel = ep._safe_member(str(rel))
@@ -2255,7 +2265,7 @@ def _collect_and_verify_step_evidence(
         })
     if plan_b and step == "V3" and not errors:
         try:
-            _check_b_v3(vdir, verified_refs, reply["evidence_payloads"])
+            _check_b_v3(vdir, verified_refs, reply["evidence_payloads"], transferred=transferred)
         except (OSError, KeyError, TypeError, ValueError, ep.EdgePlanError) as exc:
             errors.append(f"E_B_V3: {exc}")
     return verified_refs, errors
@@ -2489,7 +2499,8 @@ def _verification_full(
                 status, detail = reply.get("status", "FAIL"), dict(reply.get("detail", {}))
                 try:
                     step_refs, ev_errors = _collect_and_verify_step_evidence(
-                        step, reply, vdir, layout.guard, plan_b=plan.get("branch") == ep.PLAN_B)
+                        step, reply, vdir, layout.guard, plan_b=plan.get("branch") == ep.PLAN_B,
+                        ssh_device=device if isinstance(device, SshDevice) else None)
                 except (DeviceError, ep.EdgePlanError, ValueError, OSError) as exc:
                     record_step(step, "FAIL", {"error": f"E_EVIDENCE: {exc}"})
                     break

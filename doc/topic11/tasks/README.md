@@ -1,6 +1,6 @@
 # 专题 11 总任务书 · Jetson 边缘部署
 
-**2026-12-17 · 方案 B 的 [D 阶段](#phase-d)、[E 阶段](#phase-e)及 [F 阶段](#phase-f) 均已独立签收 PASS。** E-05 采用 v02 更正，其余为 v01。[G 阶段](../reports/README.md#phase-g)四项独立签收 PASS，未签发正式凭据。[H-01](H-01.md) 待另行下达。H–J 余 12 项未启动。[单卡接手指令](#start) · [交接规则](#handoff) · [旧编号对照](../archive/task-ids.csv)
+**2026-12-17 · 方案 B 的 [D 阶段](#phase-d)、[E 阶段](#phase-e)及 [F 阶段](#phase-f) 均已独立签收 PASS。** E-05 采用 v02 更正，其余为 v01。[G 阶段](../reports/README.md#phase-g)四项独立签收 PASS，传输修订采用 G-03、G-04 v02。[H 阶段 v02](../reports/README.md#phase-h)四项均已独立签收 PASS。止于 H-04，等待另行下达 I-01，未执行正式采集。[单卡接手指令](#start) · [交接规则](#handoff) · [旧编号对照](../archive/task-ids.csv)
 
 **这是科研验证。任务书定要求，脚本记录事实，逐项验收后才移交。** 接手时先查[当前记录](#records)，再按本卡标准核对。
 
@@ -18,9 +18,9 @@
 | [D 范围与证据登记](#phase-d) | 2 | v01 两项均已独立签收 PASS，仅覆盖范围登记与本地证据盘点 |
 | [E 历史结果复核](#phase-e) | 5 | 五项历史复核交付 PASS，R1 整包 FAIL 不变 |
 | [F 部署工程与离线验收](#phase-f) | 6 | 六项均已独立签收 PASS，[F-06](../../../output/data/topic11-plan-b/v01/F-06/receipt.json)仅确认离线候选就绪，未签发实机凭据 |
-| [G 参数确认与计划冻结](#phase-g) | 4 | 四卡签收 PASS，已封存 15 W 单档正式计划，未执行正式验证 |
-| [H 正式验证](#phase-h) | 4 | 待办，逐路径复核保真及正式凭据 |
-| [I 正式采集与资源复核](#phase-i) | 3 | 待办，核对逐次启动与资源证据 |
+| [G 参数确认与计划冻结](#phase-g) | 4 | 四卡签收 PASS，已封存 15 W 单档正式计划，现用 G-03、G-04 v02 |
+| [H 正式验证](#phase-h) | 4 | 四项独立签收 PASS，见 [H-04 交接](../reports/v02/H-04.md)。原 v01 失败保留 |
+| [I 正式采集与资源复核](#phase-i) | 3 | H-04 已签收，等待另行下达。先核对凭据余期与原作业 |
 | [J 汇总、报告与签收](#phase-j) | 5 | 待办，分别裁决工程、实测与论文采用资格 |
 
 ## 要回答的问题
@@ -146,7 +146,7 @@ v01 的 [D-01 签收单](../../../output/data/topic11-plan-b/v01/D-01/receipt.js
 
 ### G　参数确认与计划冻结
 
-[四卡报告与签收](../reports/README.md#phase-g) · [冻结清单](../../../output/data/topic11-jetson-supplement-r2/topic11-plan-b-v01/frozen/94983eff3806f1ba6813191f3ebbb38ebeb840b1034dc45dc51b65d0beadf843/freeze_manifest.json) · [正式计划](../../../scripts/remote_workflow/jetson_pack/configs/formal-plan-b-v01.json)。本次只完成 15 W 参数确认和工程准备。H-01 另行下达后，按原任务要求重新核对现场、档位、两端交付和冻结身份。G 阶段执行时的总任务书可用 `git show 7dbc278:doc/topic11/tasks/README.md` 核对。准备快照后的报告及导航变动只涉及文档，不回写历史摘要。
+[四卡报告与签收](../reports/README.md#phase-g) · [v02 冻结清单](../../../output/data/topic11-jetson-supplement-r2/topic11-plan-b-v01/frozen/4a0d6ea32397023bd07e7254f199ade790b3ccc1c48d076c1e21439799783d0b/freeze_manifest.json) · [v02 正式计划](../../../scripts/remote_workflow/jetson_pack/configs/formal-plan-b-v02.json)。G 阶段只完成 15 W 参数确认和工程准备。H-01 另行下达后，按原任务要求重新核对现场、档位、两端交付和冻结身份。G 阶段执行时的总任务书可用 `git show 7dbc278:doc/topic11/tasks/README.md` 核对。准备快照后的报告及导航变动只涉及文档，不回写历史摘要。
 
 接手时核对 [F-06 签收单](../../../output/data/topic11-plan-b/v01/F-06/receipt.json)、[就绪清单](../../../output/data/topic11-plan-b/v01/F-06/readiness.json)、[确认计划](../../../scripts/remote_workflow/jetson_pack/configs/pilot-plan-b-v01.json)与 [F-02 预算](../../../output/data/topic11-plan-b/v01/F-02/limits.csv)。F-06 验收快照对应提交 `b6cf665`。区分后续导航更新与执行文件变化，保留原快照摘要。G-01 已按一次性指令执行，禁止重派。
 
@@ -161,7 +161,13 @@ v01 的 [D-01 签收单](../../../output/data/topic11-plan-b/v01/D-01/receipt.js
 
 ### H　正式验证
 
-**v01 接手**　[G-04 签收单](../../../output/data/topic11-plan-b/v01/G-04/receipt.json)和[门禁报告](../reports/v01/G-04.md)对应提交 `a03c425` 的 2,020 件快照。报告本身和后续导航在冻结之后写入。接手时按[重验规则](#snapshot)核对实际差异，保留原摘要。先读 [G-03 裁决](../../../output/data/topic11-plan-b/v01/G-03/decisions.csv)、[验证依赖](../../../output/data/topic11-plan-b/v01/G-03/verification_expected.csv)、[正式键表](../../../output/data/topic11-plan-b/v01/G-03/run_expected.csv)与[分项预算](../../../output/data/topic11-plan-b/v01/G-03/budget.csv)。
+**本次验证**　[v01 原号](../reports/v01/H-01.md) 在 V3 回包中断，整次 FAIL，保留[原签收单](../../../output/data/topic11-plan-b/v01/H-01/receipt.json)。[v02 原令](../../../output/data/topic11-plan-b/v02/instruction.txt)仅将文件复制从机时中分离，允许同号续传与重试。V7 上传单列，复算仍限 300 秒。实机计算只执行一次。新号 [H-01 v02](../reports/v02/H-01.md) 已签发凭据，H-02、H-03 仅使用同号原件。
+
+**当前停点**　[H-04 签收单](../../../output/data/topic11-plan-b/v02/H-04/receipt.json) · [凭据核验](../../../output/data/topic11-plan-b/v02/H-04/release.json) · [逐键绑定](../../../output/data/topic11-plan-b/v02/H-04/bindings.csv)。验证号 `20261217T084135Z-verify-15W-4a0d6ea3-2893`。如另行下达 I-01，按 20,400 秒全流程预算，建议在 2026-12-18 11:19:05（北京／新加坡）前启动，原凭据当日 16:59:05 截止。若需完整 8 小时人工等待，最迟 03:19:05 进入等待。先查任务、锁、设备、部署、全部身份与实际余量。过期、失效或时间不足均停，交本人决定是否重验。
+
+**v02 接手**　[G-04 门禁](../reports/v02/G-04.md)与[签收单](../../../output/data/topic11-plan-b/v02/G-04/receipt.json)对应 2,027 件快照，H-01 两端交付 2,028 件，仅新增门禁报告。按[裁决](../../../output/data/topic11-plan-b/v02/G-03/decisions.csv)、[六条依赖](../../../output/data/topic11-plan-b/v02/G-03/verification_expected.csv)、[十二键](../../../output/data/topic11-plan-b/v02/G-03/run_expected.csv)和[预算](../../../output/data/topic11-plan-b/v02/G-03/budget.csv)核对。
+
+**v01 历史记录**　[G-04 签收单](../../../output/data/topic11-plan-b/v01/G-04/receipt.json)和[门禁报告](../reports/v01/G-04.md)对应提交 `a03c425` 的 2,020 件快照。报告本身和后续导航在冻结之后写入。接手时按[重验规则](#snapshot)核对实际差异，保留原摘要。先读 [G-03 裁决](../../../output/data/topic11-plan-b/v01/G-03/decisions.csv)、[验证依赖](../../../output/data/topic11-plan-b/v01/G-03/verification_expected.csv)、[正式键表](../../../output/data/topic11-plan-b/v01/G-03/run_expected.csv)与[分项预算](../../../output/data/topic11-plan-b/v01/G-03/budget.csv)。
 
 1. **派发前**　另行下达 H-01 后，先查[原记录与锁](#records)，按[固定目录交付](../README.md#delivery)核对两端源码和 16 件 `bundle/` 输入。另按冻结清单逐件核对 Jetson 的 2 个 `plan_files` 和 26 个 `parameter_files`。[板端 V1](../../../scripts/remote_workflow/jetson_pack/dispatch/plan.py) 会从 `project/` 按相对路径读取文件。其中 24 个参数文件位于 `output/data/`，不随源码交付。只将缺件从本地按原路径补至 Jetson 的 `project/output/data/`，复核大小与 SHA-256。遇符号链接、冲突或缺证即停，不覆盖原件。
 2. **一次验证**　15 W 单档，V1–V7 共用一个验证号，期间保持三端交付版本不变。V4 对 Q3 全量、稀疏各按 CPU1、原生 GPU FP32、TRT 加速顺序新验，每路 700 窗，六路均为 `execute_r2`。V5 只验证四路径的窗口 300–349。整批从派发起计时，典型 1,480 秒、保守 4,780 秒、硬限 22,560 秒，含冷却、探针、SSH 收尾与 V7 交叉复核。各项时限同时生效。
@@ -177,6 +183,24 @@ v01 的 [D-01 签收单](../../../output/data/topic11-plan-b/v01/D-01/receipt.js
 <a id="phase-i"></a>
 
 ### I　正式采集与资源复核
+
+**本批接手**　先在原工作区读 [H-04 v02 签收单](../../../output/data/topic11-plan-b/v02/H-04/receipt.json)、[放行范围与期限](../../../output/data/topic11-plan-b/v02/H-04/release.json)、[绑定表](../../../output/data/topic11-plan-b/v02/H-04/bindings.csv)及 [G-03 v02 预算](../../../output/data/topic11-plan-b/v02/G-03/budget.csv)。这些原件在 Git 之外。I 三卡首次交付用 `v01`，分别写入 `output/data/topic11-plan-b/v01/I-0*/` 和 `doc/topic11/reports/v01/`。上游采用 G-01、G-02 v01，G-03、G-04 与 H 四卡 v02。批次名仍为 `topic11-plan-b-v01`。
+
+1. **先查原作业和余期。** 按[任务记录](#records)和[恢复规则](#recovery)查三端 I-01 运行、进程、锁、封存与收件情况。已有作业按原号处理。新采集须按原凭据的 UTC 截止时刻重算余量，覆盖 I-01 全流程 20,400 秒和仍需等待的时间。最迟建议启动时刻见 [H-04 交接](../reports/v02/H-04.md)。时间不足或凭据失效，停止新派发，已封存原件仍可取回。
+2. **核对两端。** 首次执行前确认空闲，按[固定目录交付](../README.md#delivery)重新核对两端代码。纯文档变动保留历史快照摘要。核对两端各 16 件输入、[15 W 实态](remediation.md#mode)及部署后三端各至少 8 GiB 空间。按同一验证号核实 Jetson 的 V4 步骤记录及预测、haiqin 的 H-01 任务记录及 V7 核过的 52 件原件。确认 haiqin 能以 `jetson` 别名非交互直连，三端可用 rsync。
+3. **报告后派发。** 先报计划与凭据身份、当前余期、12 键顺序、设备实态、预算及停点。三轮各按全量 CPU1、全量 TRT、稀疏 CPU1、稀疏 TRT 执行，均为独立进程，`repeat=1`。机时典型 810 秒、保守 2,460 秒、累计硬限 4,200 秒。单键净时最多 180 秒、含冷却最多 300 秒，全运行协调最多 600 秒。含失败段及末段累计，恢复不重置。
+
+仅在已下达 I-01、预查通过且确认全新运行时，从本地仓库根目录执行一次。下列变量也供[原号查询与恢复](I-01.md#resume)使用。
+
+```bash
+PLAN_JSON=scripts/remote_workflow/jetson_pack/configs/formal-plan-b-v02.json
+VERIFICATION_JSON=output/data/topic11-jetson-supplement-r2/topic11-plan-b-v01/verification/20261217T084135Z-verify-15W-4a0d6ea3-2893/verification.json
+./scripts/run.sh base_pack edge-benchmark run --plan "$PLAN_JSON" --mode 15W --verification "$VERIFICATION_JSON"
+```
+
+**慢网与停点**　正常流程自动收件。[正式采集传回](../../../scripts/remote_workflow/jetson_pack/verification/collection.py)由 haiqin 直取 Jetson 封存件，再传回本地。当前 haiqin 收件与复算调用、本地 rsync 调用各限 300 秒，和 H-01 的文件重试机制分开。超时或断线先查 `status`、两端记录及收件进程，保留 haiqin 和本地的 `.partial/`。确认原段已封存、仅待传回且无活动收件时，才按原号 `fetch`。文件传输单列，不暂停凭据时钟。仅按 [I-01 的有序暂停条件](I-01.md#resume)补未测键。
+
+I-01 独立签收后，I-02 与 I-03 在 haiqin 冻结环境并行复核，各自读取原件。I-03 先独立形成判定，不读 I-02 的汇总值。两卡分别独立签收后停止，J 阶段另行下达。
 
 | 子任务 | 工作类型 | 直接上游 |
 | --- | --- | --- |

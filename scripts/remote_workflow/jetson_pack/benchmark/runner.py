@@ -5314,6 +5314,13 @@ def cmd_r2_verification_step(req: Mapping[str, Any]) -> tuple[int, dict[str, Any
     state_file = _state_file(work_dir, step_dir)
     from scripts.remote_workflow.jetson_pack.benchmark import plan_b_memory as pbm, plan_b_verification as pbv
     plan_b = pbm.selected(req)
+    # Only the data path changes. A transport retry must never invoke this step again.
+    separate_files = req.get("evidence_transport") == "rsync-v1"
+    if "evidence_transport" in req and not (
+        separate_files and plan_b and step in ("V3", "V4", "V5")
+        and req.get("execution_env") == "formal" and not fixture
+    ):
+        return 2, {"step": step, "status": "FAIL", "failures": ["E_EVIDENCE_TRANSPORT"]}
     if plan_b and (fixture or not req.get("verification_id") or state_file.exists() or step_dir.exists()):
         return 2, {"step": step, "status": "FAIL", "failures": ["E_VERIFICATION_REPLAY_OR_FIXTURE"]}
     step_dir.mkdir(parents=True, exist_ok=not plan_b)
@@ -6156,6 +6163,8 @@ def cmd_r2_verification_step(req: Mapping[str, Any]) -> tuple[int, dict[str, Any
                     step_outputs[rel] = ep.sha256_bytes(raw_bytes)
                     device_evidence_files.append({**evidence_files[-1],
                         "relpath": (v_root / rel).relative_to(work_dir).as_posix()})
+                if separate_files:
+                    continue
                 if step == "V3":
                     import base64
                     evidence_payloads[rel] = {"encoding": "base64", "data": base64.b64encode(raw_bytes).decode("ascii")}
@@ -6181,6 +6190,7 @@ def cmd_r2_verification_step(req: Mapping[str, Any]) -> tuple[int, dict[str, Any
             "detail": detail,
             "evidence_files": evidence_files,
             "evidence_payloads": evidence_payloads,
+            **({"evidence_transport": "rsync-v1"} if separate_files else {}),
             "device_evidence_files": device_evidence_files,
             "failures": failures,
         }

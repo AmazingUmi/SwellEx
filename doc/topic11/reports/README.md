@@ -95,4 +95,26 @@ v01 四项均由 Grok CLI 独立签收 `PASS`。签收范围止于准备验证�
 | [G-03 键表与冻结范围](v01/G-03.md) | 12 个启动键、6 条新验依赖，凭据拟有效 24 小时 | [任务书](../tasks/G-03.md) · [v01 签收单](../../../output/data/topic11-plan-b/v01/G-03/receipt.json) |
 | [G-04 准备门禁与封存](v01/G-04.md) | quick、smoke 同一快照通过。专题单测各跑 755 项，另 3 项隔离补验通过 | [任务书](../tasks/G-04.md) · [v01 签收单](../../../output/data/topic11-plan-b/v01/G-04/receipt.json) |
 
+[G-03 v02 计划与传输预算](v02/G-03.md)（[签收单](../../../output/data/topic11-plan-b/v02/G-03/receipt.json)）和 [G-04 v02 重新冻结](v02/G-04.md)（[签收单](../../../output/data/topic11-plan-b/v02/G-04/receipt.json)）均已独立签收 PASS。执行分支保留原名，冻结件由新计划 ID 区分。
+
+<a id="phase-h"></a>
+
+## H　正式验证
+
+[H-01 一次验证](v01/H-01.md) · [任务书](../tasks/H-01.md) · [v01 签收单](../../../output/data/topic11-plan-b/v01/H-01/receipt.json) · [逐步证据](../../../output/data/topic11-plan-b/v01/H-01/evidence.csv)
+
+v01 板端 V1–V3 通过，V3 SSH 回包超过 60 秒分项硬限后停派。整次验证 FAIL，无有效凭据，未进行保真推理或正式采集。
+
+[H-01 v02 完整验证](v02/H-01.md) · [签收单](../../../output/data/topic11-plan-b/v02/H-01/receipt.json) · [逐步证据](../../../output/data/topic11-plan-b/v02/H-01/evidence.csv) · [三端对账](../../../output/data/topic11-plan-b/v02/H-01/reconciliation.csv) · [自动签发凭据](../../../output/data/topic11-jetson-supplement-r2/topic11-plan-b-v01/verification/20261217T084135Z-verify-15W-4a0d6ea3-2893/verification.json)
+
+v02 的 V1–V7 均通过，三个端点各 52 件共享原件一致。主机计时 860.084 秒，另有文件传输 189.696 秒。仅用于验证。
+
+| v02 报告 | 独立复核结果 | 签收与数据 |
+|---|---|---|
+| [H-02 CPU1](v02/H-02.md) | 两份单线程新验均通过，逐窗最大差低于 0.14 m | [签收单](../../../output/data/topic11-plan-b/v02/H-02/receipt.json) · [复算](../../../output/data/topic11-plan-b/v02/H-02/cpu.csv) |
+| [H-03 GPU 与 TensorRT](v02/H-03.md) | 两条 GPU FP32 和两条 TRT 加速路径均通过。TRT 逐窗差只作报告 | [签收单](../../../output/data/topic11-plan-b/v02/H-03/receipt.json) · [复算](../../../output/data/topic11-plan-b/v02/H-03/gpu-trt.csv) · [引擎](../../../output/data/topic11-plan-b/v02/H-03/engines.csv) |
+| [H-04 凭据与允许键](v02/H-04.md) | 12 键，6 条依赖，18 个绑定，未启动采集 | [签收单](../../../output/data/topic11-plan-b/v02/H-04/receipt.json) · [核验结果](../../../output/data/topic11-plan-b/v02/H-04/release.json) · [绑定](../../../output/data/topic11-plan-b/v02/H-04/bindings.csv) |
+
+**H-01 v02 签收说明**　首次复核在签收后达到会话轮次上限，CLI 退出 1。[独立只读复核](../../../output/data/topic11-plan-b/v02/H-01/reviews/65fd72e1-7873-42d0-8cb2-2c70f11bcbf5.json)正常结束，核定五条签收依据及 223 条路径摘要完整。原单保留。其 `blocked_scope` 中“6676 个功率区间”应读作“[试次 6676](C-08.md) 的两种功率周期”。满载周期未分辨，1 Hz 回放增量反号且未分辨，两周期均留空，仍排除功耗专项。
+
 D–J 按 `reports/<revision>/<卡号>.md` 归档，[签收单](../tasks/receipt.md)为唯一结论。进度见[总任务书](../tasks/README.md)。

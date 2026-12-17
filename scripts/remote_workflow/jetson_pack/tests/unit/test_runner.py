@@ -237,6 +237,33 @@ class R2SubcommandCliAndProtocolTests(unittest.TestCase):
         self.work = self.tmp / "device_work"
         self.work.mkdir(parents=True)
 
+    def test_resumable_verification_seals_bytes_without_inline_copy(self):
+        from scripts.remote_workflow.jetson_pack.benchmark import plan_b_verification as pbv
+
+        def stub_worker(req, folder, deadline, evidence, files, outcomes):
+            file = folder / "example.csv"
+            file.write_bytes(b"index,value\n0,1\n")
+            files["raw/fidelity/example.csv"] = file
+
+        req = dict(step="V4", execution_env="formal", verification_id="sealed",
+                   work_dir=str(self.work), plan=dict(branch=ep.PLAN_B), evidence_transport="rsync-v1")
+        with mock.patch.object(pbv, "prepare_step", return_value={}), \
+                mock.patch.object(pbv, "verify_v4", side_effect=stub_worker) as worker:
+            rc, reply = jr.cmd_r2_verification_step(req)
+            self.assertEqual((rc, reply["status"], reply["evidence_transport"]), (0, "PASS", "rsync-v1"))
+            self.assertEqual(set(reply["evidence_payloads"]), {"raw/V4_evidence.json"})
+            root = self.work / "verification/sealed"
+            rel = "raw/fidelity/example.csv"
+            self.assertEqual((root / rel).read_bytes(), b"index,value\n0,1\n")
+            state = json.loads((root / "steps/V4/job_state.json").read_bytes())
+            self.assertEqual(state["outputs"][rel], ep.sha256_file(root / rel))
+            self.assertEqual(reply["evidence_files"][1]["sha256"], state["outputs"][rel])
+            self.assertEqual(jr.cmd_r2_verification_step(req)[1]["failures"], ["E_VERIFICATION_REPLAY_OR_FIXTURE"])
+            for change in (dict(step="V1"), dict(plan={}), dict(evidence_transport="unknown")):
+                rc, bad = jr.cmd_r2_verification_step({**req, **change})
+                self.assertEqual((rc, bad["failures"]), (2, ["E_EVIDENCE_TRANSPORT"]))
+            worker.assert_called_once()
+
     def test_fixed_project_uses_one_state_and_rejects_mismatched_paths(self):
         base = self.tmp / "SwellEx-topic11"
         project = base / "project"
