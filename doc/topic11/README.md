@@ -10,6 +10,7 @@
 | --- | --- |
 | 研究问题、判据和上下游依赖 | [总任务书](tasks/README.md) · [签收单](tasks/receipt.md) |
 | 测量方法与历史依据 | [测量与验收方法](tasks/remediation.md) · [原第二轮计划](archive/remediation-v1.md) · [P2 问题记录](tasks/p2-issues.md) |
+| 方案 B 历史复核与调用链 | [E-01 至 E-05 的报告与签收](reports/README.md#phase-e) · [F-01 的报告与签收](reports/README.md#phase-f) · [E-05 更正后的比较表](../../output/data/topic11-plan-b/v02/E-05/comparison.csv) |
 | 已完成的工作与当时的限制 | [阶段报告](reports/README.md) · [验收结论](acceptance/README.md) |
 | 第一轮双档测量 | [原报告](../report/11-jetson-edge-deployment-report.md) · [独立验收 FAIL](acceptance/A-03.md) · [可复用范围](reports/B-02.md) |
 | 旧命令、交接和路径 | [历史版本及路径对照](archive/README.md) |

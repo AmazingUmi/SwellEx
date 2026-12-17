@@ -47,4 +47,30 @@
 | [D-01 方案 B 研究范围登记](v01/D-01.md) | 五项研究问题、13 份候选资产的去向与拟测四条路径 | [任务书](../tasks/D-01.md) · [v01 签收单](../../../output/data/topic11-plan-b/v01/D-01/receipt.json) |
 | [D-02 批次与证据来源盘点](v01/D-02.md) | R1 封存与有效键、两份 Q3 CPK 来源、P2 试跑及候选参数依据 | [任务书](../tasks/D-02.md) · [v01 签收单](../../../output/data/topic11-plan-b/v01/D-02/receipt.json) |
 
+<a id="phase-e"></a>
+
+## E　历史结果复核
+
+本批 E-01 至 E-05 与 F-01 由 Grok CLI 分会话独立签收，交付均为 `PASS`。科学判定单列，R1 整包仍为 `FAIL`。每次复核的返回结果、退出状态及签收前后摘要见对应签收单同目录的 `reviews/`。
+
+| 阶段报告 | 实施范围与科学判定 | 同号材料 |
+| --- | --- | --- |
+| [E-01 预测保真与前端](v01/E-01.md) | `FAIL`　历史 FP32 80/92。加速、探针及 IEEE 补充参照分列 | [任务书](../tasks/E-01.md) · [v01 签收单](../../../output/data/topic11-plan-b/v01/E-01/receipt.json) |
+| [E-02 时限、重复性与唤醒](v01/E-02.md) | `PARTIAL`　CPK 48 组零超时，47 组 CV 达标，32 组有按秒实测 | [任务书](../tasks/E-02.md) · [v01 签收单](../../../output/data/topic11-plan-b/v01/E-02/receipt.json) |
+| [E-03 静态体积与旧内存](v01/E-03.md) | `PARTIAL`　四个 CPK 配置的推理张量小于 1 MiB，30 份旧 RSS 仅供追溯 | [任务书](../tasks/E-03.md) · [v01 签收单](../../../output/data/topic11-plan-b/v01/E-03/receipt.json) |
+| [E-04 功率与能耗](v01/E-04.md) | `PARTIAL`　92 组满载功率 CV 达标，1 Hz 增量不排名 | [任务书](../tasks/E-04.md) · [v01 签收单](../../../output/data/topic11-plan-b/v01/E-04/receipt.json) |
+| [E-05 Q3 精度与同档比较](v02/E-05.md) | `PARTIAL`　11 项精度来源，六种全量代理排除在稀疏实测前沿之外 | [任务书](../tasks/E-05.md) · [v02 签收单](../../../output/data/topic11-plan-b/v02/E-05/receipt.json) |
+
+[E-05 原报告](v01/E-05.md)及[原签收单](../../../output/data/topic11-plan-b/v01/E-05/receipt.json)保留首轮记录。v02 只更正比较表第 21 行及报告中的 Niu-FNN 跳档归属。Q1 全量第 467 窗一次，Q3 全量零次，LD 的 Q3 第 43 窗反例保留。
+
+E-03 复核提到的计数器注释见 `git show topic11-round1-measured:scripts/remote_workflow/edge_benchmark/export_wrappers.py` 第 1054–1067 行。原循环按 `state_dict` 归类，实际计入计数器。
+
+<a id="phase-f"></a>
+
+## F　部署工程与离线验收
+
+| 阶段报告 | 实施范围与科学判定 | 同号材料 |
+| --- | --- | --- |
+| [F-01 迁移后调用链](v01/F-01.md) | `N/A`　38 项静态核查中 13 项现成、9 项待证、16 项需改。未实施整改或启动 F-02 | [任务书](../tasks/F-01.md) · [v01 签收单](../../../output/data/topic11-plan-b/v01/F-01/receipt.json) |
+
 D–J 按 `reports/<revision>/<卡号>.md` 归档，[签收单](../tasks/receipt.md)为唯一结论。进度见[总任务书](../tasks/README.md)。
