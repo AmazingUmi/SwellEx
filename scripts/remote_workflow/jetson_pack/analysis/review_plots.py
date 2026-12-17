@@ -115,6 +115,9 @@ def prepare(folder: Path):
                     raise ValueError(f"{key}: invalid Q3 method or proxy")
             elif cid not in CPK or r["method"] != "CPK-Net" or r["proxy"] != "0":
                 raise ValueError(f"{key}: expected a direct CPK-Net Q3 path")
+            if (backend == "gpu_native" and metric in ("startup_mib", "steady_mib")
+                    and r["status"] not in ("NA", "MISSING")):
+                raise ValueError(f"{key}: no independent GPU reference RSS in Plan B")
             if r["density"] != cid.rsplit("_", 1)[1]:
                 raise ValueError(f"{key}: wrong resource density")
             group = groups[panel].setdefault(key, {})
@@ -214,12 +217,15 @@ def _check_paths(inputs, outputs):
         raise ValueError("input and output directories must be disjoint")
     source, *dest = paths
     script = Path(__file__).resolve()
-    deployed = script == root / "project/scripts/remote_workflow/jetson_pack/analysis/review_plots.py"
+    module = Path("scripts/remote_workflow/jetson_pack/analysis/review_plots.py")
+    deployed = script == root / "project" / module
     if source.is_relative_to(root / "tmp"):
         parts = source.relative_to(root / "tmp").parts
         if len(parts) >= 2:
             scratch = root / "tmp" / parts[0]
-            if not deployed and not script.is_relative_to(scratch):
+            if Path(os.environ.get("TMPDIR", "")) != scratch:
+                raise ValueError("use this test's absolute TMPDIR under tmp/")
+            if not deployed and script not in (scratch / module, scratch / "project" / module):
                 raise ValueError("use the deployed J-02 script or the same test snapshot")
             if all(p.is_relative_to(scratch) for p in dest):
                 return None, source, dest
@@ -249,6 +255,8 @@ def main(argv=None):
         return _export(source, *dirs)
 
     records, results = task_record.task_folders("J-02", revision)
+    if (records / "task.json").exists() or (records / "task.json").is_symlink():
+        raise FileExistsError("J-02 already attempted for this revision")
 
     def export_revision():
         _export(source, *dirs)

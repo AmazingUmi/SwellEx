@@ -48,6 +48,7 @@ from scripts.remote_workflow.jetson_pack.benchmark import (
     REALTIME_DEADLINE_MS,
     WINDOW_COUNT,
     deploy_loader as dl,
+    plan_b_memory as bm,
     sha256_bytes,
     sha256_file,
     utc_now_iso,
@@ -928,6 +929,9 @@ def _run_parent_monitored_child(
             )
 
         worker_ticks = ready_msg.get("start_ticks")
+        if child_req.get("branch") == bm.BRANCH:
+            bm.require(ready_msg["pid"] == child_pid and type(worker_ticks) is int and worker_ticks > 0,
+                       "pre-import handshake identity")
         expected_ticks = int(worker_ticks) if isinstance(worker_ticks, int) else None
         sampler = mp.ProcessMemorySampler(
             child_pid,
@@ -1559,6 +1563,7 @@ def execute_empty_shell(
             "round": int(task.get("round") or 0),
             "backend": shell_kind,
             "shell_kind": shell_kind,
+            "branch": (req.get("plan") or {}).get("branch"),
             "config_id": "empty_shell",
             "empty_shell": True,
             "loader_variant": loader_variant,
@@ -1575,9 +1580,12 @@ def execute_empty_shell(
         tag=tag,
         fixture_mode=fixture_mode,
         hide_gpu=hide_gpu,
+        cpu_threads=1 if bm.selected(req) else None,
         timeout_s=float(task.get("max_seconds") or 120.0),
     )
 
+    if bm.selected(req):
+        shell_observation = bm.check_capture(child_out, rss_rows, events, child_pid, start_ticks, shell_kind, shell=True)
     analysis, _ = _analyze_parent_capture(
         raw_dir, rss_rows, events, interval_ms=interval_ms, child_pid=child_pid, start_ticks=start_ticks,
         fixture_mode=fixture_mode,
@@ -1663,6 +1671,8 @@ def execute_empty_shell(
         "backend": shell_kind,
         "config_id": "empty_shell",
         "loader_variant": loader_variant,
+        **({"precision_info": child_out["precision_info"],
+            "shell_observation": shell_observation} if bm.selected(req) else {}),
         "n_rows": len(rss_export),
         "vm_hwm_bytes": vm_hwm_bytes,
         "steady_rss_median_bytes": steady_med,
@@ -1797,6 +1807,14 @@ def execute_pulse_calibration(
                     if blanks["n_samples"] < 2:
                         raise RuntimeError("E_CPU_PULSE_BASELINE: need at least two pre-allocation RSS samples")
                     baseline_ranges.append(blanks)
+                    if bm.selected(req):
+                        bm.sampling(rows)
+                        hold = [r["vm_rss_bytes"] for r in rows if mp.sample_coverage(
+                            r, event_times["pulse_hold_begin"], event_times["pulse_release"]) == "complete"]
+                        bm.require(event_times["pulse_release"] - event_times["pulse_hold_begin"] >= 100_000_000
+                                   and len(hold) >= 3 and blanks["rss_range_bytes"] <= 0.05 * 128 * 2**20
+                                   and all(abs((v - blanks["rss_median_bytes"]) / (128 * 2**20) - 1) <= .05
+                                           for v in (max(hold), tcore.quantile_r7(hold, .5))), "CPU pulse")
                     pid0 = int(rows[0]["pid"])
                     child_pids.append(pid0)
                     iv_read_ns.extend(int(r["read_ns"]) for r in rows if str(r.get("read_ns", "")).strip() != "")
@@ -2076,6 +2094,11 @@ def execute_pulse_calibration(
                        or r["proc_gone"] or any(r[k] == "" for k in mp.REQUIRED_FIELDS) for r in rss_rows)):
             coverage_errors.append("GPU pulse process identity or final read")
         pulses = gpu_out.get("gpu_pulses") or []
+        if bm.selected(req):
+            bm.sampling(rss_rows)
+            bm.require(len(pulses) == 3 and all(
+                p["actual_hold_ms"] >= 100 and p["released_ok"] and abs(p["increment_error_pct"]) <= 5
+                and p["peak_delta_bytes"] >= .8 * 256 * 2**20 for p in pulses), "GPU allocator visibility")
         if len(pulses) != len(durations_ms) * repeats:
             coverage_errors.append("GPU pulse count")
         for i, pulse in enumerate(pulses):
@@ -3790,8 +3813,13 @@ def execute_memory_startup(
         raise ValueError("E_SWAP_CALIBRATION_SCOPE: invalid calibration configuration")
     if formal and (fixture_mode or clock.is_virtual):
         raise ValueError("E_FORMAL_ADAPTER: memory cannot run formal with simulated inputs")
+    if bm.selected(req):
+        bm.check_task(task)
+        bm.require(not (fixture_mode or clock.is_virtual or any(req.get(name) is not None for name in
+                   ("pre_baseline", "post_baseline", "sysfs_root", "proc_root", "config_row", "_clock"))),
+                   "synthetic execution")
     exec_env = "formal" if formal else ("simulation" if fixture_mode else "pilot")
-    kind = "run" if formal else "pilot"
+    kind = "verification" if bm.selected(req) and req.get("step") == "V5" else ("run" if formal else "pilot")
 
     sysfs_root = _resolve_sysfs_root(req, raw_dir, mode=mode, fixture_mode=fixture_mode)
     if req.get("proc_root"):
@@ -3844,6 +3872,9 @@ def execute_memory_startup(
             pre_baseline = dict(req["pre_baseline"])
         else:
             pre_baseline = jr._read_system_recovery_baseline(proc_root=proc_root, sysfs_root=sysfs_root)
+        if bm.selected(req):
+            bm.require(pre_baseline is not None, "missing recovery baseline")
+            pre_baseline.update(mp.system_swap_snapshot())
 
     tag = mp.EvidenceTag(kind=kind, r2_id=r2_id, plan_id=plan_id, host=platform.node() or "jetson")
     hide_gpu = backend in ("cpu1", "cpu4", "cpu_fp32")
@@ -3860,6 +3891,7 @@ def execute_memory_startup(
         "config_id": config_id,
         "loader_variant": loader_variant,
         "empty_shell": False,
+        "branch": (req.get("plan") or {}).get("branch"),
         "p3_v25": ea.is_p3_v25(task) and not fixture_mode,
         "post_exit_recheck": False,  # PARENT measures post-exit recovery strictly AFTER child.wait()!
         "window_start": start_idx,
@@ -3904,6 +3936,8 @@ def execute_memory_startup(
             post_baseline = dict(req["post_baseline"])
         else:
             post_baseline = jr._read_system_recovery_baseline(proc_root=proc_root, sysfs_root=sysfs_root)
+        if bm.selected(req) and post_baseline is not None:
+            post_baseline.update(mp.system_swap_snapshot())
         if pre_baseline is None or post_baseline is None:
             rec_res: dict[str, Any] = {
                 "recovered": False,
@@ -3930,6 +3964,10 @@ def execute_memory_startup(
             "reasons": list(rec_res.get("reasons") or []),
             "details": rec_res,
         }
+        if bm.selected(req):
+            ep.write_once_json(raw_dir / "recovery_observation.json", recovery_doc)
+            bm.require(post_baseline is not None and pre_baseline["oom_kill"] == post_baseline["oom_kill"],
+                       "OOM or missing post-exit observation")
         if not formal and ea.is_bartlett_pilot(task):
             # A later trace failure must not discard either recovery snapshot.
             ep.write_once_json(raw_dir / "recovery_observation.json", recovery_doc)
@@ -3938,10 +3976,20 @@ def execute_memory_startup(
                     ep.write_once_json(raw_dir / f"system_after_{row['offset_s']:03d}.json", row)
                 followup = recovery_trace.followup(proc_root, before, clock, preserve)
 
+    if bm.selected(req):
+        bm.check_capture(child_out, rss_rows, events, child_pid, start_ticks, backend)
+        if not formal:
+            shell = "02" if backend == "cpu1" else "03"
+            control = task_dir.parent / f"15W__P0__plan_b_v01__{shell}" / "memory_startup_row.json"
+            bm.match_control(child_out["precision_info"], json.loads(control.read_bytes()), task)
     analysis, swap_policy = _analyze_parent_capture(
         raw_dir, rss_rows, events, interval_ms=interval_ms, child_pid=child_pid, start_ticks=start_ticks,
         fixture_mode=fixture_mode, swap_calibration=swap_calibration,
     )
+    if bm.selected(req):
+        times = {e["phase"]: e["t_mono_ns"] for e in events}
+        analysis["active_coverage"] = mp.coverage_counts(rss_rows, times["steady_start"], times["x_active_end"])
+        analysis["waiting_coverage"] = mp.coverage_counts(rss_rows, times["x_active_end"], times["pre_exit"])
     rss_export = _format_rss_trace_rows(rss_rows, start_ticks=start_ticks, phase_events=events)
     rss_bytes = ea.render_csv_bytes(RSS_TRACE_EXPORT_COLS, rss_export)
     phase_bytes = ea.render_jsonl_bytes(events)
@@ -4021,6 +4069,7 @@ def execute_memory_startup(
         "start_ticks": start_ticks,
         "n_rows": len(rss_export),
         "engine_path": eng_p,
+        **({"kind": kind, "launch_ns": launch_ns} if bm.selected(req) else {}),
         "engine_sha256": eng_sha,
         "slim_payload_path": str(slim_p) if slim_p is not None else None,
         "virtual_clock": bool(clock.is_virtual),
@@ -4066,6 +4115,11 @@ def execute_memory_startup(
         artifacts["phase_events.jsonl"] = phase_bytes
     if "prediction_check.csv" in expected_outputs or not expected_outputs:
         artifacts["prediction_check.csv"] = ea.render_csv_bytes(PREDICTION_CHECK_COLS, predictions)
+    if bm.selected(req) and formal:
+        v_root = jr._result_dir(work_dir, "verification", req["verification_id"])
+        raw_predictions = list(csv.DictReader(io.StringIO(artifacts["prediction_check.csv"].decode())))
+        ms_row_doc["v4_prediction_sha256"] = bm.verify_predictions(req, v_root, task, ms_row_doc, raw_predictions)
+        artifacts["memory_startup_row.json"] = ea.render_json_bytes(ms_row_doc)
     if recovery_doc is not None and ("post_exit_recovery.json" in expected_outputs or recovery_paused):
         rec_full = {
             **_common_json_envelope(
@@ -4438,6 +4492,7 @@ def execute_pilot_task(
         # AB records only the observed leg. Power records both idle baselines too.
         recorder = (_p2_recorder(req, task, raw_dir, clock)
                     if pilot_kind in ("warmup_traj", "power_interval") else nullcontext())
+        started = time.monotonic()
         with recorder as recorder_info:
             res = executor(
                 req,
@@ -4463,6 +4518,20 @@ def execute_pilot_task(
         cooldown_exceeded = bool(res.get("cooldown_exceeded", status == "PAUSED_COOLDOWN"))
         post_exit_recovery = res.get("post_exit_recovery")
         legal_skip_reason = res.get("legal_skip_reason")
+        if bm.selected(req) and status == "PASS":
+            bm.require(time.monotonic() - started <= task["calibration_parameters"]["net_max_s"], "pilot budget")
+            if pilot_kind == "hardware_precheck":
+                idle = effective_parameters["idle_tj_mean_c"]
+            else:
+                first = task_dir.parent / "15W__P0__plan_b_v01__01" / "pilot_result.json"
+                check = json.loads(first.read_bytes())
+                bm.require(check["status"] == "PASS" and check["pilot_id"] == pilot_id
+                           and check["plan_id"] == plan_id, "pilot idle precheck")
+                idle = check["effective_parameters"]["idle_tj_mean_c"]
+            thermal = bm.cooldown({"mean_tj_c": idle})
+            cooldown_s = thermal["elapsed_s"]
+            summary_extra["thermal"] = thermal
+            bm.require(time.monotonic() - started <= task["max_seconds"], "pilot cooldown budget")
     except Exception as exc:
         status = "FAIL"
         msg = str(exc)

@@ -35,7 +35,7 @@ from typing import Any, Callable, Mapping, Protocol, Sequence
 
 from scripts.remote_workflow.jetson_pack.verification import artifacts as ea
 from scripts.remote_workflow.jetson_pack.verification import haiqin as ehv
-from scripts.remote_workflow.jetson_pack.dispatch import plan as ep
+from scripts.remote_workflow.jetson_pack.dispatch import plan as ep, recovery
 
 PROJECT = Path(__file__).resolve().parents[4]
 
@@ -658,6 +658,13 @@ class SshDevice:
             raise ConnectionNotAuthorized("different run")
         if action in ("dispatch", "fetch") and payload.get("keys") != self._segment_keys:
             raise ConnectionNotAuthorized("different segment keys")
+        if action == "dispatch" and task.get("branch") == ep.PLAN_B:
+            keys = payload.get("keys")
+            remaining = payload.get("remaining_budget_s")
+            if (not keys or ep.canonical_bytes(keys) != ep.canonical_bytes(task["ordered_keys"][-len(keys):])
+                    or type(remaining) not in (int, float) or not 300 * len(keys) <= remaining <= 4200
+                    or remaining != getattr(self, "_segment_budget_s", None)):
+                raise ConnectionNotAuthorized("different ordered suffix or remaining budget")
         if action == "dispatch" and (
                 payload.get("execution_env") != "formal" or not self._segment_keys
                 or payload.get("verification_id") != task["verification_id"]
@@ -794,8 +801,11 @@ class SshDevice:
         pilot_inventory: bool = False,
         p1_bindings: Mapping[str, Any] | None = None,
         p3_files: Mapping[str, str] | None = None,
+        plan: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         req: dict[str, Any] = {"r2_id": self.r2_id}
+        if plan is not None:
+            req.update(plan=plan, branch=plan["branch"], bundle_files=plan["bundle_files"])
         if p3_files is not None:
             req["p3_files"] = p3_files
         if pilot_inventory:
@@ -1302,6 +1312,8 @@ def _runner_context_fields(
 ) -> dict[str, Any]:
     """Explicit board-runner context fields; real devices always receive ``fixture_mode=False``."""
     fields: dict[str, Any] = {"fixture_mode": bool(is_sim)}
+    if not is_sim and plan and plan.get("branch") == ep.PLAN_B:
+        fields["plan"] = plan
     if project_root is not None:
         fields["project_root"] = str(project_root)
     if plan_path is not None:
@@ -1380,7 +1392,7 @@ def _prior_pilot_seconds(root: Path, r2_id: str, mode: str) -> float:
     return seconds
 
 
-def _pilot_source_paths(root: Path, local: Mapping[str, str]) -> set[str]:
+def _pilot_source_paths(root: Path, local: Mapping[str, str], *, plan_b: bool = False) -> set[str]:
     """Reconstruct the runtime minimum locally, including lazy model imports."""
     entries = [f"{ep.PACK_DIR}/{source}.py" for source in (
         "benchmark/runner", "benchmark/pilot_executors", "benchmark/export_wrappers",
@@ -1388,6 +1400,9 @@ def _pilot_source_paths(root: Path, local: Mapping[str, str]) -> set[str]:
         "measurement/timing_core", "measurement/memory_probe", "measurement/telemetry_collector",
         "measurement/recovery_trace",
     )]
+    if plan_b:
+        entries += [f"{ep.CONFIG_DIR}/recommended_parameters.json", f"{ep.CONFIG_DIR}/pilot-plan-b-v01.json"]
+        entries += [name for name in local if name.startswith(ep.PACK_DIR + "/dispatch/") and name.endswith(".py")]
     registry = Path("scripts/network_training/neural/model.py")
     entries.extend([registry.as_posix(), "scripts/network_training/neural/models/complex_bridge_proto_net.py"])
     required = ep.import_closure(entries, root, local) | set(entries)
@@ -1405,11 +1420,12 @@ def _pilot_source_paths(root: Path, local: Mapping[str, str]) -> set[str]:
 
 
 def _verify_pilot_inventory(root: Path, probe: Mapping[str, Any], bindings: Mapping[str, Any] | None,
-                            *, selected_plan: Path | None = None) -> None:
+                            *, selected_plan: Path | None = None, plan=None) -> None:
     observed = probe["observed_digests"]
     files = observed["source_files"]
     local = ep.enumerate_snapshot(root)
-    if not isinstance(files, dict) or not _pilot_source_paths(root, local).issubset(files):
+    plan_b = plan is not None and plan.get("branch") == ep.PLAN_B
+    if not isinstance(files, dict) or not _pilot_source_paths(root, local, plan_b=plan_b).issubset(files):
         raise ValueError("incomplete board source inventory")
     if selected_plan is not None and selected_plan.resolve().relative_to(root.resolve()).as_posix() not in files:
         raise ValueError("selected Pilot plan is missing from the board inventory")
@@ -1418,6 +1434,11 @@ def _verify_pilot_inventory(root: Path, probe: Mapping[str, Any], bindings: Mapp
     layers = ep.code_digest_layers(root, snapshot={k: local[k] for k in files})
     if observed["code"] != ep.layer_digests(layers):
         raise ValueError("deployment digest differs from actual local file contents")
+    if plan_b:
+        if (selected_plan is None or ep.load_plan(selected_plan) != plan
+                or observed.get("bundle_files") != plan["bundle_files"]
+                or files[f"{ep.CONFIG_DIR}/recommended_parameters.json"] != plan["source_pilot"]["parameters_sha256"]):
+            raise ValueError("E_B_INVENTORY: missing plan B source, parameter or bundle binding")
     if bindings:
         env = probe["env_manifest"]
         engine = bindings["engine"]
@@ -1472,6 +1493,20 @@ def _record_swap_boundaries(history: list[dict[str, Any]], tid: str, pair: Mappi
                             net_growth_bytes=growth, warning=warning))
         if warning:
             _eprint(f"WARNING: cumulative SwapFree loss {growth} bytes > 1 MiB at {tid} {boundary}")
+
+
+def _check_b_history(root: Path, history: Path, plan: dict) -> None:
+    if any(history.glob("*-pilot-15W-*")):
+        raise ValueError("E_B_REPEAT: inspect the existing confirmation instead of rerunning it")
+    src = plan["source_pilot"]
+    origin = root / "output/data" / ep.R2_SUPPLEMENT_DIR / src["r2_id"] / "pilot" / src["source_pilot_id"]
+    materials = origin / "pilot_materials.json"
+    doc = _load_json(materials)
+    if (ep.sha256_file(materials) != src["source_materials_sha256"]
+            or doc["plan_id"] != src["source_plan_id"] or doc["pilot_id"] != src["source_pilot_id"]
+            or doc["r2_id"] != src["r2_id"] or doc["status"] != "PILOT" or doc["formal_credential"] is not False
+            or ep.sha256_file(root / ep.CONFIG_DIR / "recommended_parameters.json") != src["parameters_sha256"]):
+        raise ValueError("E_B_SOURCE: inconsistent 6676 or parameter bytes")
 
 
 def _check_p3_history(root: Path, history: Path, plan: dict, prior_s: float) -> None:
@@ -1540,7 +1575,8 @@ def _p3_fresh_processes(task: dict, folder: Path, reply: dict, seen: set) -> Non
     elif "rss_trace.csv" in task["expected_outputs"]:
         with (folder / "rss_trace.csv").open(encoding="utf-8-sig", newline="") as stream:
             workers = {(int(r["pid"]), int(r["start_ticks"])) for r in csv.DictReader(stream)}
-        if len(workers) != (27 if task["backend"] == "cpu_pulse" else 1):
+        count = 3 if ep.PLAN_B in task["task_id"] else 27
+        if len(workers) != (count if task["backend"] == "cpu_pulse" else 1):
             raise ValueError("wrong P3 RSS process count")
         for pid, ticks in workers:
             add(pid, ticks)
@@ -1593,6 +1629,10 @@ def _verification_pilot(
     include_conditional = bool(getattr(args, "include_conditional", False))
     selected_phases = _resolve_pilot_phases(args)
     p3 = plan["plan_id"] == ep.P3_CONFIRMATION_ID
+    plan_b = plan.get("branch") == ep.PLAN_B
+    if plan_b and (selected_phases is not None or include_conditional):
+        _eprint("E_B_SCOPE: the confirmation manifest must run as one complete assignment")
+        return EXIT_FAIL
     if p3:
         if args.mode != "15W" or selected_phases != ["P3"] or include_conditional:
             _eprint("ERROR: E_PHASE_PREREQUISITE: v2.5 requires exactly --mode 15W --phase P3")
@@ -1633,6 +1673,8 @@ def _verification_pilot(
                 if p3:
                     exit_code = EXIT_USAGE
                 prior_s = _prior_pilot_seconds(layout.pilot_root(), plan["r2_id"], args.mode)
+                if plan_b:
+                    _check_b_history(Path(project_root), layout.pilot_root(), plan)
                 if p3:
                     _check_p3_history(Path(project_root), layout.pilot_root(), plan, prior_s)
                     exit_code = EXIT_FAIL
@@ -1754,7 +1796,12 @@ def _verification_pilot(
                         _check_p3_probe(probe, plan)
                         runner_ctx["p3_boot_id"] = probe["boot_id"]
                     _verify_pilot_inventory(Path(project_root), probe, bindings,
-                                            selected_plan=args.plan if hard_cap_s is None else None)
+                                            selected_plan=args.plan if hard_cap_s is None or plan_b else None,
+                                            plan=plan if plan_b else None)
+                    if plan_b:
+                        runner_ctx.update(branch=ep.PLAN_B, bundle_files=plan["bundle_files"])
+                        if type(probe.get("disk_free_bytes")) is not int:
+                            raise ValueError("E_LOW_DISK: free space not established")
                 if probe.get("mode") != args.mode:
                     errors.append(f"E_WRONG_MODE: device reports {probe.get('mode')}, requested {args.mode}")
                 elif _probe_failed(probe, args.mode, simulated=is_sim):
@@ -1791,6 +1838,11 @@ def _verification_pilot(
                         wall_so_far = max(0.0, PILOT_CLOCK() - pilot_start_mono)
                         remaining_s = (None if hard_cap_s is None else
                                        hard_cap_s - prior_s - max(total_elapsed_s, wall_so_far))
+                        if plan_b and remaining_s < sum(t["max_seconds"] for t in expected_tasks[idx:]):
+                            stop_reason = f"E_PILOT_BUDGET_EXHAUSTED:{tid}"
+                            errors.append(f"{stop_reason}: not enough time for remaining items including cooldown")
+                            _mark_remaining(idx, "STOPPED_BUDGET")
+                            break
                         if remaining_s is not None and remaining_s <= 0.0:
                             stop_reason = f"E_PILOT_BUDGET_EXHAUSTED:{tid}"
                             errors.append(
@@ -1807,7 +1859,7 @@ def _verification_pilot(
                             "variant": task["variant"], "profile": task["profile"],
                             "config_id": task["config_id"], "backend": task["backend"], "round": task["round"],
                         })
-                        if physical and p3:
+                        if physical and (p3 or plan_b):
                             device.pilot_transport_path = layout.guard.check(directory / "transport" / f"{tid}.json")
                             ep.write_once_json(directory / "intent" / f"{tid}.json", {
                                 "pilot_id": pilot_id, "plan_id": plan["plan_id"], "task_id": tid,
@@ -1868,6 +1920,11 @@ def _verification_pilot(
                                         or effective.get("virtual_clock") is not False
                                         or res.get("repeat") != task.get("repeat")):
                                     mismatch.append("physical_identity")
+                                if plan_b and task["backend"] == "trt_accel":
+                                    rel = f"engines/{task['config_id']}__trt_accel.engine"
+                                    if (effective.get("engine_sha256") != plan["bundle_files"][rel]
+                                            or effective.get("engine_path") != str(Path(device.bundle_dir) / rel)):
+                                        mismatch.append("plan B engine identity")
                                 if p3 and task["backend"] == "trt_accel":
                                     rel = f"engines/{task['config_id']}__trt_accel.engine"
                                     if (effective.get("engine_sha256") != runner_ctx["p3_files"][rel]
@@ -1927,6 +1984,14 @@ def _verification_pilot(
                         # 5. Cooldown & Bartlett Recovery Pause Conditions
                         cooldown_s_raw = res.get("cooldown_s")
                         cooldown_s = float(cooldown_s_raw) if type(cooldown_s_raw) in (int, float) and math.isfinite(float(cooldown_s_raw)) else 0.0
+                        if physical and plan_b and res.get("status") == "PASS" and (
+                                cooldown_s < plan["cooldown"]["min_s"] or cooldown_s > raw_elapsed
+                                or raw_elapsed - cooldown_s > task["calibration_parameters"]["net_max_s"]):
+                            task_statuses[tid] = "ENGINEERING_FAIL"
+                            stop_reason = f"E_B_ITEM_TIME:{tid}"
+                            errors.append(stop_reason)
+                            _mark_remaining(idx + 1, "STOPPED_BUDGET")
+                            break
                         if res.get("cooldown_exceeded") or cooldown_s > cooldown_max_s:
                             task_statuses[tid] = "PAUSED_COOLDOWN"
                             stop_reason = f"E_COOLDOWN_OVERRUN:{tid}"
@@ -1988,7 +2053,7 @@ def _verification_pilot(
                                     _mark_remaining(idx + 1, "STOPPED_P0_GATE")
                                 break
 
-                            if physical and p3:
+                            if physical and (p3 or plan_b):
                                 try:
                                     _p3_fresh_processes(task, directory / "tasks" / tid, res, seen_processes)
                                 except (KeyError, TypeError, ValueError, OSError) as exc:
@@ -2090,11 +2155,53 @@ def _verification_pilot(
         lock.release(exit_code)
 
 
+def _check_b_v3(vdir, refs, payloads):
+    """Check transport and bit identity only. V7 independently reconstructs the differences."""
+    meta = "raw/V3_evidence.json"
+    arrays = json.loads((vdir / meta).read_bytes(), object_pairs_hook=ep._unique_object)["v3_arrays"]
+    platform = arrays["platform"]
+    if (not all(isinstance(platform[k], str) and platform[k] for k in ("host", "machine", "python", "numpy"))
+            or not all(ep._SHA_RE.fullmatch(platform[k]) for k in ("source_sha256", "pressure_sha256", "h5_sha256"))):
+        raise ValueError("incomplete platform identity")
+    expected = {meta}
+    zero_bytes = {"left": bytes.fromhex("00000080 0000803f 000080bf"),
+                  "right": bytes.fromhex("00000000 0100803f 010080bf")}
+    for name, indices in (("h5", list(range(700))), ("continuous", [*range(50), 57]),
+                          ("wrap", [0, 1, 2, 57, 698, 699, 0]), ("zeros", [0, 1, 2])):
+        group = arrays[name]
+        shape = [3] if name == "zeros" else [len(indices), 1, 2, 231, 64]
+        if (ep.canonical_bytes(group["indices"]) != ep.canonical_bytes(indices)
+                or not isinstance(group["max_abs"], list) or len(group["max_abs"]) != len(indices)
+                or not all(ep._is_num(x) and 0 <= x for x in group["max_abs"])
+                or (name == "h5" and max(group["max_abs"]) > 1e-5)):
+            raise ValueError(f"wrong window order or absolute differences: {name}")
+        if name != "h5":
+            ulp = group["max_ulp"]
+            if (not isinstance(ulp, list) or len(ulp) != len(indices)
+                    or not all(type(x) is int and 0 <= x <= 1 for x in ulp)
+                    or (name == "zeros" and ulp != [0, 1, 1])):
+                raise ValueError(f"invalid ULP record: {name}")
+        for side in ("left", "right"):
+            rel = f"raw/v3/{name}_{side}.bin"
+            expected.add(rel)
+            file = vdir / rel
+            descriptor = dict(relpath=rel, dtype="<f4", size_bytes=4 * math.prod(shape),
+                              shape=shape, sha256=ep.sha256_file(file))
+            if (ep.canonical_bytes(group[side]) != ep.canonical_bytes(descriptor)
+                    or file.stat().st_size != descriptor["size_bytes"]
+                    or payloads[rel]["encoding"] != "base64"
+                    or (name == "zeros" and file.read_bytes() != zero_bytes[side])):
+                raise ValueError(f"lost or changed raw array: {rel}")
+    if set(payloads) != expected or len(refs) != len(expected) or {r["relpath"] for r in refs} != expected:
+        raise ValueError("V3 requires metadata and eight individual binary files")
+
+
 def _collect_and_verify_step_evidence(
     step: str,
     reply: Mapping[str, Any],
     vdir: Path,
     guard: ep.PathGuard,
+    *, plan_b: bool = False,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Verify raw evidence files returned by a verification step on disk (rejects missing/tampered/stub files)."""
     errors: list[str] = []
@@ -2146,6 +2253,11 @@ def _collect_and_verify_step_evidence(
             "step": step,
             "raw_artifact": True,
         })
+    if plan_b and step == "V3" and not errors:
+        try:
+            _check_b_v3(vdir, verified_refs, reply["evidence_payloads"])
+        except (OSError, KeyError, TypeError, ValueError, ep.EdgePlanError) as exc:
+            errors.append(f"E_B_V3: {exc}")
     return verified_refs, errors
 
 
@@ -2251,6 +2363,7 @@ def _verification_full(
                 local_digest_ok = True
                 local_digest_err = None
                 try:
+                    ep.check_b_preparation(project_root, plan, freeze)
                     live_local = ep.compute_local_digests(
                         project_root=project_root, plan=plan, plan_path=args.plan, freeze_manifest=freeze,
                     )
@@ -2374,7 +2487,12 @@ def _verification_full(
                     break
 
                 status, detail = reply.get("status", "FAIL"), dict(reply.get("detail", {}))
-                step_refs, ev_errors = _collect_and_verify_step_evidence(step, reply, vdir, layout.guard)
+                try:
+                    step_refs, ev_errors = _collect_and_verify_step_evidence(
+                        step, reply, vdir, layout.guard, plan_b=plan.get("branch") == ep.PLAN_B)
+                except (DeviceError, ep.EdgePlanError, ValueError, OSError) as exc:
+                    record_step(step, "FAIL", {"error": f"E_EVIDENCE: {exc}"})
+                    break
                 evidence_refs.extend(step_refs)
                 if status == "PASS" and ev_errors:
                     status = "FAIL"
@@ -2409,7 +2527,7 @@ def _verification_full(
                             dependencies[dep["dep_id"]] = dict(dep)
                 if step == "V6":
                     drills = detail.get("drills", {})
-                    missing = [d for d in FAILURE_DRILLS if not drills.get(d, {}).get("rejected")]
+                    missing = [d for d in FAILURE_DRILLS if drills.get(d, {}).get("rejected") is not True]
                     if missing:
                         status, detail["error"] = "FAIL", f"E_V6_NOT_REJECTED: {missing}"
                 if step == "V7" and status == "PASS":
@@ -2430,6 +2548,8 @@ def _verification_full(
                                     "verification_id": vid, "mode": mode, "digests": freeze["digests"],
                                     "dependencies": {d["dep_id"]: d.get("binding", {}) for d in plan["dependencies"]},
                                     "drills": FAILURE_DRILLS,
+                                    **({"branch": ep.PLAN_B, "bundle_files": plan["bundle_files"]}
+                                       if plan.get("branch") == ep.PLAN_B else {}),
                                 },
                             }))
                         except (ehv.HaiqinVerifierError, OSError, ValueError, RuntimeError) as exc:
@@ -2791,6 +2911,9 @@ def _checked_seconds(value: Any) -> float:
 def _prior_seconds(record: ep.RunRecord, before: int | None = None) -> float:
     """Validate previous deliveries before reusing their keys or granting remaining board time."""
     fixed = _fixed_run(record)
+    manifest = record.read_manifest()
+    strict = recovery.active(manifest)
+    offset = 0
     elapsed = []
     for n in record.segments():
         if before is not None and n >= before:
@@ -2826,6 +2949,9 @@ def _prior_seconds(record: ep.RunRecord, before: int | None = None) -> float:
                 and board["completed_keys"] > 0 and defects and segment["audit_exit"]["exit_code"] != 0
             ):
                 raise ep.ResumeError("E_RESUME_UNVERIFIED", "no verified stop between completed keys")
+        if strict:
+            recovery.require(fixed and n == len(elapsed) + 1, "missing original segment")
+            offset += recovery.delivery(record, n, manifest["assignment"]["ordered_keys"], offset)
         elapsed.append(_checked_seconds(detail.get("elapsed_s", None if fixed else 0)))
     return math.fsum(elapsed)
 
@@ -2853,13 +2979,17 @@ def _finish_job(device: Device, record: ep.RunRecord, status: Mapping[str, Any],
     if unresolved:
         raise ep.ResumeError("E_MEASUREMENT_STATE", f"job {job_id} is {unresolved}: the board has no exit code, so "
                              "nothing can be fetched. Inspect the original Jetson record and do not redispatch")
+    strict = recovery.active(record.read_manifest())
+    if strict:
+        recovery.require(status.get("alive") is False and status.get("lock_live") is False,
+                         "worker exit or device lock release unconfirmed")
     code = _extract_measurement_exit(None, status, job_id)
     count = status.get("completed_keys")
     if type(count) is not int or count < 0:
         raise ep.ResumeError("E_MEASUREMENT_STATE", f"missing completed key count for {job_id}")
     detail = dict(job_id=job_id, state=status["state"], completed_keys=count,
                   elapsed_s=_checked_seconds(status.get("elapsed_s", None if _fixed_run(record) else 0)))
-    if _missing_seal(status):
+    if _missing_seal(status) or strict and not recovery.sealed(status):
         detail["missing_seal"] = True
     original = record.read_segment(segment)["measurement_exit"]
     if original is None:
@@ -2885,6 +3015,9 @@ def _finish_job(device: Device, record: ep.RunRecord, status: Mapping[str, Any],
 
     total_s = _prior_seconds(record, before=segment) + detail["elapsed_s"]
     valid, defects = _audit_results(keys, fetched, require_formal=not is_sim, identity=record.read_manifest())
+    if strict and (len(entries) != count or [e["key"] for e in entries] != [list(k) for k in keys[:count]]
+                   or (code == ep.PAUSE_EXIT) != (status.get("stop_reason") == ep.PAUSE_REASON)):
+        defects.append("E_AUDIT_PREFIX: invalid attempt, order or stop reason")
     if _fixed_run(record) and status.get("stop_reason") == ep.PAUSE_REASON:
         if (code != ep.PAUSE_EXIT or not 0 < count < len(keys) or len(valid) != count
                 or [e["key"] for e in entries] != [list(k) for k in keys[:count]]):
@@ -2958,6 +3091,8 @@ def _bind_collection(device: Device, args: argparse.Namespace, plan: Mapping[str
             raise ep.CredentialError("E_RESUME_BINDING", "different verification or allowed keys")
         task.update(credential_sha256=ep.canonical_sha256(credential), tasks_sha256=ep.canonical_sha256(
             ep.expand_tasks(plan, args.mode, profile="run", include_conditional=True)))
+    if plan.get("branch") == "plan_b_v01":
+        task.update(branch=plan["branch"], ordered_keys=[list(k) for k in ep.order_keys(plan, args.mode)])
     if previous is not None and any(previous.get(k) != v for k, v in task.items()):
         raise ep.CredentialError("E_RESUME_BINDING", "collection differs from recorded assignment")
     if device.remote_project_root != project or device.bundle_dir != bundle:
@@ -2968,13 +3103,24 @@ def _bind_collection(device: Device, args: argparse.Namespace, plan: Mapping[str
 def _receive_segment(device: Device, record: ep.RunRecord, status: Mapping[str, Any],
                      keys: Sequence[Sequence[Any]], *, job_id: str, run_id: str, mode: str) -> dict[str, Any]:
     """Read one measured job. A missing haiqin copy is a transfer failure, never a new measurement."""
-    reply = _retry(device, lambda: device.fetch_results(job_id, run_id=run_id, mode=mode, keys=keys))
+    strict = recovery.active(record.read_manifest())
+    if strict:
+        recovery.require(isinstance(device, SshDevice) and device.remote_project_root == str(ep.JETSON_ROOT / "project"),
+                         "unbound collection")
+        reply = device.fetch_results(job_id, run_id=run_id, mode=mode, keys=keys)
+    else:
+        reply = _retry(device, lambda: device.fetch_results(job_id, run_id=run_id, mode=mode, keys=keys))
     if not isinstance(device, SshDevice) or device.remote_project_root != str(ep.JETSON_ROOT / "project"):
         return reply  # legacy and offline fixtures
     code = _extract_measurement_exit(reply, status, job_id)
     manifest = record.read_manifest()
     fields = ("job_id", "run_id", "task_id", "host", "mode", "r2_id", "plan_id", "verification_id",
               "started_at", "finished_at", "status", "exit_code", "completed_keys", "outputs", "source_sha256", "elapsed_s")
+    if strict:
+        fields += ("exited", "lock_released", "worker_exit")
+        if (status.get("exited") is not True or status.get("lock_released") is not True
+                or type(status.get("worker_exit")) is not int):
+            raise DeviceError("E_UNSEALED: no final worker or lock record")
     state = {k: status.get(k) for k in fields}
     if "verdict" in status:
         state["verdict"] = status["verdict"]
@@ -2990,11 +3136,21 @@ def _receive_segment(device: Device, record: ep.RunRecord, status: Mapping[str, 
             or not state["started_at"] or not state["finished_at"] or not state["outputs"]):
         raise DeviceError("inconsistent I-01 measurement record")
     try:
-        row = ehv.SshHaiqinVerifier().receive_collection(state, reply["sealed_sha256"])
+        receiver = ehv.SshHaiqinVerifier()
+        if strict:
+            number = record.segments()[-1]
+            destination = record.dir / "segments" / f"seg_{number:03d}"
+            # F-05 supplies the independent receiver. Never substitute an embedded text response.
+            row = receiver.receive_collection(state, reply["sealed_sha256"], destination=destination)
+        else:
+            row = receiver.receive_collection(state, reply["sealed_sha256"])
         folder = record.dir / "records" / job_id
         ep.atomic_write_json(folder / "jetson.json", state, guard=record.guard)
         ep.atomic_write_json(folder / "haiqin.json", row, guard=record.guard)
-    except (ehv.HaiqinVerifierError, subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError) as exc:
+        if strict:
+            recovery.delivery(record, number, keys, 0, current_seal=reply["sealed_sha256"])
+    except (ehv.HaiqinVerifierError, subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError,
+            ep.EdgePlanError) as exc:
         raise DeviceDisconnected(f"haiqin transfer incomplete for {job_id}: {exc}") from exc
     return reply
 
@@ -3051,6 +3207,7 @@ def _run_command(
             change = ep.classify_change(freeze["code_digest_layers"], current)
             if not change["credentials_valid"]:
                 raise ep.CredentialError("E_CODE_CHANGED", f"code changed since the freeze: {change['changed_layers'] or change['unclassified']}")
+            ep.check_b_preparation(project_root, plan, freeze)
             local_digests = ep.compute_local_digests(
                 project_root=project_root, plan=plan, plan_path=args.plan, freeze_manifest=freeze,
             )
@@ -3165,6 +3322,8 @@ def _run_command(
                 pre_status = _retry(device, lambda: device.run_status(initial_job_id, run_id=run_id, mode=mode))
             except DeviceError as exc:
                 return refuse("E_DEVICE_UNREACHABLE", str(exc))
+            if plan.get("branch") == "plan_b_v01" and not recovery.unstarted(pre_status, initial_job_id):
+                return refuse("E_EXISTING_RUN", "unconfirmed initial job, check original records")
             if _state_is_absent(pre_status.get("state")) and pre_status.get("lock_live"):
                 return refuse("E_DEVICE_BUSY", "another writer holds the remote device lock; run directory was not created")
 
@@ -3247,6 +3406,8 @@ def _locked_run(*, plan: Mapping[str, Any], mode: str, layout: ep.OutputLayout, 
         todo = decision["todo"]
         segments = record.segments()
         if pending_transfer is not None:
+            if plan.get("branch") == "plan_b_v01":
+                raise ep.ResumeError("E_FETCH_PENDING", "inspect status and fetch the original job first")
             return _refetch_pending_transfer(
                 record=record, device=device,
                 pending=pending_transfer, expected=expected, run_id=run_id, mode=mode, is_sim=is_sim,
@@ -3257,6 +3418,8 @@ def _locked_run(*, plan: Mapping[str, Any], mode: str, layout: ep.OutputLayout, 
         used = _prior_seconds(record, before=segments[-1] if adopt else None)
         if used >= ep.mode_hard_cap_s(plan, mode):
             raise ep.ResumeError("E_RUN_BUDGET", "no remaining time for the original run")
+        if plan.get("branch") == "plan_b_v01":
+            recovery.require_budget(ep.mode_hard_cap_s(plan, mode) - used, todo)
         segment = segments[-1] if adopt else record.begin_segment()
     else:
         record.write_manifest(
@@ -3276,6 +3439,8 @@ def _locked_run(*, plan: Mapping[str, Any], mode: str, layout: ep.OutputLayout, 
     hard_cap_s = ep.mode_hard_cap_s(plan, mode) - used
     job_id = f"{run_id}-{mode}-seg{segment:03d}"
     _select_segment(device, run_id, mode, segment, todo)
+    if isinstance(device, SshDevice) and plan.get("branch") == ep.PLAN_B:
+        device._segment_budget_s = hard_cap_s
     # Never dispatch twice: ask the device first; a lost link is resolved by status, not by relaunching.
     status = _retry(device, lambda: device.run_status(job_id, run_id=run_id, mode=mode))
     if status.get("job_id") != job_id or not (
@@ -3284,6 +3449,8 @@ def _locked_run(*, plan: Mapping[str, Any], mode: str, layout: ep.OutputLayout, 
         raise ep.ResumeError("E_MEASUREMENT_STATE", f"unknown or mismatched job {job_id}")
     exists = not _state_is_absent(status.get("state")) or status.get("lock_live") or status.get("manifest_present")
     proc_holder: dict[str, Any] | None = None
+    if plan.get("branch") == "plan_b_v01" and not recovery.unstarted(status, job_id):
+        raise ep.ResumeError("E_MEASUREMENT_STATE", "job has traces or is not idle, use status and fetch")
     if not exists:
         tasks_payload = ep.expand_tasks(plan, mode, profile="run", include_conditional=True)
         runner_ctx = _runner_context_fields(
@@ -3309,6 +3476,10 @@ def _locked_run(*, plan: Mapping[str, Any], mode: str, layout: ep.OutputLayout, 
                 "plan": dict(plan),
                 **runner_ctx,
             })
+            if plan.get("branch") == "plan_b_v01" and (
+                    not isinstance(dispatch_reply, Mapping) or dispatch_reply.get("job_id") != job_id
+                    or dispatch_reply.get("accepted") is not True):
+                raise DeviceError("E_RUN_BINDING: dispatch not confirmed, check status")
             if isinstance(dispatch_reply, Mapping) and dispatch_reply.get("pid"):
                 proc_holder = {
                     "pid": dispatch_reply.get("pid"),
@@ -3317,6 +3488,8 @@ def _locked_run(*, plan: Mapping[str, Any], mode: str, layout: ep.OutputLayout, 
                     "boot_id": dispatch_reply.get("boot_id"),
                 }
         except DeviceDisconnected:
+            if plan.get("branch") == "plan_b_v01":
+                raise
             status = _retry(device, lambda: device.run_status(job_id, run_id=run_id, mode=mode))
             if _state_is_absent(status.get("state")) and not status.get("lock_live") and not status.get("manifest_present"):
                 _append_interrupt(run_dir, segment, job_id, "link lost before the job was visible",
@@ -3427,6 +3600,10 @@ def _status_command(
         if manifest.get("plan_id") != plan["plan_id"] or manifest.get("mode") != mode or manifest.get("run_id") != run_id:
             _eprint("ERROR: E_STATUS_MISMATCH: run manifest does not match plan/mode/run_id")
             return EXIT_FAIL
+        strict = plan.get("branch") == "plan_b_v01" and not is_sim
+        if strict and (not recovery.active(manifest) or not _fixed_run(record)
+                       or manifest["assignment"].get("bundle_dir") != str(ep.JETSON_ROOT / "bundle")):
+            raise ep.ResumeError("E_RESUME_BINDING", "missing or redirected original assignment")
         summary = record.summary()
         pending = _recorded_job(record, run_id, mode, ep.order_keys(plan, mode))
         latest_job_id = pending["job_id"] if pending else None
@@ -3457,13 +3634,26 @@ def _status_command(
             if (_state_is_absent(remote_status.get("state")) and measurement_exit is None
                     and not remote_status.get("lock_live") and not remote_status.get("manifest_present")):
                 remote_state = "NOT_STARTED"
+        if strict:
+            if not pending or (not remote_error and not remote_status):
+                remote_state = "UNKNOWN"
+            elif remote_error:
+                transfer_pending = False
+            elif _state_is_absent(remote_status.get("state")):
+                if measurement_exit is not None or not recovery.unstarted(remote_status, latest_job_id):
+                    remote_state = "UNKNOWN"
+            elif _state_is_terminal(remote_status.get("state")):
+                if remote_status.get("alive") is not False or remote_status.get("lock_live") is not False:
+                    remote_state = "UNKNOWN"
+            elif not _state_is_running(remote_status.get("state")):
+                remote_state = "UNKNOWN"
         if remote_state in ("INTERRUPTED", "UNKNOWN"):
             transfer_pending = missing_seal = False
             _eprint(f"ERROR: E_MEASUREMENT_STATE: job {latest_job_id} is {remote_state}. "
                     "Inspect the original Jetson record and do not redispatch")
         elif pending and remote_status and _state_is_terminal(remote_status.get("state")):
             observed = _extract_measurement_exit(None, remote_status, latest_job_id)
-            missing_seal = _missing_seal(remote_status)
+            missing_seal = _missing_seal(remote_status) or strict and not recovery.sealed(remote_status)
             if measurement_exit is None:
                 measurement_exit = observed
                 transfer_pending = True
@@ -3558,7 +3748,8 @@ def _fetch_command(
         try:
             if record.is_sealed():
                 if _fixed_run(record):
-                    _prior_seconds(record)
+                    if _prior_seconds(record) > _checked_seconds(manifest.get("budget_s")):
+                        raise ep.ResumeError("E_RUN_BUDGET", "original run exceeded the frozen budget")
                     if set(ep.collect_results(run_dir)) != {ep.key_name(k) for k in expected}:
                         raise ep.ResumeError("E_RESUME_UNVERIFIED", "sealed deliveries do not cover all keys")
                 print(f"run {run_id} {mode}: already sealed; nothing to fetch")

@@ -71,6 +71,11 @@ E-03 复核提到的计数器注释见 `git show topic11-round1-measured:scripts
 
 | 阶段报告 | 实施范围与科学判定 | 同号材料 |
 | --- | --- | --- |
-| [F-01 迁移后调用链](v01/F-01.md) | `N/A`　38 项静态核查中 13 项现成、9 项待证、16 项需改。未实施整改或启动 F-02 | [任务书](../tasks/F-01.md) · [v01 签收单](../../../output/data/topic11-plan-b/v01/F-01/receipt.json) |
+| [F-01 迁移后调用链](v01/F-01.md) | `N/A`　38 项静态核查中 13 项现成、9 项待证、16 项需改。该卡仅作静态核查 | [任务书](../tasks/F-01.md) · [v01 签收单](../../../output/data/topic11-plan-b/v01/F-01/receipt.json) |
+| [F-02 测量方法与预算](v01/F-02.md) | `N/A`　预登记 9 项确认、六条保真依赖和 12 次正式启动，分列阶段预算 | [任务书](../tasks/F-02.md) · [v01 签收单](../../../output/data/topic11-plan-b/v01/F-02/receipt.json) |
+| [F-03 计划与调度](v01/F-03.md) | `N/A`　单档候选、冻结依据、V3 传输和有序恢复 | [任务书](../tasks/F-03.md) · [v01 签收单](../../../output/data/topic11-plan-b/v01/F-03/receipt.json) |
+| [F-04 验证与启动测量](v01/F-04.md) | `N/A`　前端原数组、保真与四路径启动的离线验证 | [任务书](../tasks/F-04.md) · [v01 签收单](../../../output/data/topic11-plan-b/v01/F-04/receipt.json) |
+| [F-05 独立复算与收件](v01/F-05.md) | `N/A`　V3–V5、单档启动与逐段收件，含[正反例清单](../../../output/data/topic11-plan-b/v01/F-05/cases.csv) | [任务书](../tasks/F-05.md) · [v01 签收单](../../../output/data/topic11-plan-b/v01/F-05/receipt.json) |
+| [F-06 候选快照验收](v01/F-06.md) | `N/A`　[实测命令与结果](../../../output/data/topic11-plan-b/v01/F-06/test-results.csv) · [就绪条件和未决项](../../../output/data/topic11-plan-b/v01/F-06/readiness.json) | [任务书](../tasks/F-06.md) · [v01 签收单](../../../output/data/topic11-plan-b/v01/F-06/receipt.json) |
 
 D–J 按 `reports/<revision>/<卡号>.md` 归档，[签收单](../tasks/receipt.md)为唯一结论。进度见[总任务书](../tasks/README.md)。

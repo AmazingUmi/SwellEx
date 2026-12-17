@@ -48,6 +48,7 @@ from scripts.remote_workflow.jetson_pack.benchmark import (
     deploy_loader as dl,
     load_asset_plan,
     pilot_executors as pe,
+    plan_b_memory as bm,
     sha256_file,
     utc_now_iso,
     write_npy_v1_f32,
@@ -1175,6 +1176,7 @@ def _worker_fidelity(req: dict[str, Any]) -> dict[str, Any]:
     row = req["config_row"]
     cid = row["config_id"]
     backend = req["backend"]
+    plan_b = req.get("branch") == "plan_b_v01"
     num_windows = int(req.get("num_windows", WINDOW_COUNT))
     pred_csv_out = Path(req["pred_csv_out"])
     score_npy_out = Path(req["score_npy_out"]) if req.get("score_npy_out") else None
@@ -1231,9 +1233,9 @@ def _worker_fidelity(req: dict[str, Any]) -> dict[str, Any]:
                     k,
                     int(seg_idx[k]),
                     f"{centers[k]:.1f}",
-                    f"{true_km[k]:.9f}",
-                    f"{preds_km[k]:.9f}",
-                    f"{ref_pred_km[k]:.9f}",
+                    float(true_km[k]) if plan_b else f"{true_km[k]:.9f}",
+                    float(preds_km[k]) if plan_b else f"{preds_km[k]:.9f}",
+                    float(ref_pred_km[k]) if plan_b else f"{ref_pred_km[k]:.9f}",
                     f"{err_true:.6f}",
                     f"{diff_ref:.6f}",
                 ]
@@ -1332,7 +1334,12 @@ def _worker_fidelity(req: dict[str, Any]) -> dict[str, Any]:
         fail_reason = eval_dual["fail_reason"]
         dual_ref_fields.update({k: v for k, v in eval_dual.items() if k not in ("status", "fail_reason")})
 
+    process = {}
+    if plan_b:
+        from scripts.remote_workflow.jetson_pack.benchmark.plan_b_verification import thread_identity
+        process = dict(threads_actual=thread_identity(backend), process_identity=_current_process_identity())
     return {
+        **process,
         "config_id": cid,
         "backend": backend,
         "num_windows": num_windows,
@@ -1627,6 +1634,13 @@ def _resolve_trt_engine(
                 raise ValueError(f"E_TRT_ENGINE_SIZE_MISMATCH: {path}")
         return str(path), actual
 
+    if bm.selected(req):
+        rel = f"engines/{config_id}__{backend}.engine"
+        path = bundle_dir / rel
+        if ((config_id, backend) not in bm.ROUTES or backend != "trt_accel" or path.resolve() != path
+                or (explicit_path and Path(explicit_path) != path)):
+            raise ValueError("E_PLAN_B_ENGINE: wrong engine path")
+        return checked(path, {"engine_sha256": req["plan"]["bundle_files"][rel]})
     if req.get("physical_pilot") and ea.is_p3_v25(t_map):
         # P3 uses the flat, verified P2 engine, never the similarly named P1 probe.
         rel = f"engines/{config_id}__{backend}.engine"
@@ -2294,6 +2308,10 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
     hs = mp.LaunchHandshake(handshake_dir)
     sampler: mp.ProcessMemorySampler | None = None
     owns_local_sampler = bool(req.get("local_sampler", fixture_mode or empty_shell))
+    plan_b = req.get("branch") == bm.BRANCH
+    if plan_b:
+        bm.require(not (owns_local_sampler or fixture_mode or virtual_clock) and req.get("handshake_dir"),
+                   "external observer required")
 
     if owns_local_sampler:
         # Fail before the first read if the required recovery reference is
@@ -2402,6 +2420,18 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
         elif empty_shell:
             # Real non-fixture empty shell: imports ONLY the requested stack after LaunchHandshake!
             payload_bytes = 0
+            if plan_b:
+                import torch
+                from scripts.remote_workflow.jetson_pack.benchmark.streaming_frontends import Q3ScmFrontend
+
+                torch.set_num_threads(1)
+                if shell_kind == "cpu_shell":
+                    torch.set_num_interop_threads(1)
+                elif shell_kind == "trt_shell":
+                    torch.cuda.init()
+                else:
+                    raise ValueError("E_PLAN_B_SHELL: unknown service")
+                shell_frontend = Q3ScmFrontend()  # retain through the last sampled boundary
             if shell_kind == "cpu_shell":
                 import torch
 
@@ -2474,6 +2504,8 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
                     "single_backend_enforced": True,
                     "loaded_backends": [backend],
                 }
+            if plan_b:
+                precision_info.update(frontend="q3_scm", **bm.service_identity(torch, shell_frontend, backend))
             reporter.emit("ready_for_input", loader_variant=loader_variant, payload_bytes=0)
             reporter.emit("first_window_start", window_idx=0)
             if sampler is not None:
@@ -2511,6 +2543,8 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
             else:
                 payload_bytes = int(art_path.stat().st_size) if art_path.is_file() else None
 
+            if plan_b:
+                reporter.emit("x_load_start")
             ctx = _load_config_runner(
                 row,
                 bundle_dir,
@@ -2535,18 +2569,34 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
                 "single_backend_enforced": True,
                 "loaded_backends": [backend],
             }
+            if plan_b:
+                from scripts.remote_workflow.jetson_pack.benchmark.plan_b_verification import asset_identity
+                precision_info.update(asset_identity=asset_identity(
+                    bundle_dir, row, backend, Path(req["engine_path"]) if backend == "trt_accel" else None))
+                if backend == "trt_accel":
+                    torch.cuda.synchronize()
             pressure = np.load(bundle_dir / "supplementary" / "s5_pressure_3598_4306_f64.npy", mmap_mode="r")
             reporter.emit("ready_for_input", loader_variant=loader_variant, payload_bytes=payload_bytes)
 
             # Cold output first. process_buffer_window fills all Q3 snapshots on an empty ring.
             ctx["frontend"].reset()
-            if req.get("p3_v25"):
-                reporter.emit("x_cold_reset", frontend_kind=ctx["frontend_kind"], window_idx=window_start)
+            if req.get("p3_v25") or plan_b:
+                reporter.emit("x_cold_reset", frontend_kind=ctx["frontend_kind"], window_idx=window_start,
+                              **({"snapshots": 17} if plan_b else {}))
             cuda_worker = ctx["device"].type == "cuda"
+            def predict(index):
+                start = time.monotonic_ns()
+                out = _infer_one_window(ctx, pressure, index)
+                if not plan_b:
+                    return out, {}
+                if cuda_worker:
+                    torch.cuda.synchronize()
+                return out, dict(counter_start_ns=start, counter_end_ns=time.monotonic_ns(),
+                                 sync="cuda" if cuda_worker else "cpu")
             if cuda_worker:
                 reporter.emit("x_device_ready", **_cuda_memory_snapshot(torch))
             reporter.emit("first_window_start", window_idx=window_start)
-            out0 = _infer_one_window(ctx, pressure, window_start)
+            out0, counters = predict(window_start)
             p0_val = float(out0["pred_range_km"])
             pred_ok = bool(math.isfinite(p0_val))
             predictions.append(
@@ -2560,7 +2610,7 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
                     "config_id": config_id,
                 }
             )
-            reporter.emit("first_window_end", window_idx=window_start, pred_range_km=p0_val)
+            reporter.emit("first_window_end", window_idx=window_start, pred_range_km=p0_val, **counters)
             n_steady = max(1, window_count)
             if cuda_worker:
                 reporter.emit("x_device_first", **_cuda_memory_snapshot(torch))
@@ -2572,9 +2622,11 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
                 w_i += 1
             reporter.emit("x_warmup_end", windows=w_i)
             ctx["frontend"].reset()
+            if plan_b:
+                reporter.emit("x_reset")
             if ctx["frontend_kind"] == "q3_scm":
                 ctx["frontend"].process_buffer_window(pressure, window_start)
-                if req.get("p3_v25"):
+                if req.get("p3_v25") or plan_b:
                     reporter.emit("x_steady_seed", frontend_kind=ctx["frontend_kind"], window_idx=window_start)
             if cuda_worker:
                 reporter.emit("x_device_warm", **_cuda_memory_snapshot(torch))
@@ -2589,8 +2641,8 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
                     s0, e0 = slice_bounds_local("q3_scm", 0)
                     ctx["frontend"].prefill_15_snapshots(pressure[:, s0:e0], window_idx=0)
                 reporter.emit("x_predict_start", seq_idx=i, window_idx=k)
-                out_k = _infer_one_window(ctx, pressure, k)
-                reporter.emit("x_predict_end", seq_idx=i, window_idx=k)
+                out_k, counters = predict(k)
+                reporter.emit("x_predict_end", seq_idx=i, window_idx=k, **counters)
                 pk = float(out_k["pred_range_km"])
                 if not math.isfinite(pk):
                     pred_ok = False
@@ -2628,13 +2680,17 @@ def _worker_memory_startup(req: dict[str, Any]) -> dict[str, Any]:
             atomic_write_json(final_ack, {"pid": pid, "ack_utc": utc_now_iso()})
         if not empty_shell and not fixture_mode:
             precision_info.update(process_identity=ident, CUDA_VISIBLE_DEVICES=os.environ.get("CUDA_VISIBLE_DEVICES"))
+            if plan_b:
+                precision_info.update(**bm.service_identity(torch, ctx["frontend"], backend))
         if empty_shell and not fixture_mode:
             precision_info.update(process_identity=ident, CUDA_VISIBLE_DEVICES=os.environ.get("CUDA_VISIBLE_DEVICES"))
             if shell_kind == "cpu_shell":
                 precision_info["cuda_available"] = cuda_available
             elif shell_kind == "trt_shell":
                 precision_info["runtime_alive_at_pre_exit"] = _rt is not None
-        reporter.pre_exit(ack_timeout_s=0.2 if owns_local_sampler else 5.0)
+        ack = reporter.pre_exit(ack_timeout_s=0.2 if owns_local_sampler else 5.0)
+        if plan_b:
+            bm.require(ack, "missing final observer acknowledgement")
         if empty_shell and not fixture_mode and shell_kind == "trt_shell":
             del _rt
 
@@ -3754,7 +3810,7 @@ def _check_board_run_request(req: Mapping[str, Any], mode: str, keys: list[list[
     requested = {tuple(k) for k in keys}
     if not keys or len(requested) != len(keys) or keys != [k for k in allowed if tuple(k) in requested]:
         raise ValueError("bad key set or order")
-    _, observed = cmd_r2_probe({k: req[k] for k in ("project_root", "mode", "bundle_dir", "engines_dir",
+    _, observed = cmd_r2_probe({k: req[k] for k in ("project_root", "mode", "bundle_dir", "engines_dir", "plan",
                                                   "r2_id", "plan_id", "work_dir") if k in req})
     if observed.get("status") != "PASS" or observed.get("mode") != mode or observed.get("cuda_sm_count") != 4:
         raise ValueError("board changed after dispatch")
@@ -3851,6 +3907,10 @@ def _worker_r2_run(req: dict[str, Any], out_path: Path | None = None, *,
     measurement_exit = 1
     try:
         record = _task_record(req, "I-01", run_id)
+        if bm.selected(req):
+            record.update(branch=bm.BRANCH, supervisor=_current_supervisor(),
+                          request_sha256=_assignment_digest(req))
+            print(f"{job_id} started {record['started_at']}", flush=True)
 
         def _write_state(
             state_name: str,
@@ -3892,7 +3952,7 @@ def _worker_r2_run(req: dict[str, Any], out_path: Path | None = None, *,
                 "r2_id": r2_id,
                 "plan_id": plan_id,
                 "execution_env": requested_env,
-                "state": state_name,
+                "state": "SEALING" if bm.selected(req) and m_exit is not None else state_name,
                 "heartbeat_utc": now_utc,
                 "completed_keys": completed_n,
                 "failed_keys": failed_n,
@@ -4078,6 +4138,10 @@ def _worker_r2_run(req: dict[str, Any], out_path: Path | None = None, *,
 
         _record_active_children([])
 
+        plan_b = bm.selected(req)
+        if plan_b:
+            idle = bm.idle_baseline()
+            ep.atomic_write_json(job_dir / "idle_baseline.json", idle)
         stop = {}
         for idx, key in enumerate(ordered_keys):
             # Only an explicit request between successful units can publish a resumable prefix.
@@ -4148,7 +4212,8 @@ def _worker_r2_run(req: dict[str, Any], out_path: Path | None = None, *,
                 # Real non-fixture execution delegates to isolated R2 workers
                 assert bundle_dir is not None
                 unit_task = task_spec_map[kname]
-                item_deadline = time.monotonic() + float(unit_task["max_seconds"])
+                item_start = time.monotonic()
+                item_deadline = item_start + float(unit_task["max_seconds"])
                 u_kind = str(key[2]).strip()
                 u_backend = str(key[3]).strip()
                 u_cid = str(key[4]).strip()
@@ -4213,6 +4278,9 @@ def _worker_r2_run(req: dict[str, Any], out_path: Path | None = None, *,
                     }
                 else:
                     try:
+                        if plan_b:
+                            bm.require(run_deadline-item_start >= 300*(len(ordered_keys)-idx), "remaining run budget")
+                            bm.require(shutil.disk_usage(job_dir).free >= 8 * 2**30, "disk space")
                         eng_path: str | None = None
                         eng_sha: str | None = None
                         if u_backend.startswith("trt_"):
@@ -4385,11 +4453,14 @@ def _worker_r2_run(req: dict[str, Any], out_path: Path | None = None, *,
                             raw.mkdir(parents=True, exist_ok=True)
                             memory = pe.execute_memory_startup(
                                 req, work_dir=work_dir, task_dir=tmp_att, raw_dir=raw / "worker",
-                                task=dict(unit_task, max_seconds=remaining_s),
+                                task=dict(unit_task, max_seconds=min(180,remaining_s) if plan_b else remaining_s),
                                 r2_id=r2_id, plan_id=plan_id, mode=mode, fixture_mode=False, clock=pe.RealExecutionClock())
                             artifacts = memory.pop("artifacts")
                             ep.atomic_publish(raw, artifacts, marker="memory")
                             w_out = memory
+                            if plan_b and memory["status"] == "PASS":
+                                w_out.update(cooldown=_finish_memory(raw, artifacts, idle, item_start),
+                                             idle_mean_tj_c=idle["mean_tj_c"])
                         else:
                             w_out = _run_isolated_worker(
                                 subcmd, w_req, cpu_threads=1 if u_backend == "cpu1" else (4 if u_backend == "cpu4" else None),
@@ -4726,6 +4797,10 @@ def _online_cpu_max_khz(nvp: Mapping[str, Any]) -> int | None:
 
 def cmd_r2_probe(req: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     """Strictly read-only R2 device/hardware/env/lock probe."""
+    if bm.selected(req):
+        bm.require(not (set(req) & {"sysfs_root", "etc_nvpmodel_conf", "var_conf_file_path",
+                                    "nvpmodel_query_output", "trtexec"})
+                   and not req.get("fixture_mode") and not req.get("virtual_clock"), "probe override")
     work_dir = _resolve_r2_work_dir(req)
     lock_info = inspect_lock_state(_device_lock_path(work_dir))
     requested_mode = req.get("mode")
@@ -4862,7 +4937,8 @@ def cmd_r2_probe(req: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     }
     observed_digests["runtime"] = ep.canonical_sha256(runtime_fp)
 
-    bundle_dir_raw = req.get("bundle_dir")
+    plan_b = bm.selected(req)
+    bundle_dir_raw = None if plan_b else req.get("bundle_dir")
     bdir_probe: Path | None = None
     if bundle_dir_raw and Path(str(bundle_dir_raw)).expanduser().is_dir():
         bdir_probe = Path(str(bundle_dir_raw)).expanduser().resolve()
@@ -4930,6 +5006,17 @@ def cmd_r2_probe(req: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
         observed_digests["engines"] = eng_sha_dig
         observed_digests["engine"] = eng_sha_dig
 
+    if plan_b:
+        try:
+            plan = ep.validate_plan(req["plan"])
+            if req["plan_id"] != plan["plan_id"] or requested_mode != "15W":
+                raise ValueError("plan or mode mismatch")
+            observed_digests["bundle_files"] = ep.check_plan_b_files(
+                _require_valid_bundle_dir(req), plan["bundle_files"])
+            observed_digests.update({k: ep.canonical_sha256(v) for k, v in ep.plan_b_groups(plan).items()})
+            observed_digests["engine"] = observed_digests["engines"]
+        except (KeyError, ValueError, OSError, ep.EdgePlanError) as exc:
+            failures.append(f"E_B_ASSET: {exc}")
     online_max = _online_cpu_max_khz(nvp)
     if requested_mode in POWER_MODE_CONTRACTS and online_max != POWER_MODE_CONTRACTS[requested_mode]["cpu_max_khz"]:
         failures.append(f"E_ONLINE_CPU_MAX: observed {online_max} kHz for {nvp.get('cpu_online')}")
@@ -4955,6 +5042,52 @@ def cmd_r2_probe(req: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
         "plan_id": plan_id,
     }
     return 0, reply
+
+
+def _finish_memory(raw, artifacts, idle, start):
+    bm.require(set(artifacts) == bm.REQUIRED and time.monotonic()-start <= 180, "startup files or net budget")
+    thermal = bm.cooldown(idle)
+    ep.atomic_write_json(raw / "thermal.json", thermal)
+    bm.require(time.monotonic() - start <= 300, "startup cooldown budget")
+    return thermal
+
+
+def _plan_b_v5(req, v_root, step_dir, deadline, evidence_doc, extra_raw):
+    """Use the same measured loader, external sampler and V4 join as each formal key."""
+    plan = ep.validate_plan(req["plan"])
+    tasks = ep.expand_tasks(plan, "15W", profile="run")
+    bm.require(plan["kind"] == "formal" and plan["plan_id"] == req["plan_id"] and bm.selected(req)
+               and req["execution_env"] == "formal" and not req.get("fixture_mode")
+               and not req.get("virtual_clock") and req["mode"] == "15W" and req["step"] == "V5"
+               and len(tasks) == 12 and [(t["config_id"], t["backend"]) for t in tasks[:4]] == bm.ROUTES,
+               "invalid V5 identity")
+    for task in tasks:
+        bm.check_task(task)
+    evidence_doc.update(memory=[], power_exclusion=plan["power_exclusion"])
+    for task in tasks[:4]:
+        start = time.monotonic()
+        bm.require(deadline-start >= 300, "insufficient V5 budget")
+        cid, backend = task["config_id"], task["backend"]
+        name = f"{cid}__{backend}"
+        dest = step_dir / "memory" / name
+        dest.mkdir(parents=True)
+        result = pe.execute_memory_startup(
+            req, work_dir=ep.JETSON_ROOT, task_dir=dest, raw_dir=dest/"worker",
+            task=dict(task, max_seconds=180), r2_id=req["r2_id"], plan_id=req["plan_id"],
+            mode="15W", fixture_mode=False, clock=pe.RealExecutionClock())
+        artifacts = result.pop("artifacts")
+        ep.atomic_publish(dest, artifacts, marker="memory")
+        bm.require(result["status"] == "PASS", "V5 startup")
+        _finish_memory(dest, artifacts, evidence_doc["idle_baseline"], start)
+        files = {}
+        prefix = f"raw/memory/{name}/"
+        for fname in sorted(bm.REQUIRED | {"thermal.json"}):
+            path = dest / fname
+            files[fname] = sha256_file(path)
+            extra_raw[prefix+fname] = path
+        info = json.loads((dest/"memory_startup_row.json").read_bytes())["precision_info"]
+        evidence_doc["memory"].append(dict(config_id=cid, backend=backend, path=prefix, files=files,
+            threads_actual=info["threads_actual"], asset_identity=info["asset_identity"]))
 
 
 def _run_v6_isolated_drills(step_dir: Path, *, mode: str, work_dir: Path) -> dict[str, dict[str, Any]]:
@@ -5179,7 +5312,11 @@ def cmd_r2_verification_step(req: Mapping[str, Any]) -> tuple[int, dict[str, Any
     v_root = _result_dir(work_dir, "verification", verification_id)
     step_dir = _result_dir(work_dir, "verification", verification_id, "steps", step)
     state_file = _state_file(work_dir, step_dir)
-    step_dir.mkdir(parents=True, exist_ok=True)
+    from scripts.remote_workflow.jetson_pack.benchmark import plan_b_memory as pbm, plan_b_verification as pbv
+    plan_b = pbm.selected(req)
+    if plan_b and (fixture or not req.get("verification_id") or state_file.exists() or step_dir.exists()):
+        return 2, {"step": step, "status": "FAIL", "failures": ["E_VERIFICATION_REPLAY_OR_FIXTURE"]}
+    step_dir.mkdir(parents=True, exist_ok=not plan_b)
 
     lock = ep.ExclusiveLock(
         _device_lock_path(work_dir),
@@ -5225,7 +5362,40 @@ def cmd_r2_verification_step(req: Mapping[str, Any]) -> tuple[int, dict[str, Any
             "utc": utc_now_iso(),
         }
 
-        if step == "V1":
+        extra_raw = {}
+        if plan_b:
+            try:
+                baseline = pbv.prepare_step(req, work_dir, v_root, step, step_record["source_sha256"])
+                if step != "V7":
+                    evidence_doc["idle_baseline"] = pbm.idle_baseline() if step == "V1" else baseline
+            except Exception as exc:
+                failures.append(f"E_{step}_PRECHECK: {exc}")
+
+        if failures:
+            pass
+        elif plan_b and step in ("V3", "V4", "V5"):
+            try:
+                if step == "V3":
+                    bundle = _require_valid_bundle_dir(req)
+                    cfg = _resolve_config_row({}, bundle, "cpk_Q3_full")
+                    seq = tcore.functional_window_sequence()
+                    seq_check = tcore.validate_functional_sequence(seq, window_count=WINDOW_COUNT)
+                    evidence_doc["sequence_validation"] = seq_check
+                    if not seq_check["ok"]:
+                        raise ValueError("E_V3_SEQUENCE")
+                    pbv.capture_v3(bundle / "supplementary/s5_pressure_3598_4306_f64.npy",
+                                   bundle / cfg["test_h5_relpath"], step_record["source_sha256"],
+                                   step_dir, extra_raw, evidence_doc)
+                    detail.update(max_ulp=evidence_doc["max_ulp"], functional_sequence=list(seq),
+                                  sequence_validation=seq_check)
+                elif step == "V4":
+                    pbv.verify_v4(req, step_dir, deadline, evidence_doc, extra_raw, dependencies_out)
+                    detail.update(no_auto_waiver_verified=True, engine_audit_status="PASS")
+                else:
+                    _plan_b_v5(req, v_root, step_dir, deadline, evidence_doc, extra_raw)
+            except Exception as exc:
+                failures.append(f"E_{step}_VERIFICATION: {exc}")
+        elif step == "V1":
             default_repo = str(Path(__file__).resolve().parents[4])
             proj_root = req.get("project_root") or mock_cfg.get("project_root") or default_repo
             plan_path = req.get("plan_path") or mock_cfg.get("plan_path")
@@ -5251,7 +5421,11 @@ def cmd_r2_verification_step(req: Mapping[str, Any]) -> tuple[int, dict[str, Any
 
             if not fixture:
                 try:
-                    live_digests.update(_live_bundle_digests(_require_valid_bundle_dir(req)))
+                    if plan_b:
+                        live_digests.update({k: ep.canonical_sha256(v)
+                                             for k, v in ep.plan_b_groups(req["plan"]).items()})
+                    else:
+                        live_digests.update(_live_bundle_digests(_require_valid_bundle_dir(req)))
                 except (KeyError, TypeError, ValueError, OSError) as exc:
                     failures.append(f"E_V1_BUNDLE_MANIFEST: {exc}")
 
@@ -5296,7 +5470,11 @@ def cmd_r2_verification_step(req: Mapping[str, Any]) -> tuple[int, dict[str, Any
                 ):
                     if opt_k in req:
                         probe_req[opt_k] = req[opt_k]
+            if plan_b:
+                probe_req.update(plan=req["plan"], plan_path=req["plan_path"])
             _prc, probe_rep = cmd_r2_probe(probe_req)
+            if plan_b and (_prc != 0 or probe_rep.get("status") != "PASS"):
+                failures.append("E_V2_PROBE")
             if not fixture and probe_rep.get("cuda_sm_count") != 4:
                 failures.append(f"E_V2_WRONG_SM:{probe_rep.get('cuda_sm_count')}")
             if probe_rep.get("mode") != mode:
@@ -5318,7 +5496,7 @@ def cmd_r2_verification_step(req: Mapping[str, Any]) -> tuple[int, dict[str, Any
             if eng_val is not None:
                 observed_digests["engine"] = eng_val
                 observed_digests["engines"] = eng_val
-            for cat in ("device", "runtime", "engines", "weights", "references"):
+            for cat in ("device", "runtime", "engines", "inputs", "weights", "references"):
                 exp_v = ep._get_digest_category(expected, cat)
                 got_v = ep._get_digest_category(observed_digests, cat)
                 if exp_v is not None and got_v != exp_v:
@@ -5886,9 +6064,10 @@ def cmd_r2_verification_step(req: Mapping[str, Any]) -> tuple[int, dict[str, Any
 
         elif step == "V6":
             drills = _run_v6_isolated_drills(step_dir, mode=mode, work_dir=work_dir)
-            not_rejected = [name for name in R2_FAILURE_DRILLS if not drills.get(name, {}).get("rejected")]
-            if not_rejected:
-                failures.append(f"E_V6_NOT_REJECTED:{not_rejected}")
+            try:
+                pbv.check_drills(drills, R2_FAILURE_DRILLS)
+            except ValueError as exc:
+                failures.append(str(exc))
             detail["drills"] = drills
             evidence_doc["drills"] = drills
 
@@ -5930,8 +6109,17 @@ def cmd_r2_verification_step(req: Mapping[str, Any]) -> tuple[int, dict[str, Any
             evidence_doc["jetson_manifest_sha256"] = ep.canonical_sha256(jetson_manifest)
             detail["jetson_file_count"] = len(jetson_manifest)
 
+        if plan_b and not failures and step in ("V1", "V2", "V3", "V6"):
+            try:
+                if deadline - time.monotonic() < 120:
+                    raise TimeoutError("insufficient cooldown budget")
+                evidence_doc["cooldown"] = pbm.cooldown(evidence_doc["idle_baseline"])
+            except Exception as exc:
+                failures.append(f"E_{step}_COOLDOWN: {exc}")
         if time.monotonic() >= deadline:
             failures.append(f"E_STEP_TIMEOUT: {step} exceeded {ep.VERIFICATION_STEP_MAX_S} s")
+        if plan_b:
+            evidence_doc.update(verdict="FAIL" if failures else "PASS", failures=list(failures))
         # Atomic write real non-stub raw evidence artifact
         ev_bytes = ep._pretty_bytes(evidence_doc)
         dev_ev_path = step_dir / f"{step}_evidence.json"
@@ -5958,17 +6146,28 @@ def cmd_r2_verification_step(req: Mapping[str, Any]) -> tuple[int, dict[str, Any
             }
         ]
 
-        if not fixture and step in ("V4", "V5"):
+        if not fixture and (step in ("V4", "V5") or (plan_b and step == "V3")):
             for rel, src in sorted(extra_raw.items()):
                 raw_bytes = src.read_bytes()
                 ep.atomic_write_bytes(v_root / ep._safe_member(rel), raw_bytes)
                 evidence_files.append({"relpath": rel, "size_bytes": len(raw_bytes),
                                        "sha256": ep.sha256_bytes(raw_bytes), "step": step, "raw_artifact": True})
-                evidence_payloads[rel] = raw_bytes.decode("utf-8")
+                if plan_b:
+                    step_outputs[rel] = ep.sha256_bytes(raw_bytes)
+                    device_evidence_files.append({**evidence_files[-1],
+                        "relpath": (v_root / rel).relative_to(work_dir).as_posix()})
+                if step == "V3":
+                    import base64
+                    evidence_payloads[rel] = {"encoding": "base64", "data": base64.b64encode(raw_bytes).decode("ascii")}
+                else:
+                    evidence_payloads[rel] = raw_bytes.decode("utf-8")
 
         status = "PASS" if not failures else "FAIL"
         # Wire success only means the reply was delivered. Preserve the step verdict separately.
         step_outputs[dev_ev_path.name] = ev_sha
+        if plan_b and time.monotonic() >= deadline and status == "PASS":
+            status = "FAIL"
+            failures.append(f"E_STEP_TIMEOUT: {step} sealing")
         step_record["verdict"] = status
         exit_code = 0
         return 0, {
@@ -6157,7 +6356,27 @@ def cmd_r2_pilot_collect(req: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
                         req = dict(req, engine_path=str(root / bindings["files"][backend]["relpath"]),
                                    engine_sha256=actual[backend])
 
-        task_dir.mkdir(parents=True, exist_ok=not p3)
+        if bm.selected(req) or plan_id == ep.PLAN_B_PILOT_ID:
+            plan = ep.validate_plan(req["plan"])
+            tasks = ep.expand_tasks(plan, mode, profile="pilot")
+            bm.require(req.get("physical_pilot") and plan_id == ep.PLAN_B_PILOT_ID == plan["plan_id"]
+                       and r2_id == plan["r2_id"] and mode == "15W" and task in tasks
+                       and work_dir == ep.JETSON_ROOT and not state_file.exists()
+                       and not task_dir.exists() and shutil.disk_usage(work_dir).free >= 8 * 2**30,
+                       "pilot identity, duplicate or space")
+            ep.check_plan_b_files(_require_valid_bundle_dir(req), plan["bundle_files"])
+            for previous in tasks[:tasks.index(task)]:
+                prev = task_dir.parent / previous["task_id"]
+                doc = json.loads((prev / "pilot_result.json").read_bytes())
+                prior = json.loads(_state_file(work_dir, prev).read_bytes())
+                bm.require(prior["run_id"] == pilot_id and prior["item_id"] == previous["task_id"]
+                           and prior["exit_code"] == prior["measurement_exit"] == 0 and prior["verdict"] == "PASS"
+                           and doc["pilot_id"] == pilot_id and doc["plan_id"] == plan_id
+                           and doc["status"] == "PASS" and doc["task_id"] == previous["task_id"],
+                           "missing or failed previous item")
+                for name in [*previous["expected_outputs"], "pilot_result.json", "pilot_task.done.json"]:
+                    bm.require(sha256_file(prev / name) == prior["outputs"][name], "previous file changed")
+        task_dir.mkdir(parents=True, exist_ok=not (p3 or bm.selected(req)))
         pilot_record = _task_record(req, "G-01", pilot_id)
         pilot_record.update(item_id=tid, plan_id=plan_id, mode=mode, r2_id=r2_id,
                             execution_env="simulation" if fixture else "pilot")
@@ -6236,6 +6455,105 @@ def cmd_r2_pilot_collect(req: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
             lock.release(exit_code=exit_code)
 
 
+def _current_supervisor():
+    pid = os.getppid()
+    return dict(pid=pid, start_identity=ep.DEFAULT_PROBE.start_identity(pid), boot_id=ep.DEFAULT_PROBE.boot_id())
+
+
+def _assignment_digest(req):
+    return ep.canonical_sha256({k: req[k] for k in (
+        "plan", "credential", "verification_id", "tasks", "freeze_manifest", "execution_env")})
+
+
+def _seal_exited_worker(req, work_dir, code, elapsed_s):
+    """Only the parent can observe the actual wait status and final stderr bytes."""
+    job = _result_dir(work_dir, "runs", req["job_id"])
+    path = _state_file(work_dir, job)
+    state = json.loads(path.read_bytes())
+    released = not _device_lock_path(work_dir).exists()
+    state.update(exited=True, lock_released=released, worker_exit=code, elapsed_s=elapsed_s)
+    if (state["state"] != "SEALING" or not released or state.get("measurement_exit") != code
+            or not state.get("outputs") or ep.assess_lock_holder(state) != "stale"):
+        state.update(state="INTERRUPTED", status="FAILED", verdict="FAIL", exit_code=code,
+                     finished_at=utc_now_iso(), error_code="E_RUN_UNSEALED")
+        ep.atomic_write_json(path, state)
+        return
+    results = job / "results.json"
+    manifest = job / "manifest.json"
+    bm.require(all(sha256_file(job/name) == state["outputs"][name] for name in ("results.json","manifest.json")),
+               "provisional measurement digest")
+    result = json.loads(results.read_bytes())
+    inventory = json.loads(manifest.read_bytes())
+    bm.require(result["measurement_exit"] == code and result["job_id"] == req["job_id"]
+               and result["sealed_sha256"] == inventory["sealed_sha256"] == ep.canonical_sha256(result["entries"]),
+               "measurement identity")
+    over = elapsed_s > req["remaining_budget_s"]
+    result.update(elapsed_s=elapsed_s, verification_id=req["verification_id"], budget_exceeded=over)
+    ep.atomic_write_json(results, result)
+    size = results.stat().st_size
+    inventory["files"]["results.json"].update(size=size, size_bytes=size, sha256=sha256_file(results))
+    inventory["sealed_utc"] = utc_now_iso()
+    ep.atomic_write_json(manifest, inventory)
+    state.update(state="FAILED" if code else "COMPLETED", finished_at=utc_now_iso(), budget_exceeded=over,
+                 outputs={n:sha256_file(job/n) for n in ("manifest.json","results.json","worker.log")})
+    if over:
+        state.update(verdict="FAIL", error_code="E_RUN_BUDGET")
+    ep.atomic_write_json(path, state)
+
+
+def _supervise_run(req, args):
+    work = _resolve_r2_work_dir(req)
+    job = _result_dir(work, "runs", req["job_id"])
+    bm.require(work == ep.JETSON_ROOT and bm.selected(req) and args.req_json == job/"job_spec.json"
+               and args.out_json == job/"worker_result.json", "detached assignment")
+    start = time.monotonic()
+    with (job/"worker.log").open("ab") as log:
+        log.write(f"{utc_now_iso()} {req['job_id']} started\n".encode())
+        log.flush()
+        child = subprocess.run([sys.executable, "-B", "-m", "scripts.remote_workflow.jetson_pack.benchmark.runner",
+                                "_r2-run-worker", "--req-json", str(args.req_json), "--out-json", str(args.out_json)],
+                               stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                               start_new_session=True, check=False)
+        log.write(f"{utc_now_iso()} {req['job_id']} returncode={child.returncode}\n".encode())
+    code = child.returncode if child.returncode >= 0 else 128-child.returncode
+    _seal_exited_worker(req, work, code, time.monotonic()-start)
+    return code
+
+
+def _check_b_segments(req, work, prior_segments, expected):
+    """Re-derive the prefix and the outstanding key order from the closed jobs."""
+    prior_segments = sorted(prior_segments, key=lambda s:s["job_id"])
+    prefix = []
+    for i, state in enumerate(prior_segments, 1):
+        job_id = f"{req['run_id']}-{req['mode']}-seg{i:03d}"
+        bm.require(state["job_id"] == job_id and state["request_sha256"] == _assignment_digest(req)
+                   and state["exited"] is True and state["lock_released"] is True
+                   and state["worker_exit"] == state["measurement_exit"] == ep.PAUSE_EXIT,
+                   "different segment identity")
+        job = _result_dir(work,"runs",job_id)
+        bm.require(sha256_file(job/"worker.log") == state["outputs"]["worker.log"], "original log")
+        results = json.loads((job/"results.json").read_bytes())
+        inventory = json.loads((job/"manifest.json").read_bytes())
+        bm.require(results["elapsed_s"] == state["elapsed_s"] and not results["budget_exceeded"]
+                   and results["measurement_exit"] == ep.PAUSE_EXIT and results["stop_reason"] == ep.PAUSE_REASON
+                   and len(results["entries"]) == state["completed_keys"]
+                   and ep.canonical_sha256(results["entries"]) == results["sealed_sha256"] == inventory["sealed_sha256"],
+                   "invalid pause")
+        for name, meta in inventory["files"].items():
+            path = job / ep._safe_member(name)
+            bm.require(path.resolve() == path and path.stat().st_size == meta["size"]
+                       and sha256_file(path) == meta["sha256"], "original raw digest")
+        for entry in results["entries"]:
+            bm.require(entry["valid"] is True and entry["status"] == "PASS"
+                       and ep.canonical_sha256(entry["result"]) == entry["result_sha256"], "invalid attempt")
+            prefix.append(entry["key"])
+    job = f"{req['run_id']}-{req['mode']}-seg{len(prior_segments)+1:03d}"
+    remaining = 4200 - math.fsum(s["elapsed_s"] for s in prior_segments)
+    bm.require(req["job_id"] == job and prefix + req["keys"] == expected
+               and req["remaining_budget_s"] == remaining and remaining >= len(req["keys"])*300,
+               "prefix, order or remaining budget")
+
+
 def cmd_r2_run_dispatch(req: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     """Idempotent detached formal run launcher holding ExclusiveLock on <work_dir>/.r2_device.lock."""
     return _dispatch_in_dir(req, _resolve_r2_work_dir(req))
@@ -6288,6 +6606,11 @@ def _dispatch_in_dir(req: Mapping[str, Any], work_dir: Path) -> tuple[int, dict[
         state_path = _state_file(work_dir, job_dir)
         if state_path.is_file():
             st = json.loads(state_path.read_text(encoding="utf-8"))
+            if st.get("branch") == bm.BRANCH or bm.selected(req):
+                spec = json.loads((job_dir / "job_spec.json").read_bytes())
+                if (not bm.selected(req) or st.get("request_sha256") != _assignment_digest(req)
+                        or any(spec[k] != req[k] for k in ("keys", "remaining_budget_s", "job_id", "run_id"))):
+                    return 3, {"accepted": False, "error_code": "E_RUN_BINDING", "error": "changed job request"}
             holder = {
                 "pid": st.get("pid"),
                 "start_identity": st.get("start_identity"),
@@ -6351,6 +6674,10 @@ def _dispatch_in_dir(req: Mapping[str, Any], work_dir: Path) -> tuple[int, dict[
                 if type(remaining) not in (int, float) or not 0 < remaining <= available:
                     raise ValueError("remaining budget exceeds board allowance or is exhausted")
                 expected = [list(k) for k in ep.order_keys(req["plan"], req["mode"])]
+                if bm.selected(req):
+                    _check_b_segments(req, work_dir, prior_segments, expected)
+                    if req.get("fixture_mode") or req.get("virtual_clock") or req.get("execution_env") != "formal":
+                        raise ValueError("nonformal collection")
             except (KeyError, TypeError, ValueError, OSError, ep.EdgePlanError) as exc:
                 return 3, {"accepted": False, "error_code": "E_RUN_BUDGET", "error": str(exc)}
             completed = sum(s["completed_keys"] for s in prior_segments)
@@ -6399,7 +6726,7 @@ def _dispatch_in_dir(req: Mapping[str, Any], work_dir: Path) -> tuple[int, dict[
                     "-B",
                     "-m",
                     "scripts.remote_workflow.jetson_pack.benchmark.runner",
-                    "_r2-run-worker",
+                    "_r2-run-supervisor" if bm.selected(req) else "_r2-run-worker",
                     "--req-json",
                     str(spec_path),
                     "--out-json",
@@ -6407,7 +6734,7 @@ def _dispatch_in_dir(req: Mapping[str, Any], work_dir: Path) -> tuple[int, dict[
                 ],
                 env=worker_env,
                 stdin=subprocess.DEVNULL,
-                stdout=worker_log,
+                stdout=subprocess.DEVNULL if bm.selected(req) else worker_log,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
                 close_fds=True,
@@ -6504,6 +6831,16 @@ def cmd_r2_run_status(req: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     alive = ep.assess_lock_holder(holder) == "live"
     cur_state = str(st.get("state") or "UNKNOWN")
     m_exit = st.get("measurement_exit")
+    if st.get("branch") == bm.BRANCH:
+        if cur_state == "SEALING" or (cur_state == "RUNNING" and not alive):
+            alive = ep.assess_lock_holder(st.get("supervisor")) == "live"
+            cur_state, m_exit = ("RUNNING" if alive else "INTERRUPTED"), None
+            st.update(status=cur_state, exit_code=None, finished_at=None, verdict=None)
+        elif cur_state in ("COMPLETED", "FAILED") and (
+                st.get("exited") is not True or st.get("lock_released") is not True
+                or lock_info["exists"] or type(m_exit) is not int or m_exit != st.get("worker_exit")
+                or ep.assess_lock_holder(holder) == "unverifiable"):
+            cur_state, m_exit = "UNKNOWN", None
 
     if alive and cur_state in ("COMPLETED", "FAILED", "INTERRUPTED"):
         # While the recorded process still exists, a terminal write is provisional.
@@ -6522,6 +6859,7 @@ def cmd_r2_run_status(req: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
             st["status"] = "INTERRUPTED"
 
     return 0, {
+        **{k: st[k] for k in ("exited","lock_released","worker_exit") if k in st},
         **{k: st.get(k) for k in ("task_id", "run_id", "r2_id", "plan_id", "mode", "verification_id",
                                   "host", "started_at", "finished_at", "status", "exit_code",
                                   "source_sha256", "outputs", "execution_env", "verdict", "elapsed_s")},
@@ -6597,6 +6935,15 @@ def cmd_r2_run_fetch(req: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
     scope = str(req.get("scope") or "results")
     job_id = req.get("job_id")
 
+    if job_id:
+        path = _state_file(work_dir, _result_dir(work_dir, "runs", str(job_id)))
+        if path.is_file() and json.loads(path.read_bytes()).get("branch") == bm.BRANCH:
+            _, status = cmd_r2_run_status(req)
+            if (status["state"] not in ("COMPLETED","FAILED") or status["alive"] or status["lock_live"]
+                    or any(not status[k] for k in ("manifest_present","results_present"))
+                    or any(sha256_file(_result_dir(work_dir,"runs",job_id)/name) != status["outputs"][name]
+                           for name in ("manifest.json","worker.log","results.json"))):
+                return 2, {"job_id":job_id, "error_code":"E_RUN_UNSEALED", "error":"job is not sealed"}
     if scope == "manifest":
         target_dir = _result_dir(work_dir, "runs", str(job_id)) if job_id else _result_dir(work_dir)
         manifest_path = target_dir / "manifest.json"
@@ -6819,6 +7166,7 @@ def build_parser() -> argparse.ArgumentParser:
         "_worker-r2-latency",
         "_worker-r2-power",
         "_worker-timing-resolution",
+        "_r2-run-supervisor",
         "_r2-run-worker",
     ):
         sp_w = sub.add_parser(wname)
@@ -6883,6 +7231,8 @@ def main(argv: list[str] | None = None) -> int:
         out = _worker_r2_power(req)
     elif args.cmd == "_worker-timing-resolution":
         out = _worker_timing_resolution(req)
+    elif args.cmd == "_r2-run-supervisor":
+        return _supervise_run(req, args)
     elif args.cmd == "_r2-run-worker":
         if argv is None and _on_jetson() and os.getsid(0) == os.getpid():
             # Only the detached board process accepts a cooperative stop. Install

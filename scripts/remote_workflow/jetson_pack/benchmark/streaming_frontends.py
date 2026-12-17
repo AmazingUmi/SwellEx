@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 import numpy as np
 from scipy.signal.windows import hann as scipy_hann
@@ -538,6 +538,7 @@ def verify_frontend_against_h5(
     h5_path: Path | str,
     *,
     num_windows: int = WINDOW_COUNT,
+    capture: Callable[[int, np.ndarray, np.ndarray], None] | None = None,
 ) -> dict[str, Any]:
     """Compare streaming frontend output across all 700 windows against offline HDF5."""
     import h5py
@@ -621,6 +622,8 @@ def verify_frontend_against_h5(
                     worst_diff = d
                     worst_idx = k
                 if frontend_kind == "q3_scm":
+                    if capture is not None:
+                        capture(k, out, ref)
                     diag = compare_ulp_cross_platform(out, ref)
                     max_ulp = max(max_ulp, int(diag["ulp_distribution"]["max_ulp"]))
                     max_ulp_away = max(max_ulp_away, int(diag["max_ulp_away_from_zero"]))
@@ -662,6 +665,7 @@ def verify_q3_functional_sequence(
     pressure_slice: np.ndarray,
     *,
     sequence: Sequence[int] = DEFAULT_Q3_FUNCTIONAL_SEQUENCE,
+    capture: Callable[[int, np.ndarray, np.ndarray], None] | None = None,
 ) -> dict[str, Any]:
     """Same-environment Q3 ring-buffer functional sequence check (jump, last 699, 699->0 wraparound).
 
@@ -691,6 +695,8 @@ def verify_q3_functional_sequence(
         s, e = slice_bounds_local("q3_scm", idx)
         out_inc = stream.process_buffer_window(pressure_slice, idx)
         out_cold = cold.cold_start_9s(pressure_slice[:, s:e], window_idx=idx)
+        if capture is not None:
+            capture(idx, out_inc, out_cold)
         ulp = _float32_ulp_distance(out_inc, out_cold)
         diff = float(np.max(np.abs(out_inc.astype(np.float64) - out_cold.astype(np.float64))))
         max_ulp = max(max_ulp, ulp)
@@ -737,6 +743,7 @@ def verify_q3_ring_vs_cold_1ulp(
     *,
     num_windows: int = 20,
     functional_sequence: Sequence[int] | None = None,
+    capture: Callable[[int, np.ndarray, np.ndarray], None] | None = None,
 ) -> dict[str, Any]:
     """Same-environment unit check: Q3 incremental ring buffer vs cold 17-snapshot <= 1 ULP."""
     if num_windows < 1:
@@ -749,6 +756,8 @@ def verify_q3_ring_vs_cold_1ulp(
         s, e = slice_bounds_local("q3_scm", k)
         out_inc = stream.process_buffer_window(pressure_slice, k)
         out_cold = cold.cold_start_9s(pressure_slice[:, s:e], window_idx=k)
+        if capture is not None:
+            capture(k, out_inc, out_cold)
         ulp = _float32_ulp_distance(out_inc, out_cold)
         diff = float(np.max(np.abs(out_inc.astype(np.float64) - out_cold.astype(np.float64))))
         max_ulp = max(max_ulp, ulp)
@@ -758,6 +767,8 @@ def verify_q3_ring_vs_cold_1ulp(
     sj, ej = slice_bounds_local("q3_scm", jump_idx)
     out_jump = stream.process_buffer_window(pressure_slice, jump_idx)
     out_jump_cold = cold.cold_start_9s(pressure_slice[:, sj:ej], window_idx=jump_idx)
+    if capture is not None:
+        capture(jump_idx, out_jump, out_jump_cold)
     jump_ulp = _float32_ulp_distance(out_jump, out_jump_cold)
     jump_diff = float(np.max(np.abs(out_jump.astype(np.float64) - out_jump_cold.astype(np.float64))))
     max_ulp = max(max_ulp, jump_ulp)

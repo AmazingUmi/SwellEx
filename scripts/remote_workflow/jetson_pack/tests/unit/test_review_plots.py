@@ -1,5 +1,6 @@
-"""Synthetic CSV contract tests. No model, plotting library, or network required."""
+"""Synthetic J-01 CSVs and J-02 exports in an isolated haiqin test root."""
 import csv
+from decimal import Decimal
 import json
 import tempfile
 import unittest
@@ -7,6 +8,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.remote_workflow.jetson_pack.analysis import review_plots as review
+
+
+# Transcribe J-01 independently so a dropped metric, path or unit fails the export test.
+TABLE = {"mae_m": ("m", 2), "size_mib": ("MiB", 4), "startup_mib": ("MiB", 2),
+         "steady_mib": ("MiB", 2), "mean_ms": ("ms", 3), "p99_ms": ("ms", 3),
+         "max_ms": ("ms", 3), "timeouts": ("count", 0), "cv_pct": ("%", 2), "power_w": ("W", 3)}
+EXPECTED = {"table": TABLE, "tradeoff": {m: TABLE[m] for m in ("mae_m", "mean_ms", "size_mib")},
+            "replay": {m: ("ms" if m.endswith("_ms") else "W", 3) for m in
+                       ("frontend_ms", "transfer_ms", "inference_ms", "residual_ms", "power_w", "idle_w")}}
 
 
 class ReviewContract(unittest.TestCase):
@@ -17,18 +27,20 @@ class ReviewContract(unittest.TestCase):
         self.script = self.hq / "project/scripts/remote_workflow/jetson_pack/analysis/review_plots.py"
         self.script.parent.mkdir(parents=True)
         self.script.write_bytes(Path(review.__file__).read_bytes())
-        for stub in (patch.object(review.ep, "HAIQIN_ROOT", self.hq),
+        self.root = self.hq / "tmp/test/input"
+        for stub in (patch.dict("os.environ", TMPDIR=str(self.root.parent)),
+                     patch.object(review.ep, "HAIQIN_ROOT", self.hq),
                      patch.object(review, "__file__", str(self.script)),
                      patch.object(Path, "cwd", return_value=self.hq / "project")):
             stub.start()
             self.addCleanup(stub.stop)
-        self.root = self.hq / "tmp/test/input"
         self.root.mkdir(parents=True)
         self.out = self.root.parent / "data"
         self.args = ["--input-dir", str(self.root), "--data-dir", str(self.out)]
         self.table, self.plots = [], []
-        for cid, backend, mode in review.TABLE_KEYS:
-            self.add("table", cid, backend, mode)
+        for cid in ("cpk_Q3_full", "cpk_Q3_sparse"):
+            for backend in ("cpu1", "trt_accel", "gpu_native"):
+                self.add("table", cid, backend, "15W")
         self.add("tradeoff", "cpk_Q3_sparse", "cpu1", "15W")
         self.add("tradeoff", "freq_Q3_full", "cpu1", "15W")
         for mode in ("10W", "15W"):
@@ -36,13 +48,15 @@ class ReviewContract(unittest.TestCase):
 
     def add(self, panel, cid, backend, mode):
         rows = self.table if panel == "table" else self.plots
-        spec = review.plots.PARETO_BY_CONFIG.get(cid, {})
-        for metric in review.PANELS[panel]:
+        proxy = cid == "freq_Q3_full"
+        for metric, (unit, _) in EXPECTED[panel].items():
+            missing = backend == "gpu_native" and metric in ("startup_mib", "steady_mib")
             rows.append(dict(panel=panel, config_id=cid, backend=backend, mode=mode, metric=metric,
-                             method=spec.get("method", "CPK-Net"), density=cid.split("_")[-1],
-                             unit=review.METRICS[metric][1], value="1", status="OK",
-                             proxy=str(int(spec.get("is_proxy", False))), sampled="0", cv_failed="0",
-                             batch="synthetic", precision_source="fixture", measurement="fixture",
+                             method="Freq. Conformer (LD)" if proxy else "CPK-Net", density=cid.split("_")[-1],
+                             unit=unit, value="" if missing else "1", status="MISSING" if missing else "OK",
+                             proxy=str(int(proxy)), sampled="0", cv_failed="0",
+                             batch="synthetic", precision_source="3-seed" if panel == "tradeoff" else "single",
+                             measurement=metric,
                              claim_id="C", source_key=f"{panel}-{len(rows)}"))
 
     def write(self, release="REVIEW"):
@@ -114,6 +128,12 @@ class ReviewContract(unittest.TestCase):
                     self.assertRaisesRegex(ValueError, "script"):
                 review.main(self.args)
             self.assertFalse(self.out.exists())
+        with patch.object(review, "__file__", str(self.root.parent / "other.py")), \
+                self.assertRaisesRegex(ValueError, "script"):
+            review.main(self.args)
+        with patch.dict("os.environ", TMPDIR=str(self.hq / "tmp/other")), \
+                self.assertRaisesRegex(ValueError, "TMPDIR"):
+            review.main(self.args)
         with patch.object(review, "__file__", str(self.root.parent / module)):
             review.main(self.args)
         self.assertTrue((self.out / "table.md").is_file())
@@ -129,6 +149,24 @@ class ReviewContract(unittest.TestCase):
         row = json.loads((self.hq / "records/J-02/v02/task.json").read_text())
         self.assertEqual((row["status"], row["exit_code"]), ("FAILED", 1))
         self.assertTrue(row["finished_at"] and (dest / "data/table.md").exists())
+
+    def test_bad_formal_input_records_failure_even_before_mkdir(self):
+        self.root = self.hq / "bundle/J-01/v02"
+        self.root.mkdir(parents=True)
+        self.write("HOLD")
+        dest = self.hq / "results/J-02/v02"
+        args = ["--input-dir", str(self.root), "--data-dir", str(dest / "data"),
+                "--figure-dir", str(dest / "figure"), "--allow-review-render"]
+        with self.assertRaisesRegex(ValueError, "REVIEW"):
+            review.main(args)
+        record = self.hq / "records/J-02/v02/task.json"
+        row = json.loads(record.read_bytes())
+        self.assertEqual((row["status"], row["exit_code"], row["outputs"]), ("FAILED", 1, {}))
+        self.write()
+        with self.assertRaises(FileExistsError):
+            review.main(args)
+        self.assertEqual(json.loads(record.read_bytes()), row)
+        self.assertFalse(dest.exists())
 
     def test_redirected_inputs_and_outputs(self):
         self.write()
@@ -169,6 +207,7 @@ class ReviewContract(unittest.TestCase):
             (self.table[2], dict(status="MISSING")), (self.table[8], dict(value="10")),
             (self.plots[0], dict(mode="10W")), (self.plots[1], dict(config_id="cpk_Q1_sparse")),
             (self.plots[3], dict(proxy="0")), (self.plots[-1], dict(metric="power_w")),
+            (self.table[22], dict(value="0")), (self.table[23], dict(status="OK", value="123")),
         ]:
             with self.subTest(change=mutation), patch.dict(row, mutation):
                 self.write()
@@ -199,7 +238,8 @@ class ReviewContract(unittest.TestCase):
         row = self.plots[0]
         original = next(r for r in self.table if r["config_id"] == row["config_id"]
                         and r["backend"] == row["backend"] and r["metric"] == row["metric"])
-        row.update(source_key=original["source_key"], claim_id="other", status="FAIL")
+        row.update(source_key=original["source_key"], precision_source=original["precision_source"],
+                   claim_id="other", status="FAIL")
         self.write()
         with self.assertRaisesRegex(ValueError, "conflicting value or status"):
             review.prepare(self.root)
@@ -230,3 +270,66 @@ class ReviewContract(unittest.TestCase):
         self.assertEqual([(c.args[0], c.args[2]) for c in render.call_args_list],
                          [("tradeoff", figures / "tradeoff.png"), ("replay", figures / "replay.png")])
         self.assertEqual(list(figures.iterdir()), [])
+
+    def test_six_paths_and_two_real_review_pngs(self):
+        from matplotlib.figure import Figure
+        from PIL import Image
+
+        figures = self.out.parent / "figure"
+        for i, row in enumerate(self.table + self.plots):
+            if row["status"] == "OK" and row["metric"] not in ("cv_pct", "timeouts"):
+                row["value"] = f"{i}.12499"
+            if row["metric"] == "residual_ms":
+                row["value"] = "-0.125"
+        self.plots[-1].update(status="MISSING", value="")
+        self.write()
+        rendered = {}
+        save = Figure.savefig
+
+        def capture(fig, stream, **kwargs):
+            rendered[Path(stream.name).stem] = fig
+            save(fig, stream, **kwargs)
+
+        with patch.object(Figure, "savefig", capture):
+            review.main(self.args + ["--figure-dir", str(figures), "--allow-review-render"])
+        self.assertEqual(sorted(p.name for p in figures.iterdir()), ["replay.png", "tradeoff.png"])
+        with (self.out / "figure-data.csv").open(encoding="utf-8") as stream:
+            exported = list(csv.DictReader(stream))
+        expected = {row["source_key"]: row for row in self.table + self.plots}
+        self.assertCountEqual([cell["source_key"] for cell in exported], list(expected))
+        for cell in exported:
+            row = expected[cell["source_key"]]
+            self.assertEqual({k: cell[k] for k in row}, row)
+            _, precision = EXPECTED[row["panel"]][row["metric"]]
+            display = f'{Decimal(row["value"]):.{precision}f}' if row["value"] else "缺测"
+            eligible = row["status"] == "OK" and row["proxy"] == "0"
+            self.assertEqual((cell["digits"], cell["display"], cell["eligible"]),
+                             (str(precision), display, str(int(eligible))))
+        lines = (self.out / "table.md").read_text(encoding="utf-8").splitlines()
+        rows = [[s.strip() for s in line.split("|")[1:-1]] for line in lines if line.startswith("|")][2:]
+        self.assertEqual(len(rows), 6)
+        for i, row in enumerate(rows):
+            group = self.table[i*10:(i+1)*10]
+            self.assertEqual(row[:2], [group[0]["density"], group[0]["backend"]])
+            self.assertEqual(row[3:], [f'{Decimal(r["value"]):.{TABLE[r["metric"]][1]}f}'
+                                       if r["value"] else "缺测" for r in group])
+        for panel in ("tradeoff", "replay"):
+            with Image.open(figures / f"{panel}.png") as png:
+                self.assertEqual(png.format, "PNG")
+                self.assertEqual(tuple(round(x) for x in png.info["dpi"]), (300, 300))
+                png.load()
+            fig = rendered[panel]
+            self.assertTrue(any("REVIEW RENDER" in t.get_text() and "NOT approved" in t.get_text()
+                                for t in fig.texts))
+            labels = [t.get_text() for t in fig.axes[0].get_yticklabels()]
+            self.assertEqual(len(labels), 2)
+            for metric, axis in zip(EXPECTED[panel], fig.axes, strict=True):
+                values = [r for r in self.plots if r["panel"] == panel and r["metric"] == metric and r["value"]]
+                self.assertEqual(len(axis.collections), len(values))
+                for point in axis.collections:
+                    (x, y), = point.get_offsets()
+                    label = labels[int(y)]
+                    source, = [r for r in values if r["method"] in label and r["mode"] in label]
+                    self.assertEqual(float(x), float(source["value"]))
+                    self.assertEqual("proxy" in label, source["proxy"] == "1")
+                    self.assertEqual(len(point.get_facecolors()) == 0, source["proxy"] == "1")

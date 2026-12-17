@@ -29,7 +29,7 @@ def task_folders(task, name):
     return records, results
 
 
-def recorded(directory, task, run, source, action, *, pass_lock=False):
+def recorded(directory, task, run, source, action, *, pass_lock=False, verify_completed=None):
     """Lock the existing directory, since each save replaces the task.json inode."""
     directory.mkdir(parents=True, exist_ok=True)
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
@@ -38,6 +38,19 @@ def recorded(directory, task, run, source, action, *, pass_lock=False):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError(f"task already running: {directory}") from exc
+        target = directory / "task.json"
+        if verify_completed is not None and target.exists():
+            # A local disconnect after a successful pull must not create a second
+            # receiver identity. Recheck all original bytes under the same lock.
+            if target.is_symlink():
+                raise ValueError(f"redirected task record: {target}")
+            prior = json.loads(target.read_bytes())
+            if prior["status"] == "SUCCESS":
+                if (prior["task_id"], prior["run_id"], prior["job_id"], prior["source_sha256"]) != (
+                        task, run, directory.name, source):
+                    raise ValueError(f"conflicting completed receipt: {target}")
+                verify_completed(prior)
+                return {"task_record": prior}, 0
         return _record_attempt(directory, task, run, source, (lambda: action(fd)) if pass_lock else action)
     finally:
         # rsync inherits the lock and may outlive this SSH session.
@@ -73,6 +86,8 @@ def _record_attempt(directory, task, run, source, action):
         if task == "I-01":
             # A successful copy does not change a failed measurement into a success.
             row.update(measurement_exit=result["measurement_exit"], completed_keys=result["completed_keys"])
+            if "verdict" in result:
+                row["verdict"] = result["verdict"]
         row.update(exit_code=code, status="SUCCESS" if code == 0 else "FAILED",
                    outputs={name: info["sha256"] for name, info in result["files"].items()})
     except BaseException as exc:

@@ -519,7 +519,7 @@ PLAN_SPEC = _v_obj(
             {"window_candidates": _v_list(_v_int(1), unique=True)}),
         "order": _v_obj(
             {"policy": _v_enum("r1_block_shuffle", "fixed"), "seed_base": _v_int(0),
-             "kind_order": _v_list(_v_enum(*KINDS), min_len=1, unique=True),
+             "kind_order": _v_list(_v_enum(*KINDS), unique=True),
              "backend_order": _v_obj({"latency": _V_STR_LIST, "power": _V_STR_LIST})},
             {"observer_ab_orders": _v_list(_v_enum("AB", "BA"))}),
         "sampling": _v_obj({"power_interval_ms": _V_SAMPLING, "replay_interval_ms": _V_SAMPLING,
@@ -549,6 +549,11 @@ PLAN_SPEC = _v_obj(
             ),
     },
     optional={
+        "branch": _v_enum("plan_b_v01"),
+        "source_pilot": _v_obj({"r2_id": _v_id, "source_plan_id": _v_sha, "source_pilot_id": _v_id,
+                                "source_materials_sha256": _v_sha, "parameters_sha256": _v_sha}),
+        "bundle_files": _v_map(_v_sha, min_len=1),
+        "power_exclusion": _v_str,
         "description": _v_str,
         "variants": _v_list(_v_id, min_len=1, unique=True),
         "selection": _v_obj({}, {"config_ids": _V_STR_LIST, "kinds": _v_list(_v_enum(*KINDS), unique=True),
@@ -698,11 +703,99 @@ def compute_plan_id(plan: Mapping[str, Any]) -> str:
     return canonical_sha256(body)
 
 
+PLAN_B = "plan_b_v01"
+PLAN_B_PILOT_ID = "6ab129f4d3a49889f76dcf9d96a03e2363e08510d82565e8a0fa22817634ea25"
+PLAN_B_ASSETS = ("cpk_Q3_full", "cpk_Q3_sparse")
+
+
+def check_plan_b_files(bundle: Path, expected: Mapping[str, str]) -> dict[str, str]:
+    """Hash the selected files at their declared physical locations, never aliases."""
+    root = bundle.absolute()
+    actual = {}
+    for rel, digest in expected.items():
+        path = root / _safe_member(rel)
+        if path.resolve(strict=True) != path or not path.is_file() or sha256_file(path) != digest:
+            raise ValueError(f"E_BUNDLE_DRIFT: {rel}")
+        actual[rel] = digest
+    return actual
+
+
+def plan_b_groups(plan: Mapping[str, Any]) -> dict[str, dict[str, str]]:
+    groups = {"inputs": {}, "weights": {}, "references": {}, "engines": {}}
+    for rel, digest in plan["bundle_files"].items():
+        group = ("inputs" if rel.startswith("supplementary/") or rel.endswith(".h5")
+                 else "weights" if rel.endswith(".pt")
+                 else "engines" if rel.endswith(".engine") else "references")
+        groups[group][rel] = digest
+    return groups
+
+
+def _validate_b(plan):
+    # v01 is one immutable instrument confirmation. Its identifier binds both
+    # engine paths, the prior batch, parameter bytes and every allowed task.
+    if plan["kind"] == "pilot":
+        if plan["plan_id"] != PLAN_B_PILOT_ID:
+            _fail("plan", "different plan B confirmation or bindings", "E_B_CONFIRMATION")
+        return
+    template = Path(__file__).parents[1] / "configs/pilot-plan-b-v01.json"
+    pilot = json.loads(template.read_bytes(), object_pairs_hook=_unique_object)
+    if pilot["plan_id"] != PLAN_B_PILOT_ID or compute_plan_id(pilot) != PLAN_B_PILOT_ID:
+        _fail("plan", "untrusted confirmation template")
+    variable = {"kind", "version", "plan_id", "budget", "rounds", "dependencies", "task_manifest",
+                "verification_paths", "description"}
+    if (canonical_bytes({k: v for k, v in plan.items() if k not in variable})
+            != canonical_bytes({k: v for k, v in pilot.items() if k not in variable})
+            or plan["version"] != "plan_b_v01-formal" or plan["rounds"] != [1, 2, 3]
+            or set(plan.get("verification_paths", {})) - {"fidelity_dir", "engines_dir"}):
+        _fail("plan", "changed scope, power exclusion, assets or sampling", "E_B_SCOPE")
+    budget = plan["budget"]
+    if budget != dict(pilot["budget"], per_item_max_s=300, total_max_s=4200,
+                      credential_ttl_s=budget["credential_ttl_s"]) or budget["credential_ttl_s"] < 4200:
+        _fail("plan.budget", "expected the F-02 acquisition budget", "E_PLAN_BUDGET")
+    deps = plan["dependencies"]
+    expected = [(a, b) for a in PLAN_B_ASSETS for b in ("cpu1", "gpu_native_fp32", "trt_accel")]
+    if len(deps) != len(expected):
+        _fail("plan.dependencies", "six fidelity bindings required", "E_B_DEPENDENCIES")
+    for dep, (asset, backend) in zip(deps, expected):
+        binding = dep.get("binding", {})
+        method = binding.get("method")
+        if (dep["dep_id"] != f"{asset}__{backend}" or not dep["required"]
+                or (binding.get("config_id"), binding.get("backend")) != (asset, backend)
+                or dep["allowed_methods"] != [method] or binding.get("threads") != 1
+                or (backend == "cpu1" and method != "execute_r2")
+                or (method == "recheck_r1" and not (binding.get("record_sha256") and binding.get("reason")))
+                or (backend == "trt_accel" and binding.get("build_meta_path") !=
+                    f"fidelity/trt_builds/{asset}__fp16_probe/build_meta.json")):
+            _fail("plan.dependencies", "wrong V4 method or path order", "E_B_DEPENDENCIES")
+    tasks, _ = _extract_raw_task_manifest(plan)
+    paths = [(r, a, b) for r in (1, 2, 3) for a in PLAN_B_ASSETS for b in ("cpu1", "trt_accel")]
+    if not tasks or len(tasks) != len(paths):
+        _fail("task_manifest", "twelve explicit keys required", "E_B_KEYS")
+    templates = pilot["task_manifest"]["tasks"][-4:]
+    for i, ((rnd, asset, backend), task) in enumerate(zip(paths, tasks)):
+        key = ["15W", rnd, "memory_startup", backend, asset]
+        dep_ids = [f"{asset}__{backend}"]
+        if backend == "trt_accel":
+            dep_ids.insert(0, f"{asset}__gpu_native_fp32")
+        wanted = dict(templates[i % 4], phase="run", profile="run", round=rnd, order=i+1,
+                      task_id=f"15W__run__plan_b_v01__{i+1:02d}", dependencies=dep_ids,
+                      config_id=asset, backend=backend, key=key, estimate_basis="formula_estimate")
+        if canonical_bytes(task) != canonical_bytes(wanted):
+            _fail("task_manifest", f"expected independent startup {key}", "E_B_KEYS")
+
+
 def validate_plan(plan: Any) -> dict[str, Any]:
     """Strictly validate a ``topic11-edge-plan-v2`` mapping and return it."""
     PLAN_SPEC(plan, "plan")
     if plan["plan_id"] != compute_plan_id(plan):
         raise PlanError("E_PLAN_ID", "plan_id does not equal the SHA-256 of the canonical plan content")
+    if plan.get("branch") == PLAN_B:
+        _validate_b(plan)
+    elif ({"bundle_files", "power_exclusion", "source_pilot"} & plan.keys()
+          or plan["r2_id"] == "topic11-plan-b-v01" or plan["version"].startswith(PLAN_B)
+          or not plan["order"]["kind_order"]
+          or any(PLAN_B in t["task_id"] for t in (_extract_raw_task_manifest(plan)[0] or []))):
+        _fail("plan.branch", "missing plan B identity or legacy kind order")
     ids = [asset["config_id"] for asset in plan["assets"]]
     if len(set(ids)) != len(ids):
         raise PlanError("E_PLAN_SCHEMA", "plan.assets: duplicate config_id")
@@ -764,6 +857,8 @@ def validate_plan(plan: Any) -> dict[str, Any]:
         raise PlanError("E_PLAN_SCHEMA", "plan.dependencies: duplicate dep_id")
     if plan["kind"] == "formal":
         for name, spec in plan["sampling"].items():
+            if plan.get("branch") == PLAN_B and name in ("power_interval_ms", "replay_interval_ms"):
+                continue  # _validate_b proved the entire ordered memory-only scope and exclusion.
             if spec["selected"] is None or spec["selected"] not in spec["candidates"]:
                 raise PlanError("E_PLAN_PARAMETER_UNDECIDED",
                                 f"formal plan needs sampling.{name}.selected chosen from its candidates")
@@ -828,6 +923,8 @@ def _asset_backends(rules: Mapping[str, Any], asset: Mapping[str, Any]) -> list[
 
 
 def _formal_task_keys(plan: Mapping[str, Any], mode: str) -> list[tuple[str, int, str, str, str]] | None:
+    if plan.get("branch") == PLAN_B:
+        validate_plan(plan)
     if plan["kind"] != "formal" or "task_manifest" not in plan:
         return None
     tasks = expand_tasks(plan, mode, profile="run")
@@ -1018,6 +1115,8 @@ def expand_tasks(
     """
     if mode not in plan["modes"]:
         raise PlanError("E_PLAN_MODE", f"mode {mode!r} is not part of plan modes {plan['modes']}")
+    if plan.get("branch") == PLAN_B:
+        validate_plan(plan)
     phase_set: set[str] | None = None
     if phases is not None:
         if isinstance(phases, str):
@@ -1190,7 +1289,16 @@ def compute_plan_budget(plan: Mapping[str, Any], *, mode: str | None = None) -> 
     worst_case_s = round(max(total_raw_max_s, with_safety_margin_s) + manual_mode_switch_wait_s, 6)
     top_cap_s = cap_s_by_mode[modes[0]] if len(modes) == 1 else float(plan["budget"]["total_max_s"])
     total_cap_s = None if top_cap_s is None else round(sum(cap_s_by_mode.values()), 6)
+    overhead = {}
+    if plan.get("branch") == PLAN_B:
+        pilot = plan["kind"] == "pilot"
+        overhead = {"coordination_max_s": 180 if pilot else 600,
+                    "typical_with_coordination_s": minimal_s + (60 if pilot else 180),
+                    "conservative_with_coordination_s": 1810 if pilot else 2460}
+        worst_case_s += overhead["coordination_max_s"]
+        by_mode["15W"].update(overhead, worst_case_s=worst_case_s, within_cap=worst_case_s <= top_cap_s)
     return {
+        **overhead,
         "plan_id": plan["plan_id"],
         "plan_kind": plan["kind"],
         "modes": modes,
@@ -1725,6 +1833,7 @@ DEFAULT_LAYER_SPECS: dict[str, list[tuple[str, bool]]] = {
         ("scripts/data_processing/*.py", True),
         (f"{PACK_DIR}/benchmark/__init__.py", True),
         (f"{PACK_DIR}/benchmark/export_wrappers.py", True),
+        (f"{PACK_DIR}/benchmark/plan_b_verification.py", True),
         (f"{PACK_DIR}/benchmark/streaming_frontends.py", True),
         (f"{PACK_DIR}/verification/precision_audit.py", True),
         (f"{PACK_DIR}/benchmark/deploy_loader.py", True),
@@ -1980,6 +2089,90 @@ def _file_records(files: Mapping[str, Path | str]) -> dict[str, dict[str, Any]]:
     return records
 
 
+def _check_b_preparation(root, plan, frozen):
+    """Re-open native validation outputs; summaries alone cannot attest a preparation."""
+    # Native reports include nested train/predict phases as well as the public
+    # validation phases. Pin this scope independently of the active model catalogue.
+    quick = {"snapshot_integrity", "environment", "python_quick", "data_numerical",
+             "source_unchanged_after_validation"}
+    smoke = quick | {"original_data_identity", "data_generation", "dataset_contract",
+                     "checkpoint_resume", "visualization"}
+    for method, prefix in (("RBD", ""), ("SCM", "scm_")):
+        smoke.update(f"{action}_{method}_{prefix}complex_cnn_range"
+                     for action in ("evaluate", "train", "predict"))
+        smoke.update({f"evaluate_{method}_{method.lower()}_grnn_range",
+                      f"grnn_{method}_build", f"grnn_{method}_predict"})
+    reuse = r"Reusing hash-verified datasets: RBD from [A-Za-z0-9_.+-]+, SCM from [A-Za-z0-9_.+-]+"
+
+    def native_hash(value):
+        return sha256_bytes(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode())
+
+    def require(ok, message):
+        if not ok:
+            raise FreezeError("E_FREEZE_PREPARATION", message)
+
+    root = Path(root).resolve()
+    gates = frozen["preparation_validations"]
+    require(len(gates) == 2 and {g["suite"] for g in gates} == {"quick", "smoke"}
+            and len({g["validation_id"] for g in gates}) == 2, "need distinct quick and smoke")
+    frozen_files = frozen["code_digest_layers"]["snapshot"]["files"]
+    require(frozen["plan_id"] == plan["plan_id"] and frozen["r2_id"] == plan["r2_id"]
+            and frozen["expected_keys"] == {"15W": {"count": 12, "sha256": keys_digest(order_keys(plan, "15W"))}},
+            "wrong frozen identity or ordered keys")
+    for name, files in plan_b_groups(plan).items():
+        require(frozen["input_signatures" if name == "inputs" else name] == files
+                and frozen["digests"][name] == canonical_sha256(files), f"wrong {name} bindings")
+    ref = frozen["plan_files"]["plan"]
+    rel = Path(ref["path"]).resolve().relative_to(root).as_posix()
+    require(frozen_files.get(rel) == ref["sha256"] == sha256_file(root / rel)
+            and load_plan(root / rel) == plan, "selected plan absent from preparation snapshot")
+    # Rebuild layer membership from the preparation inventory. Presentation files
+    # may have changed after preparation; the current executable code may not.
+    prepared = layer_digests(code_digest_layers(root, snapshot=frozen_files))
+    require(frozen["digests"]["code"] == prepared == layer_digests(frozen["code_digest_layers"])
+            and same_digest("code", prepared, layer_digests(code_digest_layers(root))), "code identity mismatch")
+    for gate in gates:
+        run, suite = gate["validation_id"], gate["suite"]
+        require(isinstance(run, str) and _ID_RE.fullmatch(run), "invalid validation ID")
+        folder = root / "output/data" / run
+        report, manifest = (folder / "report.json", folder / "manifest.json")
+        for path in (report, manifest):
+            require(path.is_file() and path.resolve() == path, f"missing or redirected {path}")
+        report, manifest = (json.loads(p.read_bytes(), object_pairs_hook=_unique_object) for p in (report, manifest))
+        for doc in (report, manifest):
+            require((doc["run_id"], doc["suite"], doc["pack"]) == (run, suite, "base_pack"),
+                    f"wrong native validation identity {run}")
+        checks = report["checks"]
+        phases = quick if suite == "quick" else smoke
+        require(report["status"] == gate["status"] == "PASS" and type(report["exit_code"]) is int
+                and report["exit_code"] == 0 and report["not_run"] == []
+                and report["purpose"] == "engineering_validation"
+                and len(checks) == len(phases) and {c["name"] for c in checks} == phases
+                and all((c["status"] == "SKIP" and re.fullmatch(reuse, c["detail"]))
+                        if c["name"] == "data_generation" else c["status"] == "PASS"
+                        for c in checks), f"incomplete or failing native report {run}")
+        records = manifest["files"]
+        source = native_hash(records)
+        # Same executable subset as the native study_code_sha256.
+        code = native_hash({"files": [r for r in records
+                            if (r["path"].startswith("scripts/") and r["path"].endswith(".py"))
+                            or r["path"] in {"uv.lock", "pyproject.toml", ".python-version"}]})
+        require(source == manifest["source_sha256"] == report["source_sha256"] == gate["source_sha256"]
+                == gates[0]["source_sha256"] and code == gate["code_sha256"]
+                and report["uv_lock_sha256"] == frozen_files["uv.lock"]
+                and len(records) == len(frozen_files)
+                and {r["path"]: r["sha256"] for r in records} == frozen_files,
+                f"wrong gate source, code or inputs {run}")
+
+
+def check_b_preparation(root, plan, frozen):
+    if plan.get("branch") == PLAN_B:
+        try:
+            _check_b_preparation(root, plan, frozen)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise FreezeError("E_FREEZE_PREPARATION", f"bad preparation evidence: {exc}") from exc
+
+
 def build_freeze_manifest(*, project_root: Path | str, plan: Mapping[str, Any],
                           plan_files: Mapping[str, Path | str], parameter_files: Mapping[str, Path | str],
                           input_signatures: Mapping[str, Any], weights: Mapping[str, Any],
@@ -2043,7 +2236,7 @@ def build_freeze_manifest(*, project_root: Path | str, plan: Mapping[str, Any],
         "inputs": dict(input_signatures),
     })
     engines_digest = canonical_sha256(dict(engines))
-    return {
+    frozen = {
         "schema": FREEZE_SCHEMA, "kind": "verification", "r2_id": plan["r2_id"], "plan_id": plan["plan_id"],
         "plan_kind": plan["kind"], "modes": list(plan["modes"]),
         "plan_files": plan_records, "parameter_files": parameter_records,
@@ -2067,6 +2260,8 @@ def build_freeze_manifest(*, project_root: Path | str, plan: Mapping[str, Any],
         "expected_keys": {m: {"count": len(expand_keys(dict(plan), m)), "sha256": keys_digest(expand_keys(dict(plan), m))}
                           for m in plan["modes"]},
     }
+    check_b_preparation(project_root, plan, frozen)
+    return frozen
 
 
 def freeze_for_mode(manifest: Mapping[str, Any], mode: str) -> dict[str, Any]:

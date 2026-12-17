@@ -27,6 +27,7 @@ from textwrap import indent
 from typing import Any, Callable, Mapping, Sequence
 
 from scripts.remote_workflow.jetson_pack.verification import artifacts as ea
+from scripts.remote_workflow.jetson_pack.verification import plan_b_audit
 from scripts.remote_workflow.jetson_pack.dispatch import plan as ep
 
 DEFAULT_HAIQIN_HOST = "haiqin"
@@ -107,6 +108,11 @@ if not isinstance(relpaths, list) or not relpaths:
 
 files = {}
 errors = []
+contract = json.loads(sys.argv[3]) if len(sys.argv) > 3 else {}
+binary = set()
+if contract.get("branch") == "plan_b_v01":
+    from scripts.remote_workflow.jetson_pack.verification import plan_b_audit
+    binary = plan_b_audit.BINARY
 for rel in sorted(set(str(r) for r in relpaths)):
     if not rel or rel.startswith("/") or "\\" in rel or any(p in ("", ".", "..") for p in rel.split("/")):
         errors.append(f"E_BAD_NAME: {rel}")
@@ -120,7 +126,7 @@ for rel in sorted(set(str(r) for r in relpaths)):
         errors.append(f"E_ESCAPE: {rel}")
         continue
     data = target.read_bytes()
-    fmt_errs = _check_ext(rel, data)
+    fmt_errs = [] if rel in binary else _check_ext(rel, data)
     if fmt_errs:
         errors.extend(fmt_errs)
         continue
@@ -161,6 +167,8 @@ def _recompute(ctx):
         require(identity(observations[key]) == identity(digest), f"digest {key}")
     probe = evidenced["V2"]["probe"]
     require(probe["mode"] == ctx["mode"] and probe["cuda_sm_count"] == 4 and probe["status"] == "PASS" and not probe["failures"], "probe")
+    if binary:
+        return plan_b_audit.audit_v7(root, ctx, evidenced, files)
     seq = evidenced["V3"]
     require(seq["sequence_validation"]["ok"] and 0 <= seq["max_ulp"] <= 1, "Q3 sequence")
     q3 = seq["q3_functional_sequence"]
@@ -253,7 +261,7 @@ def _recompute(ctx):
 recomputed = {}
 if len(sys.argv) > 3 and not errors:
     try:
-        recomputed = _recompute(json.loads(sys.argv[3]))
+        recomputed = _recompute(contract)
     except (ValueError, TypeError, KeyError, IndexError, OSError, ArithmeticError) as exc:
         errors.append(f"E_V7_RECOMPUTE: {exc}")
 
@@ -281,6 +289,21 @@ def _in_project(command: str) -> str:
 
 def _command(python: str, script: str, *args: str) -> str:
     return _in_project(shlex.join([python, "-B", "-c", script, *args, hashlib.sha256(script.encode()).hexdigest()]))
+
+
+def _frozen_command(script: str, *args: str) -> str:
+    """Bind the deployed audit code and uv environment to the local snapshot."""
+    base = ep.HAIQIN_ROOT.parent
+    uv = base / "runtime_profile/tools/uv-0.12.19/uv-x86_64-unknown-linux-gnu/uv"
+    root = Path(__file__).resolve().parents[4]
+    lock = ep.sha256_file(root / "uv.lock")
+    checks = ["uv.lock", "pyproject.toml", ep.ASSET_PLAN, ep.CONFIG_DIR + "/pilot-plan-b-v01.json",
+              ep.PACK_DIR + "/dispatch/plan.py", ep.PACK_DIR + "/verification/plan_b_audit.py"]
+    hashes = "".join(f"{ep.sha256_file(root / rel)}  {rel}\n" for rel in checks)
+    env = f"UV_PROJECT_ENVIRONMENT={base}/environments/{lock}/.venv"
+    command = shlex.join(["env", env, str(uv), "run", "--frozen", "--offline", "python", "-B",
+                          "-c", script, *args, hashlib.sha256(script.encode()).hexdigest()])
+    return _in_project(f"printf %s {shlex.quote(hashes)} | sha256sum -c --status && {command}")
 
 
 class HaiqinVerifierError(RuntimeError):
@@ -353,13 +376,22 @@ out, rc = recorded(directory, "H-01", vid, source, verify)
 print(json.dumps(out, sort_keys=True, ensure_ascii=False))
 sys.exit(rc)
 """)
-        remote_cmd = _command(self.base_python, script, self._v7_dir(verification_id),
-                              json.dumps(safe_rels, separators=(",", ":"), ensure_ascii=False),
-                              *([json.dumps(contract, separators=(",", ":"))] if contract else []))
+        args = [script, self._v7_dir(verification_id),
+                json.dumps(safe_rels, separators=(",", ":"), ensure_ascii=False)]
+        if contract:
+            args.append(json.dumps(contract, separators=(",", ":")))
+        if contract and contract.get("branch") == plan_b_audit.BRANCH:
+            remote_cmd = _frozen_command(*args)
+        else:
+            remote_cmd = _command(self.base_python, *args)
         return ["ssh", *SSH_OPTIONS, self.host, remote_cmd]
 
-    def receive_collection(self, state: Mapping[str, Any], seal: str) -> dict[str, Any]:
+    def receive_collection(self, state: Mapping[str, Any], seal: str, *,
+                           destination: Path | None = None) -> dict[str, Any]:
         """Ask haiqin to pull only the recorded Jetson job. No measurements here."""
+        if destination is not None:
+            from scripts.remote_workflow.jetson_pack.verification import collection
+            return collection.receive_segment(self, state, seal, destination)
         job = ep.validate_identifier(state.get("job_id"), "job_id")
         script = _program("""
 origin, source = sys.argv[1:]
