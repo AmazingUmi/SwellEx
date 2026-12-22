@@ -39,7 +39,7 @@ ACA-Net出处为EUSIPCO 2025；MTCL-Net出处为Remote Sensing 2026，不能标�
 
 ### 2.1 经典学习与物理方法原文逐项核对
 
-本小节记录修复前源码与本地存档原文（`doc/papers_reference/selected_papers/`，页码按 PDF 文件页计数）的逐项对照；代码行号对应审计开始时的实现，后续修复不覆盖历史运行。
+本小节记录修复前源码与存档原文（现由 Zotero 管理；页码按 PDF 文件页计数）的逐项对照；代码行号对应审计开始时的实现，后续修复不覆盖历史运行。
 
 1. **Niu 2017 分类 FNN**（*Source localization in an ocean waveguide using supervised machine learning*）：
 
@@ -80,13 +80,13 @@ ACA-Net出处为EUSIPCO 2025；MTCL-Net出处为Remote Sensing 2026，不能标�
 
 ### 2.2 神经方法原文与共享组件逐项核对
 
-本小节汇总三篇神经方法本地存档原文与修复前源码的对照，以及对专题 03 共享组件的影响范围。
+本小节汇总三篇神经方法存档原文与修复前源码的对照，以及对专题 03 共享组件的影响范围。
 
 | 原文 | 页码规则 | 可核实出处 |
 |---|---|---|
-| [Vo et al., Adaptive Control Attention Network for Underwater Acoustic Localization and Domain Adaptation](<../papers_reference/selected_papers/Adaptive control attention network for underwater acoustic localization and domain adaptation.pdf>) | PDF 第 1–5 页 = 印刷页 236–240 | EUSIPCO 2025（非 IEEE J. Ocean. Eng.） |
-| [Zhao et al., MTCL-Net: A Multi-Task Contrastive Learning Network for Underwater Acoustic Source Ranging](<../papers_reference/selected_papers/MTCL-Net A multi-task contrastive learning network for underwater acoustic source ranging.pdf>) | PDF 页码 = 论文页码，1–25 | Remote Sensing 2026, 18, 1343，DOI `10.3390/rs18091343`（非 JASA） |
-| [Ge et al., Label distribution-guided transfer learning for underwater source localization](<../papers_reference/selected_papers/Label distribution-guided transfer learning for underwater source localization.pdf>) | PDF 第 1 页为封面；第 2–11 页 = 正文 4140–4149 | JASA 2022, 151(6), 4140–4149，DOI `10.1121/10.0011741` |
+| [Vo et al., Adaptive Control Attention Network for Underwater Acoustic Localization and Domain Adaptation](zotero://select/library/items/2EB85ITG) | PDF 第 1–5 页 = 印刷页 236–240 | EUSIPCO 2025（非 IEEE J. Ocean. Eng.） |
+| [Zhao et al., MTCL-Net: A Multi-Task Contrastive Learning Network for Underwater Acoustic Source Ranging](zotero://select/library/items/3L83PWT3) | PDF 页码 = 论文页码，1–25 | Remote Sensing 2026, 18, 1343，DOI `10.3390/rs18091343`（非 JASA） |
+| [Ge et al., Label distribution-guided transfer learning for underwater source localization](zotero://select/library/items/DKJD5TP3) | PDF 第 1 页为封面；第 2–11 页 = 正文 4140–4149 | JASA 2022, 151(6), 4140–4149，DOI `10.1121/10.0011741` |
 
 1. **ACA-Net（Vo et al., 2025）**：
 

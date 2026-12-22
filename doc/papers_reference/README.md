@@ -4,21 +4,21 @@
 
 2026-11-09补充：本次仅修订本Markdown中的**项目实现对应与科学解释**，保留35条引文及下表论文自报数值，未修改 `papers.xlsx`。本说明独立于文献原始汇总；表中论文性能不代表本项目已复现。方法核对见[经典方法审计](../report/02-academic-baselines-comparison-report.md#21-经典学习与物理方法原文逐项核对)、[神经方法审计](../report/02-academic-baselines-comparison-report.md#22-神经方法原文与共享组件逐项核对)、[LFDMFP积分精度审计](../report/02-academic-baselines-comparison-report.md#56-lfdmfp全水柱开放gl8算子与收敛证书)，结果归属与运行状态见[专题02复核报告](../report/02-academic-baselines-comparison-report.md)和[专题03历史复核报告](../report/03-small-sample-architecture-report.md)。本文修订前的HEAD原文保存在[逐字节快照](../../archive/source/topic02-pre-audit/doc/papers_reference/README.md)。
 
-## 本地已收集原文
+## 已收集原文
 
-[`selected_papers/`](selected_papers/) 为本地论文资料目录，由 Git 忽略，PDF 不随仓库提交；克隆仓库后需自行补齐，以下链接在原文文件就位后可用。目前已收集 9 份 PDF，文献编号沿用下文。**已收集原文不代表已完成原论文方法的忠实复现。**
+论文 PDF 统一由 Zotero 管理，项目内不存放；下表链接打开对应的 Zotero 条目。目前已收集 9 篇，文献编号沿用下文。**已收集原文不代表已完成原论文方法的忠实复现。**
 
-| 文献编号 | 本地原文 | 对应方法或参照方向 |
+| 文献编号 | 原文（Zotero） | 对应方法或参照方向 |
 |---|---|---|
-| `[1]` | [Range-dependent matched-field inversion of SWellEX-96 data using the downhill simplex algorithm](<selected_papers/Range-dependent matched-field inversion of SWellEX-96 data using the downhill simplex algorithm.pdf>) | 距离相关匹配场反演（MFI） |
-| `[2]` | [Source localization in an ocean waveguide using supervised machine learning](<selected_papers/Source localization in an ocean waveguide using supervised machine learning.pdf>) | SCM监督学习；新 `NiuFNN` 核心参照，旧 `niu_Classifier` 为项目改写 |
-| `[4]` | [Underwater acoustic source localization using generalized regression neural network](<selected_papers/Underwater acoustic source localization using generalized regression neural network.pdf>) | `GRNN` |
-| `[7]` | [Deep-learning source localization using multi-frequency magnitude-only data](<selected_papers/Deep-learning source localization using multi-frequency magnitude-only data.pdf>) | 单水听器多频幅度谱、完整一维九网分类；新增S5宽带独立路线（`MAG/Niu2019`）已完成正式训练与36事件评估，通用二维ResNet18/50不是该复现 |
-| `[21]` | [Source range estimation using linear frequency-difference matched field processing in a shallow water waveguide](<selected_papers/Source range estimation using linear frequency-difference matched field processing in a shallow water waveguide.pdf>) | 线性频差匹配场（`LFDMFP`） |
-| `[25]` | [Adaptive control attention network for underwater acoustic localization and domain adaptation](<selected_papers/Adaptive control attention network for underwater acoustic localization and domain adaptation.pdf>) | ACA-Net；`ACA_Paper` 为紧凑适配，`ACA_Author` 为完整作者历史候选，旧 `aca_ResConformer` 为项目变体 |
-| `[29]` | [Multi-frequency sparse Bayesian learning for robust matched field processing](<selected_papers/Multi-frequency sparse Bayesian learning for robust matched field processing.pdf>) | 多频稀疏贝叶斯学习（SBL）匹配场 |
-| `[31]` | [Label distribution-guided transfer learning for underwater source localization](<selected_papers/Label distribution-guided transfer learning for underwater source localization.pdf>) | 标签分布引导迁移学习；`LD_Paper` 的旧从头训练消融与新增完整仿真→实测迁移分开记录，旧复残差LD仅借鉴标签分布 |
-| `[35]` | [MTCL-Net: A multi-task contrastive learning network for underwater acoustic source ranging](<selected_papers/MTCL-Net A multi-task contrastive learning network for underwater acoustic source ranging.pdf>) | MTCL-Net；`MTCL_Paper` 的旧单域消融与新增完整双域迁移分别记录，旧 `mtcl_Net` 为距离核KL变体 |
+| `[1]` | [Range-dependent matched-field inversion of SWellEX-96 data using the downhill simplex algorithm](zotero://select/library/items/AXV2JDPJ) | 距离相关匹配场反演（MFI） |
+| `[2]` | [Source localization in an ocean waveguide using supervised machine learning](zotero://select/library/items/8NBKKAEL) | SCM监督学习；新 `NiuFNN` 核心参照，旧 `niu_Classifier` 为项目改写 |
+| `[4]` | [Underwater acoustic source localization using generalized regression neural network](zotero://select/library/items/N2HL967P) | `GRNN` |
+| `[7]` | [Deep-learning source localization using multi-frequency magnitude-only data](zotero://select/library/items/SKYATIVA) | 单水听器多频幅度谱、完整一维九网分类；新增S5宽带独立路线（`MAG/Niu2019`）已完成正式训练与36事件评估，通用二维ResNet18/50不是该复现 |
+| `[21]` | [Source range estimation using linear frequency-difference matched field processing in a shallow water waveguide](zotero://select/library/items/E68UTKY8) | 线性频差匹配场（`LFDMFP`） |
+| `[25]` | [Adaptive control attention network for underwater acoustic localization and domain adaptation](zotero://select/library/items/2EB85ITG) | ACA-Net；`ACA_Paper` 为紧凑适配，`ACA_Author` 为完整作者历史候选，旧 `aca_ResConformer` 为项目变体 |
+| `[29]` | [Multi-frequency sparse Bayesian learning for robust matched field processing](zotero://select/library/items/928764HH) | 多频稀疏贝叶斯学习（SBL）匹配场 |
+| `[31]` | [Label distribution-guided transfer learning for underwater source localization](zotero://select/library/items/DKJD5TP3) | 标签分布引导迁移学习；`LD_Paper` 的旧从头训练消融与新增完整仿真→实测迁移分开记录，旧复残差LD仅借鉴标签分布 |
+| `[35]` | [MTCL-Net: A multi-task contrastive learning network for underwater acoustic source ranging](zotero://select/library/items/3L83PWT3) | MTCL-Net；`MTCL_Paper` 的旧单域消融与新增完整双域迁移分别记录，旧 `mtcl_Net` 为距离核KL变体 |
 
 ## 表格核查与勘误记录
 
@@ -42,7 +42,7 @@
    - `[2]`（Niu, Reeves, & Gerstoft, 2017）：海试数据为 **Noise09**（未使用 SWellEx-96），系水声 SCM 监督学习奠基文献。
    - `[7]`（Niu et al., 2019，原表备注待核实）：海试数据为**中国黄海单水听器实验**（未测试 SWellEx-96 实测航迹），系多频仅幅度 `ResNet50` 抗失配奠基文献。
    - `[21]`（Song et al., 2024，原表据检索页侧栏误注“关联 SWellEx-96 Event S5”）：核实全文两组海试数据集分别为**青岛崂山湾声传播实验**（平均相对误差 `2.2%`）与**中国南海声传播实验**（平均相对误差 `1.9%`），**均未使用 SWellEx-96 数据**；本仓库审计前同名 `LFDMFP` 是逐元素差频算法，不能作为该论文方法的S5迁移结果；同步声压公式路径及独立GL8求积v2另行实现，正式结果以专题02新运行记录为准。
-   - 增补文献 `[34]`（Yan et al., 2026）：使用 **BELLHOP 仿真预训练 + 24 元阵浅海弱声源海试**（非 SWellEx-96），作为宽带物理特征融合与频域自注意力结构的方法学参照。
+   - 增补文献 `[34]`（Yan et al., 2026）：使用 **BELLHOP 仿真训练 + 24 元垂直阵弱声源海试测试**（水深 1000 m，非 SWellEx-96），作为线谱增强与多径到达角特征 Transformer 测距的方法学参照。
 
 ---
 
@@ -107,7 +107,7 @@
 | `[8]` | Du et al. (2020) | 路线 B：无模型/波导干涉 | 单水听器**合成孔径波束形成**提取水平波数谱与径向速度，结合 CPA 运动几何模型反演距离（仅需水体声速） | Event S5 单水听器（75 min J-15 深源） | 以 75 min 轨迹跟踪图呈现（未列标量均值表），估计航迹与 CPA 时刻紧贴 GPS 真值 |
 | `[9]` | Zhu et al. (2021) | 路线 D：半监督/迁移/自适应 | 无标签卷积自编码器（CAE）提特征 + **PCA/PCR 主成分回归特征选择** + 少量有标签样本 MLP 回归 | Event S5 多接收深度水听器实测 | **训练耗时减少约 95%**，在极少标注样本下保持稳健测距精度 |
 | `[10]` | Meyer & Gemba (2021) | 路线 A：物理反演/MFP | **概率聚焦（Probabilistic Focalization）**：阵列 DOA 观测与射线模型多途预测做序贯贝叶斯概率数据关联 | Event S5 VLA 实测（对比 Bartlett MFP） | 本征声线模型（$K=4$）：**距离 RMSE 29.9 m、深度 RMSE 2.1 m**（$K=2$ 为 66.3 m）；等声速射线模型（$K=4$）：**距离 RMSE 100.3 m** |
-| `[11]` | Rakotonarivo & Kuperman (2012) | 路线 B：无模型/波导干涉 | 单传感器相邻时刻**声场模平方差分（Field Differencing）**直接反演 $\Delta r$ 与绝对距离，无需地声模型与航速先验 | Event S5 单传感器实测 | 高信噪比航段**距离估计标准差约 20 m**（CPA 径向速度过零区存在几何奇异退化） |
+| `[11]` | Rakotonarivo & Kuperman (2012) | 路线 B：无模型/波导干涉 | 单传感器相邻时刻**声场差分/互相关**提取径向速度，结合 CPA 几何或波导不变量估计距离，无需地声模型与航速先验 | SWellEx-96 Event S5 单传感器实测（49 Hz） | 径向速度法**距离估计标准差约 20 m**，相对 GPS **偏差在 10% 以内** |
 | `[12]` | Jin et al. (2022) | 路线 D：半监督/迁移/自适应 | **RA-CAE-SSL**：大量无标签数据预训练残差注意力卷积自编码器 + 少量有标签样本微调 MLP | Event S5 **21 元 VLA** 实测 | 同事件半监督设定下宣称**距离 MAE 0.03 km（30 m）、深度 MAE 0.14 m** |
 | `[13]` | Shi et al. (2022) | 路线 A：物理反演/MFP | 单水听器声场概率密度建模结合贝叶斯**分层网格直方图滤波（HGHF）**递推估计距离与深度后验分布 | SWellEx-96 **单水听器**实测（10 km 航程 / 200 m 水深） + 仿真 | **距离定位误差约 0.69 km（相对误差约 7%）**，**深度误差约 35 m（相对误差约 12%）** |
 | `[14]` | Jenkins et al. (2023) | 路线 A：物理反演/MFP | **高斯过程（GP）代理模型 + 贝叶斯优化（BO）**序贯采样匹配场模糊度表面，替代穷举网格正演 | SWellEx-96 拖曳声源实测 + 浅海蒙特卡洛仿真 | 以远少于网格搜索与准随机采样的声场正演次数收敛至全局最优距离-深度解 |
@@ -123,7 +123,7 @@
 | `[24]` | Zhang et al. (2025) | 路线 D：半监督/迁移/自适应 | **BFM-CNN**：稀疏贝叶斯学习（SBL）特征匹配前端 + 仿真预训练与少量实测微调的 CNN 深度迁移学习 | **四组 SWellEx-96 子数据集**验证 | 四组 SWellEx-96 数据集**距离定位 MAPE 达 1.8%–3.3%** |
 | `[25]` | Vo et al. (2025) | 路线 E：多源/融合深度学习 | **ACA-Net**：Log-Mel 语谱图 + **GCC-PHAT** 双分支输入，采用论文能量 **AGC** 公式、双分支ResNet与 **Conformer** | Event S5 & S59 多阵型（VLA/TLA/HLA）同域及跨域微调 | S5 VLA 同域 **MAE 45.2 m / RMSE ~73.9 m**（`PCL-5%` **99.20%**）；跨 CPA 零样本 **MAE 78 m**（15% 微调 **32 m**）；S5→S59 零样本 **441 m**（15% 微调 **70 m**） |
 | `[26]` | Kari et al. (2026) | 路线 D：半监督/迁移/自适应 | **JSEA-c**：复数/多通道声场网络（CNN-c）结合基于模型预测不确定度的**无标签测试时声源-环境联合自适应** | Event S5 **纯仿真训练 → 实测零标签自适应** | 零标签跨环境实测：**JSEA-c MAE 1.430 km**，优于未自适应 **CNN-c（1.746 km）** 与改进 **M-MFP（2.387 km）** |
-| `[27]` | Yang et al. (2025) | 路线 E：多源/融合深度学习 | **ADCRN**：端到端**深度复值残差网络（DCRN-CCL）**保留复声场相位耦合，结合**主动学习**筛选高价值未标注样本 | 多组 SWellEx-96 数据集实测 | 较实值网络**定位准确率提升约 12%**；仅需 **37.89% 标注样本**与 **69.87% 训练时间**即达全监督复值精度 |
+| `[27]` | Yang et al. (2025) | 路线 E：多源/融合深度学习 | **ADCRN**：端到端**深度复值残差网络（DCRN-CCL）**保留复声场相位耦合，结合**主动学习**筛选高价值未标注样本 | 仿真 + SWellEx-96 Event S5 水平阵实测 | 较实值网络**定位准确率提升约 12%**；以 **37.89% 标注样本**与 **69.87% 训练时间**接近全监督复值网络（S5 准确率 0.986 对 0.992，MAD 0.752 对 0.509） |
 | `[28]` | Wang et al. (2026) | 路线 A：物理反演/MFP | 多阵子带 SRP 峰值提取方位线（LOB）+ **循环霍夫变换（Cyclic Hough Transform）**逐源剥离消除交叉鬼影 | SWellEx-96 双海底水平阵（两条 HLA 的 7 元子阵） | 成功消除多声源纯方位交叉伪目标，双 HLA 实测多目标轨迹与 GPS 真值吻合 |
 
 ### 2.2 增补代表性文献对照（`[29]`–`[35]`）
@@ -135,7 +135,7 @@
 | `[31]` | Ge et al. (2022) | 路线 D | **LD-TL**：KRAKEN 预训练 1D-CNN + 高斯**标签分布向量**微调 | Event S5 少量实测样本（364 个）微调后：**MAPE 1.11%**，**RMSE 36 m（0.036 km）** |
 | `[32]` | Park (2025) | 路线 A/E | **Ocean PINN + MFP**：偏微分方程与实测声速剖面合成拷贝场（无需海底参数与距离标签） | Event S5 实测航程 **RMSE 79 m（0.079 km）** |
 | `[33]` | Yao et al. (2026) | 路线 C/E | 低频 **SCM** 实虚部 + **DCGAN** 生成增广 + **ResNet-UNet** | SWellEx-96 实测：窄带 **MAPE 4.38%**、宽带 **3.42%**（同表未增广 CNN/GRNN 基线为 18.03% / 14.38%） |
-| `[34]` | Yan et al. (2026) | 路线 E | 保相线谱增强（**LSE**）+ 波束物理特征 + **Transformer** | **BELLHOP 3 万组仿真 + 24 元阵浅海弱声源海试**（至 13 km，非 SWellEx-96）：**MAE 477.09 m / RMSE 809.93 m / MAPE 8.90%**（优于 CNN 基线 527.7 m / 9.68%） |
+| `[34]` | Yan et al. (2026) | 路线 E | 线谱增强（**LSE**）+ 波束形成提取多径到达角 + **Transformer** | **BELLHOP 3 万组仿真训练 + 24 元垂直阵弱声源海试测试**（水深 1000 m，至 13 km，非 SWellEx-96）：**MAE 477.09 m / RMSE 809.93 m / MAPE 8.90%**（优于 CNN 基线 527.73 m / 9.68%） |
 | `[35]` | Zhao et al. (2026) | 路线 D/E | **MTCL-Net**：完整归一化SCM、标准/扰动双域、距离/深度配对、ResNet18与Siamese margin多任务训练 | SWellEx-96 海试：**MAE 170 m（0.17 km）**，`PCL-10%` **90.36%** |
 
 ---
@@ -188,7 +188,7 @@ flowchart TD
   1. **真复数网络与多尺度空间互谱重排**：主动深度复值残差网络 **ADCRN**（`[27]`）报告复值网络相较所设实值对照准确率提高约12%。项目 [`ComplexFreqResNet`](../../scripts/network_training/neural/models/complex_freq_resnet.py) 与 `ResNet18/50` 的旧协议表现见专题报告；前端、容量和训练目标同时不同，不能把性能差异单独归因于复数算子。`[7]` 的幅度谱ResNet50采用单水听器及多环境仿真预训练，与项目双通道SCM回归适配不同；
   2. **能量-相位/混合特征解耦与自适应增益**：**ACA-Net**（`[25]`）将宽带能量（Log-Mel）与阵元间相位时延（GCC-PHAT）分流处理，采用论文能量 **AGC**、双分支及 **Conformer**，报告S5 VLA同域MAE `45.2 m`、跨CPA零样本MAE `78 m`；这些指标不属于旧 `aca_ResConformer` 的SCM能量/相位派生输入或可学习频率门控；**IRSNet**（`[22]`）则融合多时刻声压与特征向量混合特征（MTPEF）提升跨环境稳健性；
   3. **保留精细空间-频率分辨率与时序/多任务协同**：**ResNet-UNet**（`[33]`）使用跳跃连接保留多尺度特征；池化是否损失任务所需信息仍应通过实际表征及消融验证；子阵空域分离结合 **LSTM-RNN**（`[6]`）与多任务注意力 **MLF-TransCNN**（`[19]`）分别利用航迹时序约束与距离-深度联合监督抑制单帧跳变；
-  4. **物理机理内嵌与输出/对比正则**：**Ocean PINN**（`[32]`，无距离标签达 `79 m` RMSE）、保相线谱增强 **LSE + Transformer**（`[34]`）及位置对比学习 **MTCL-Net**（`[35]`，`170 m` MAE）。
+  4. **物理机理内嵌与输出/对比正则**：**Ocean PINN**（`[32]`，无距离标签达 `79 m` RMSE）、线谱增强 **LSE + Transformer**（`[34]`）及位置对比学习 **MTCL-Net**（`[35]`，`170 m` MAE）。
 
 ---
 
