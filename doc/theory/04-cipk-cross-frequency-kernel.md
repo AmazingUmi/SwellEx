@@ -1,10 +1,10 @@
-# 06. 机制 ② `CIPK`：跨频干涉乘积核（含评估期幂律对比度校准）
+# 04. 扩展机制 `CIPK`：跨频干涉乘积核
 
-> ### 论文写作速查卡（机制 ②）
+> ### 论文写作速查卡（扩展机制 `CIPK`）
 > - **规范中英术语**：**`CIPK`**（*Cross-Frequency Interference Product Kernel*，**跨频干涉乘积核**，内嵌评估期相干阻尼非线性幂律对比度校准）；隶属总体架构 **`CPK-Net`**（*Complex Prototype-Kernel Network*，复值原型核网络），以 **`CPK-Base`** 为退化锚点。
 > - **一句话核心机制**：在主干侧保留层归一化（LayerNorm）的同时，引入评估期**相干阻尼非线性幂律校准**以提供可调节相对对比度；在支路侧从**全频分辨率（下采样前）双流复特征**按频点索引步长 $\ell_f \in \{1, 2\}$ 提取 7 组跨频共轭统计，经单层无位置编码轻量化 Macaron Conformer 编码为单位跨频嵌入 $\mathbf{s} \in \mathbb{S}^{47}$，并在对数空间以**加权乘积核**与主干方向核协同融合。
 > - **参数增量与核心实证数值**：
->   - **参数增量**：`CIPK` 支路自身 **`+35,558`** 个可训练参数；启用机制 ③ `GHLD` 时伴随头输入由 64 维扩至 112 维联动增加 **`+3,168`** 参数（结构交叉项），整网剥离总差值 **`38,726`**（`SCM`: `168,084 - 129,358`；`RBD`: `167,844 - 129,118`）。
+>   - **参数增量**：`CIPK` 支路自身 **`+35,558`** 个可训练参数；启用扩展机制 `GHLD` 时伴随头输入由 64 维扩至 112 维联动增加 **`+3,168`** 参数（结构交叉项），整网剥离总差值 **`38,726`**（`SCM`: `168,084 - 129,358`；`RBD`: `167,844 - 129,118`）。
 >   - **四重白盒实证闭环（专题 06–09）**：
 >     1. **对称 LOO 消融**：`bs=64 @ 100%` 下 `SCM Q1–Q4` 净贡献 **`+10.27 ± 0.49 m`**（`Q4 +22.87 m`、`Q3 +15.70 m`）；`bs=16` 下收益集中于部分宽带多快拍组合（`Q4 @ 100% +13.83 m`、`Q4 @ 12.5% +8.80 m`、`Q3 @ 12.5% +6.69 m`），而 **`Q3 @ 100%, bs=16` 仅 `+0.42 ± 3.80 m`**。
 >     2. **平衡 `bs=16`（各层 $n=24$）纯跨频核独立读出与跨窗对照**：单靠纯跨频核读出 $\hat{r}_{\mathrm{cf,nw}}$ 在 `f64 s9 SCM` 上即达 **`59.27 ± 6.90 m`**（`Q4 @ 100%` **`52.93 m`**、`Q3 @ 12.5%` **`54.34 m`**），低于 `f64 s1`（`96.73–101.42 m`）、`f64 s9 RBD`（`114.68 m`）及 `f22`（`134.65–150.29 m`）；在已比对的 `s9 vs s1` 配置中，宽频段多快拍 `SCM` 的 MAE 降低（同航段两端匹配 $\Delta\rho_{\mathrm{sup}}=0$ 为 `-20.54` / `-51.52 m`，中间档 `50% / 25%` 宏平均 $\Delta\rho_{\mathrm{sup}}=-0.0828 / -0.0825$ 为 `-24.92` / `-44.72 m`），长窗 `RBD` 的 MAE 升高（`+27.71 ~ +45.78 m`），并伴随相干描述符变化；幂律指数 $g_{\mathrm{cal},i}$ 在象限与密度间变化（`1.16–1.29` 至 `1.06–1.14`），但缺少单独剥离幂律的对照实验。
@@ -76,7 +76,7 @@ $$
 
 ### 2.1 无参数三维相干描述符与层归一化近似抵消条件分析
 
-`CIPK` 直接复用由双流前端按阵元索引滞后对角平均流第 `0` 复通道——即未压缩线性空间滞后互谱 $L_{b,l,f}$——提取的无梯度三维相干描述符 $\mathbf{c}_{\mathrm{ind},i} = [c_{\mathrm{eng},i},\, c_{\mathrm{spat},i},\, c_{\mathrm{freq},i}]^\top \in \mathbb{R}^3$（标准三式定义、数值保护常数、高保护值边界及 $M=1$ / $F=1$ 退化详见 [分册 01 §2.5](01-base-dual-stream-stem.md)）。其中，有界宽带对数总功率 $c_{\mathrm{eng},i} \in (-1, 1)$、跨阵元空间滞后相对幅值比 $c_{\mathrm{spat},i} \in [0, 1]$ 与相邻频点共轭相位相干度 $c_{\mathrm{freq},i} \in [0, 1]$ 全程阻断梯度回传，在 `CIPK` 中分别作为评估期对比度校准阻尼因子 $\eta_i$（§2.2）与跨频乘积核门控 $\psi(\mathbf{c}_{\mathrm{ind},i})$（§2.5）的先验输入。
+`CIPK` 直接复用由双流前端按阵元索引滞后对角平均流第 `0` 复通道——即未压缩线性空间滞后互谱 $L_{b,l,f}$——提取的无梯度三维相干描述符 $\mathbf{c}_{\mathrm{ind},i} = [c_{\mathrm{eng},i},\, c_{\mathrm{spat},i},\, c_{\mathrm{freq},i}]^\top \in \mathbb{R}^3$（标准三式定义、数值保护常数、高保护值边界及 $M=1$ / $F=1$ 退化详见 [分册 07 §2.6](07-net-objective-and-switches.md)）。其中，有界宽带对数总功率 $c_{\mathrm{eng},i} \in (-1, 1)$、跨阵元空间滞后相对幅值比 $c_{\mathrm{spat},i} \in [0, 1]$ 与相邻频点共轭相位相干度 $c_{\mathrm{freq},i} \in [0, 1]$ 全程阻断梯度回传，在 `CIPK` 中分别作为评估期对比度校准阻尼因子 $\eta_i$（§2.2）与跨频乘积核门控 $\psi(\mathbf{c}_{\mathrm{ind},i})$（§2.5）的先验输入。
 
 ---
 
@@ -208,7 +208,7 @@ $$
 3. **组归一化替代批归一化的局域卷积模块**：采用“逐点一维卷积（$48 \to 48$）$\to$ 深度一维卷积（核宽 $k=5$，双侧零填充 $2$）$\to$ 组归一化 `GroupNorm(4, 48)` $\to$ `SiLU` 激活 $\to$ 逐点一维卷积（$48 \to 48$）”（三层合构深度可分离一维卷积块，核宽 $k=5$ 聚焦局域 5 个相邻频点索引的变化特征，去掉 $2\times$ GLU 门控），并**以逐样本 4 组组归一化替代一维批归一化**，降低小批与尾批统计漂移对跨频支路的影响；
 4. **注意力–均值 50%/50% 混合池化与单位球面投影**：通过单隐层（16 维 `tanh`）注意力权重 $\boldsymbol{\alpha} \in \Delta^{F-1}$ 构造 $\mathbf{h}_{\mathrm{cf}} = \frac{1}{2}\bigl(\sum_{f=1}^F \alpha_f \mathbf{H}_{4,f} + \frac{1}{F}\sum_{f=1}^F \mathbf{H}_{4,f}\bigr)$，经线性投影与 $\ell_2$ 归一化输出单位跨频干涉嵌入 $\mathbf{s}_i \in \mathbb{S}^{47}$。
 
-**参数量精确核算（默认 $C = 16$）**：序列投影 `5,472` + 半步 $\operatorname{FFN}_1$ `6,240` + 4 头自注意力 `9,312` + 深度可分离卷积模块 `5,040` + 半步 $\operatorname{FFN}_2$ 与末端层归一化 `6,336` + 注意力池化 `801` + 球面投影 `2,352` + 相干门控与对数核尺度 `4 + 1 = 5` = **`35,558`** 个可训练参数；当与机制 ③ `GHLD` 协同启用时，伴随分布读出头输入拼接 $[\tilde{\mathbf{h}}_i, \mathbf{s}_i] \in \mathbb{R}^{112}$（相对 64 维扩维 48 维），使 `GHLD` 首层层归一化与全连接联动多出 $96 + 3,072 = \mathbf{3,168}$ 参数，故完整网络剥离 `CIPK` 的总参数差值精确为 $35,558 + 3,168 = \mathbf{38,726}$。
+**参数量精确核算（默认 $C = 16$）**：序列投影 `5,472` + 半步 $\operatorname{FFN}_1$ `6,240` + 4 头自注意力 `9,312` + 深度可分离卷积模块 `5,040` + 半步 $\operatorname{FFN}_2$ 与末端层归一化 `6,336` + 注意力池化 `801` + 球面投影 `2,352` + 相干门控与对数核尺度 `4 + 1 = 5` = **`35,558`** 个可训练参数；当与扩展机制 `GHLD` 协同启用时，伴随分布读出头输入拼接 $[\tilde{\mathbf{h}}_i, \mathbf{s}_i] \in \mathbb{R}^{112}$（相对 64 维扩维 48 维），使 `GHLD` 首层层归一化与全连接联动多出 $96 + 3,072 = \mathbf{3,168}$ 参数，故完整网络剥离 `CIPK` 的总参数差值精确为 $35,558 + 3,168 = \mathbf{38,726}$。
 
 ### 2.5 对数空间加权乘积核形式、耦合边界与独立双锚点监督
 
@@ -218,7 +218,7 @@ $$
 \psi(\mathbf{c}_{\mathrm{ind},i}) = \sigma\!\left(\mathbf{w}_{\psi}^\top \mathbf{c}_{\mathrm{ind},i} + b_{\psi}\right) \in (0, 1)
 $$
 
-初始化 $\mathbf{w}_{\psi} = \mathbf{0}$、$b_{\psi} = -0.5$（初值 $\psi_0 = \sigma(-0.5) \approx 0.3775$）。在评估态全量已同步有效支持集 $j \in \mathcal{M}_{\mathrm{val}}$ 上（训练态则作用于 [分册 04 §2.2](04-base-prototype-memory-rnc.md) 定义的混合支持集 $S_{\mathrm{batch}} \Vert S_{\mathrm{mem}}$，并在存在异 ID 候选时施加留一法自匹配屏蔽），查询 $i$ 与支持原型 $j$ 的融合对数核得分为：
+初始化 $\mathbf{w}_{\psi} = \mathbf{0}$、$b_{\psi} = -0.5$（初值 $\psi_0 = \sigma(-0.5) \approx 0.3775$）。在评估态全量已同步有效支持集 $j \in \mathcal{M}_{\mathrm{val}}$ 上（训练态则作用于 [分册 02 §3](02-base-training.md) 定义的混合支持集 $S_{\mathrm{batch}} \Vert S_{\mathrm{mem}}$，并在存在异 ID 候选时施加留一法自匹配屏蔽），查询 $i$ 与支持原型 $j$ 的融合对数核得分为：
 
 $$
 \ell_{ij} = \gamma_{\mathrm{dir}}\langle\mathbf{z}_i, \mathbf{z}_j^{\mathrm{sup}}\rangle - \mathbf{1}_{\mathrm{URK}}\,\gamma_{\mathrm{rad}}(\mathbf{c}_{\mathrm{ind},i})\,\min\!\left((e_i - e_j^{\mathrm{sup}})^2,\; 4.0\right) + \mathbf{1}_{\mathrm{CIPK}}\,\psi(\mathbf{c}_{\mathrm{ind},i})\,\gamma_{\mathrm{cf}}\langle\mathbf{s}_i, \mathbf{s}_j^{\mathrm{sup}}\rangle
@@ -230,7 +230,7 @@ $$
 K_{\mathrm{dir}}(i,j) = \exp\!\left(\gamma_{\mathrm{dir}}\langle\mathbf{z}_i, \mathbf{z}_j^{\mathrm{sup}}\rangle\right), \quad K_{\mathrm{rad}}(i,j) = \exp\!\left(-\gamma_{\mathrm{rad}}(\mathbf{c}_{\mathrm{ind},i})\min((e_i - e_j^{\mathrm{sup}})^2, 4)\right), \quad K_{\mathrm{cf}}(i,j) = \exp\!\left(\gamma_{\mathrm{cf}}\langle\mathbf{s}_i, \mathbf{s}_j^{\mathrm{sup}}\rangle\right)
 $$
 
-经留一法自匹配屏蔽（评估态作用于全部已同步有效支持槽且 $\mathcal{I}_i = \emptyset$；训练态作用于 [分册 04 §2.2](04-base-prototype-memory-rnc.md) 定义的混合支持集，且仅在存在异 ID 候选时屏蔽自身槽位 $\mathcal{I}_i$）与 softmax 归一化，最终核注意力权重写成加权乘积核形式：
+经留一法自匹配屏蔽（评估态作用于全部已同步有效支持槽且 $\mathcal{I}_i = \emptyset$；训练态作用于 [分册 02 §3](02-base-training.md) 定义的混合支持集，且仅在存在异 ID 候选时屏蔽自身槽位 $\mathcal{I}_i$）与 softmax 归一化，最终核注意力权重写成加权乘积核形式：
 
 $$
 w_{ij} = \frac{\exp(\ell_{ij})}{\sum_{m \notin \mathcal{I}_i}\exp(\ell_{im})} = \frac{K_{\mathrm{dir}}(i,j)\,K_{\mathrm{rad}}(i,j)^{\mathbf{1}_{\mathrm{URK}}}\,K_{\mathrm{cf}}(i,j)^{\mathbf{1}_{\mathrm{CIPK}}\,\psi(\mathbf{c}_{\mathrm{ind},i})}}{\sum_{m \notin \mathcal{I}_i} K_{\mathrm{dir}}(i,m)\,K_{\mathrm{rad}}(i,m)^{\mathbf{1}_{\mathrm{URK}}}\,K_{\mathrm{cf}}(i,m)^{\mathbf{1}_{\mathrm{CIPK}}\,\psi(\mathbf{c}_{\mathrm{ind},i})}}
@@ -239,7 +239,7 @@ $$
 **乘积核的作用机理与必须严守的耦合边界**：
 1. **加性对数得分的可补偿性（非严格逻辑与）**：在对数空间将三项得分相加虽避免了特征空间加法融合直接旋转主干嵌入 $\mathbf{z}_i$ 的问题，但**加性对数得分（乘积因子）之间可以相互补偿**——获得较高最终支持权重 $w_{ij}$ 并不严格要求三个因子同时处于高位（某一因子的强高分可抵消另一因子的中等得分）。
 2. **共享首阶段编码器与开关联动（非梯度正交或严格解耦）**：主干方向支路与跨频支路**共享双流复残差干流的首阶段编码器**（两者均基于 $\mathbf{Z}^{(1)}$ 向下游演化），因此全部损失项的反向梯度都会共同更新共享编码器参数，二者**并非梯度正交或严格解耦**。此外，虽然 `URK`、`CIPK`、`GHLD`、`SC-BRN` 四项机制均可独立开关，但它们之间存在明确的结构与训练交互（例如同时启用 `CIPK` 与 `GHLD` 时产生的 `+3,168` 参数结构交叉项）。
-3. **门控 $\psi \to 0$ 的实际作用范围与无强制归零约束**：当 $\psi(\mathbf{c}_{\mathrm{ind},i}) \to 0$ 时，**仅弱化融合核中的跨频对数得分项**（使 $K_{\mathrm{cf}}^{\psi} \to 1$），而**评估期幂律对比度校准与机制 ③ `GHLD` 的跨频特征拼接输入 $[\tilde{\mathbf{h}}_i, \mathbf{s}_i]$ 依然保持激活**；同时，可学习门控 $\psi(\mathbf{c}_{\mathrm{ind},i}) = \sigma(\mathbf{w}_{\psi}^\top \mathbf{c}_{\mathrm{ind},i} + b_{\psi})$ 在结构上没有任何强制其在低相干输入下趋近于 $0$ 的约束（§3.2 探针亦显示跨 `f64`/`f22` 全部层级的实测 $\psi$ 均稳定在 `0.382–0.389`）。
+3. **门控 $\psi \to 0$ 的实际作用范围与无强制归零约束**：当 $\psi(\mathbf{c}_{\mathrm{ind},i}) \to 0$ 时，**仅弱化融合核中的跨频对数得分项**（使 $K_{\mathrm{cf}}^{\psi} \to 1$），而**评估期幂律对比度校准与扩展机制 `GHLD` 的跨频特征拼接输入 $[\tilde{\mathbf{h}}_i, \mathbf{s}_i]$ 依然保持激活**；同时，可学习门控 $\psi(\mathbf{c}_{\mathrm{ind},i}) = \sigma(\mathbf{w}_{\psi}^\top \mathbf{c}_{\mathrm{ind},i} + b_{\psi})$ 在结构上没有任何强制其在低相干输入下趋近于 $0$ 的约束（§3.2 探针亦显示跨 `f64`/`f22` 全部层级的实测 $\psi$ 均稳定在 `0.382–0.389`）。
 4. **独立跨频锚点与排序监督**：为促使跨频嵌入 $\mathbf{s}_i$ 自身具备独立测距分辨力，`CIPK` 单独计算纯跨频核 Nadaraya–Watson 读出：
 
    $$
@@ -318,7 +318,7 @@ $$
 
 ## 4. 与既有文献的本质差异对照与规范参考文献
 
-| 对比维度 | Conformer 原论文（Gulati et al., 2020） | 水声条纹与自适应控制（Jang & Meyer, 2023; Vo et al., 2025; Yan et al., 2026） | 本文机制 ② **`CIPK`** |
+| 对比维度 | Conformer 原论文（Gulati et al., 2020） | 水声条纹与自适应控制（Jang & Meyer, 2023; Vo et al., 2025; Yan et al., 2026） | 本文扩展机制 **`CIPK`** |
 | :--- | :--- | :--- | :--- |
 | **前端输入与分辨率** | 梅尔声谱经 $4\times$ 卷积子采样（10 ms $\to$ 40 ms）后送入编码器 | Jang & Meyer 基于单水听器声强谱图讨论条纹与波导不变量（亦讨论线谱声源）；Vo et al. 采用 Log-Mel/GCC-PHAT 与输入 AGC；Yan et al. 融合线谱增强与 Transformer | 从**全频分辨率（下采样前）双流复特征 $\mathbf{Z}^{(1)} \in \mathbb{C}^{16 \times M \times F}$** 按频点索引步长 $\ell_f \in \{1, 2\}$ 提取 7 组 112 维跨频共轭统计（以波导干涉为设计动机，不直接估计 $\beta$ 或物理条纹斜率） |
 | **归一化、卷积与位置编码** | 16–17 层、$4\times$ FFN、Transformer-XL 相对位置编码、卷积核 $k=32$ + GLU + **BatchNorm** | 标准批归一化或层归一化，未针对小批统计漂移做专门防护 | **单层轻量化无位置编码** Macaron Conformer（$4/3\times$ 无偏置 FFN、$k=5$、**`GroupNorm(4, 48)` 替代 BatchNorm**），降低小批统计漂移与频点索引过拟合风险 |
@@ -327,13 +327,13 @@ $$
 
 ### 规范参考文献
 
-1. **Gulati, A., Qin, J., Chiu, C.-C., Parmar, N., Zhang, Y., Yu, J., Han, W., Wang, S., Zhang, Z., Wu, Y., & Pang, R. (2020).** Conformer: Convolution-augmented transformer for speech recognition. *Proc. Interspeech 2020*, `arXiv:2005.08100v1`. 本地 PDF：[Conformer Convolution-augmented Transformer for Speech Recognition.pdf](../papers_reference/architecture_papers/Conformer%20Convolution-augmented%20Transformer%20for%20Speech%20Recognition.pdf)（重点核对 Section 2, Fig. 1–4, Eq. (1), pp. 1–3；Table 1, p. 3；Ablation Sec. 3.4 & Tables 3–7, pp. 3–4）.
-2. **Jang, J., & Meyer, F. (2023).** Navigation in shallow water using passive acoustic ranging. *Proc. 26th International Conference on Information Fusion (FUSION 2023)*, pp. 1–8, `arXiv:2306.06426v1`. 本地 PDF：[Navigation in shallow water using passive acoustic ranging.pdf](../papers_reference/architecture_papers/Navigation%20in%20shallow%20water%20using%20passive%20acoustic%20ranging.pdf)（重点核对 Section II.A, Eq. (1)–(2), pp. 2–3；Section II.B 单水听器声强谱图中的波导不变量、跨频强度互相关及线谱声源讨论, Fig. 2, Eq. (4), (6)–(9), pp. 3–4；Section IV.B, Fig. 6, pp. 6–7）.
-3. **Vo, Q. T., Woods, J., Chowdhury, P., & Han, D. K. (2025).** Adaptive control attention network for underwater acoustic localization and domain adaptation. *Proc. 33rd European Signal Processing Conference (EUSIPCO 2025)*, pp. 236–240, `arXiv:2506.17409`. 本地 PDF：[Adaptive control attention network for underwater acoustic localization and domain adaptation.pdf](../papers_reference/architecture_papers/Adaptive%20control%20attention%20network%20for%20underwater%20acoustic%20localization%20and%20domain%20adaptation.pdf)（重点核对 Section II.A–B 自适应增益控制, Fig. 1, Eq. (1)–(2), pp. 237–238；Section V.B 多普勒频移分析, Eq. (8), p. 239；Table I, p. 238）.
-4. **Zha, K., Cao, P., Son, J., Yang, Y., & Katabi, D. (2023).** Rank-N-Contrast: Learning continuous representations for regression. *Advances in Neural Information Processing Systems (NeurIPS 2023)*, `arXiv:2210.01189v2`. 本地 PDF：[Rank-N-Contrast Learning Continuous Representations for Regression.pdf](../papers_reference/architecture_papers/Rank-N-Contrast%20Learning%20Continuous%20Representations%20for%20Regression.pdf)（重点核对 Section 3, Eq. (1)–(3), pp. 3–4；Section 4, Theorems 1–3, pp. 4–5）.
-5. **Rakotonarivo, S. T., & Kuperman, W. A. (2012).** Model-independent range localization of a moving source in shallow water. *J. Acoust. Soc. Am.*, 132(4), 2218–2223.（未附本地 PDF，其无模型声场差分原理经 Jang & Meyer, 2023 Sec. II.A 综述核验）.
-6. **Yan, Z., Zhang, X., Luo, Z., Shen, T., Li, X., Tang, J., & Li, Z. (2026).** Fusing line spectrum enhancement, physics-informed features, and data-driven models: Underwater weak acoustic source ranging using deep learning. *J. Acoust. Soc. Am.*, 160(2), 1314–1327. DOI: `10.1121/10.0044574`（未附本地 PDF）.
+1. **Gulati, A., Qin, J., Chiu, C.-C., Parmar, N., Zhang, Y., Yu, J., Han, W., Wang, S., Zhang, Z., Wu, Y., & Pang, R. (2020).** Conformer: Convolution-augmented transformer for speech recognition. *Proc. Interspeech 2020*, `arXiv:2005.08100v1`. Zotero：[Conformer Convolution-augmented Transformer for Speech Recognition](zotero://select/library/items/QTSQJCGM)（重点核对 Section 2, Fig. 1–4, Eq. (1), pp. 1–3；Table 1, p. 3；Ablation Sec. 3.4 & Tables 3–7, pp. 3–4）.
+2. **Jang, J., & Meyer, F. (2023).** Navigation in shallow water using passive acoustic ranging. *Proc. 26th International Conference on Information Fusion (FUSION 2023)*, pp. 1–8, `arXiv:2306.06426v1`. Zotero：[Navigation in shallow water using passive acoustic ranging](zotero://select/library/items/NNK4ISH8)（重点核对 Section II.A, Eq. (1)–(2), pp. 2–3；Section II.B 单水听器声强谱图中的波导不变量、跨频强度互相关及线谱声源讨论, Fig. 2, Eq. (4), (6)–(9), pp. 3–4；Section IV.B, Fig. 6, pp. 6–7）.
+3. **Vo, Q. T., Woods, J., Chowdhury, P., & Han, D. K. (2025).** Adaptive control attention network for underwater acoustic localization and domain adaptation. *Proc. 33rd European Signal Processing Conference (EUSIPCO 2025)*, pp. 236–240, `arXiv:2506.17409`. Zotero：[Adaptive control attention network for underwater acoustic localization and domain adaptation](zotero://select/library/items/2EB85ITG)（重点核对 Section II.A–B 自适应增益控制, Fig. 1, Eq. (1)–(2), pp. 237–238；Section V.B 多普勒频移分析, Eq. (8), p. 239；Table I, p. 238）.
+4. **Zha, K., Cao, P., Son, J., Yang, Y., & Katabi, D. (2023).** Rank-N-Contrast: Learning continuous representations for regression. *Advances in Neural Information Processing Systems (NeurIPS 2023)*, `arXiv:2210.01189v2`. Zotero：[Rank-N-Contrast Learning Continuous Representations for Regression](zotero://select/library/items/KKRI5W8Y)（重点核对 Section 3, Eq. (1)–(3), pp. 3–4；Section 4, Theorems 1–3, pp. 4–5）.
+5. **Rakotonarivo, S. T., & Kuperman, W. A. (2012).** Model-independent range localization of a moving source in shallow water. *J. Acoust. Soc. Am.*, 132(4), 2218–2223.（Sec. II.A 给出无模型声场差分原理）.
+6. **Yan, Z., Zhang, X., Luo, Z., Shen, T., Li, X., Tang, J., & Li, Z. (2026).** Fusing line spectrum enhancement, physics-informed features, and data-driven models: Underwater weak acoustic source ranging using deep learning. *J. Acoust. Soc. Am.*, 160(2), 1314–1327. DOI: `10.1121/10.0044574`.
 
 ---
 
-实现源码、变量名与审计账本映射见 [工程实现与审计溯源总表](traceability.md)。
+实现源码、变量名与审计账本映射见 [源码与数据溯源表](traceability.md)。

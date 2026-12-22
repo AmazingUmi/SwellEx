@@ -1,4 +1,4 @@
-# 08. 机制 ④ `SC-BRN`：实虚解耦批重归一化
+# 06. 扩展机制 `SC-BRN`：实虚解耦批重归一化
 
 > **论文写作速查卡（期刊 / 学位论文双通用）**
 > - **中英规范术语**：实虚解耦批重归一化（*Split-Complex Batch Renormalization*, **`SC-BRN`**）；通道解耦实/虚边际批重归一化（*channel-decoupled real/imaginary marginal batch renormalization*）；干净前向统计隔离（*clean-pass running-statistics isolation*）；近似零空间投影梯度结构（*approximate null-space projected gradient structure*）。
@@ -58,7 +58,7 @@ flowchart TD
 
 ### 1.2 无增广干净原型前向的统计量隔离需求
 
-当 `CPK-Net` 同时启用机制 ① `URK` 时，每个训练步需对双流复残差骨干执行两次前向传播：首次对未经频带增广的原始输入在训练态且无梯度上下文下提取干净支持原型与径向特征幅值基准（避免同一步的谱增广输入直接写入支持记忆库；共享骨干权重与查询侧运行统计仍受增广训练影响）；第二次对经保相特征幅值增广后的查询输入执行带梯度前向。若不对归一化层的运行统计量实施隔离，首次无梯度前向将导致：（i）滑动均值与方差被未增广流额外改写；（ii）步数计数器每步重复递增 `2`，使预热周期减半并破坏 `URK` 与 `SC-BRN` 的步数对齐。因此，必须配套设计**保持训练态特征一致性的运行统计隔离协议**。
+当 `CPK-Net` 同时启用扩展机制 `URK` 时，每个训练步需对双流复残差骨干执行两次前向传播：首次对未经频带增广的原始输入在训练态且无梯度上下文下提取干净支持原型与径向特征幅值基准（避免同一步的谱增广输入直接写入支持记忆库；共享骨干权重与查询侧运行统计仍受增广训练影响）；第二次对经保相特征幅值增广后的查询输入执行带梯度前向。若不对归一化层的运行统计量实施隔离，首次无梯度前向将导致：（i）滑动均值与方差被未增广流额外改写；（ii）步数计数器每步重复递增 `2`，使预热周期减半并破坏 `URK` 与 `SC-BRN` 的步数对齐。因此，必须配套设计**保持训练态特征一致性的运行统计隔离协议**。
 
 ---
 
@@ -148,7 +148,7 @@ $$
 
 ### 2.4 干净前向运行统计量隔离协议
 
-当机制 ① `URK` 开启时，单步训练内两次干流前向按严格隔离协议执行：
+当扩展机制 `URK` 开启时，单步训练内两次干流前向按严格隔离协议执行：
 1. **干净支持前向（训练态 + 无梯度上下文 + 统计隔离）**：骨干**保持在训练模式**并在无梯度上下文中对未经增广的原始输入执行前向。具体地，对启用 `SC-BRN` 的 48 个实例临时置位**运行统计冻结标志**，使该次前向直接跳过滑动统计 EMA 更新与步数计数递增；若当前构型关闭 `SC-BRN` 而回退至标准批归一化，则先备份 $(\mu_{\mathrm{run}}, \sigma_{\mathrm{run}}^2, t)$ 快照，允许标准批归一化在训练态前向中暂态更新，随即于前向结束后按快照完整恢复。同时仅以该无增广通路更新径向特征幅值基准 $(\mu_u, \sigma_u)$（注：若同时启用 `CIPK`，其分支中的训练态随机失活在该次训练态前向中仍处于激活状态并可消耗随机数；此外共享主干权重与查询侧运行统计仍受增广训练影响）；
 2. **增广查询前向（带梯度 + 正常更新）**：对经保相特征幅值增广后的张量执行带梯度前向，唯一地执行一次滑动均值/方差更新与 $t \leftarrow t + 1$，并仅在此通路更新评估对比度变异系数缓冲。
 
@@ -216,7 +216,7 @@ $$
 
 表 4-1 严格界定 `SC-BRN` 与 Ioffe (2017) 原文批重归一化以及 Trabelsi et al. (2018) 复数批白化的算法与工程差异：
 
-| 对比维度 | Ioffe (2017) 原文 Batch Renormalization | Trabelsi et al. (2018) 复数批归一化 | 本工作 `CPK-Net` 机制 ④（`SC-BRN`） |
+| 对比维度 | Ioffe (2017) 原文 Batch Renormalization | Trabelsi et al. (2018) 复数批归一化 | 本工作 `CPK-Net` 扩展机制 `SC-BRN` |
 | :--- | :--- | :--- | :--- |
 | **复值结构处理方式** | 仅面向实值卷积特征张量 | 对每复通道估计 $2\times 2$ 实–虚协方差矩阵 $\mathbf{V} = \begin{bmatrix} V_{rr} & V_{ri} \\ V_{ir} & V_{ii} \end{bmatrix}$ 并求平方根逆 $\mathbf{V}^{-1/2}$ 执行联合白化（Sec. 3.5, p. 5） | **实部与虚部独立通道解耦重归一化**：分别维护实/虚一维均值与方差，**不执行 $2\times 2$ 复协方差白化**；规避小批（$B \in \{7, 13, 16\}$）下 $2\times 2$ 协方差矩阵近奇异求逆的数值不稳定风险，并与 `CPK-Base` 参数量精确对齐（`+0` 参数） |
 | **二阶全局统计量追踪** | 直接对批标准差做指数移动平均：$\sigma \leftarrow \sigma + \alpha(\sigma_B - \sigma)$（Algorithm 1, p. 3） | 维护 $2\times 2$ 协方差矩阵各分量的滑动均值 | 维护**无偏样本方差** $\sigma_{\mathrm{run}}^2$ 的指数移动平均（动量 $\beta_{\mathrm{bn}} = 0.1$），再由 $\hat{\sigma}_{\mathrm{run}} = \sqrt{\sigma_{\mathrm{run}}^2 + \epsilon}$ 导出正则化运行标准差，与标准批归一化统计语义对齐 |
@@ -225,9 +225,9 @@ $$
 
 ### 4.2 规范参考文献
 
-1. **Ioffe, S.** (2017). Batch renormalization: Towards reducing minibatch dependence in batch-normalized models. *Advances in Neural Information Processing Systems (NeurIPS)*, 30, `arXiv:1702.03275v2`. 本地原文：[Batch Renormalization Towards Reducing Minibatch Dependence in Batch-Normalized Models.pdf](<../papers_reference/architecture_papers/Batch Renormalization Towards Reducing Minibatch Dependence in Batch-Normalized Models.pdf>)（参见 Section 1–3, Algorithm 1, pp. 1–4；Section 4, Figs. 2–3, pp. 4–6）。
-2. **Trabelsi, C., Bilaniuk, O., Zhang, Y., Serdyuk, D., Subramanian, S., Santos, J. F., Mehri, S., Rostamzadeh, N., Bengio, Y., & Pal, C. J.** (2018). Deep complex networks. *International Conference on Learning Representations (ICLR)*, `arXiv:1705.09792`. 本地原文：[Deep Complex Networks.pdf](<../papers_reference/architecture_papers/Deep Complex Networks.pdf>)（参见 Section 3.5, p. 5；说明：本工作 `SC-BRN` 采用实虚解耦边际批重归一化而非该文 $2\times 2$ 复协方差矩阵白化）。
+1. **Ioffe, S.** (2017). Batch renormalization: Towards reducing minibatch dependence in batch-normalized models. *Advances in Neural Information Processing Systems (NeurIPS)*, 30, `arXiv:1702.03275v2`. 原文（Zotero）：[Batch Renormalization Towards Reducing Minibatch Dependence in Batch-Normalized Models](zotero://select/library/items/AQGHTG9A)（参见 Section 1–3, Algorithm 1, pp. 1–4；Section 4, Figs. 2–3, pp. 4–6）。
+2. **Trabelsi, C., Bilaniuk, O., Zhang, Y., Serdyuk, D., Subramanian, S., Santos, J. F., Mehri, S., Rostamzadeh, N., Bengio, Y., & Pal, C. J.** (2018). Deep complex networks. *International Conference on Learning Representations (ICLR)*, `arXiv:1705.09792`. 原文（Zotero）：[Deep Complex Networks](zotero://select/library/items/4DF7SUHZ)（参见 Section 3.5, p. 5；说明：本工作 `SC-BRN` 采用实虚解耦边际批重归一化而非该文 $2\times 2$ 复协方差矩阵白化）。
 
 ---
 
-实现源码、变量名与审计账本映射见 [工程实现与审计溯源总表](traceability.md)。
+实现源码、变量名与审计账本映射见 [源码与数据溯源表](traceability.md)。

@@ -1,12 +1,14 @@
-# 09. 全局 7 项物理空间联合训练目标、双态零泄漏协议与 `CPK-Base` 严格退化代数
+# 07. `CPK-Net` 整体：训练目标、开关联动与共用描述符
+
+> **定位**：本文汇总跨机制的内容，包括完整训练目标（§2.1）、训练与评估协议（§2.2）、开关组合与退化关系（§2.3–§2.4）、默认训练配置（§2.5），以及三项扩展机制共用的相干描述符（§2.6）。单项机制见 `03`–`06`。
 
 > **论文写作速查卡（期刊 / 学位论文双通用）**
 > - **中英规范术语**：千米空间联合训练目标（*kilometer-scale joint training objective*）；无尺度连续排序对比损失（*scale-free continuous Rank-N-Contrast loss*, `RnC`）；双态零泄漏协议（*dual-mode zero-leakage protocol*）；评估期单样本置换不变性（*evaluation-time single-sample permutation invariance*）；四开关独立组合与退化代数（*four-switch toggle and degeneracy algebra*）。
-> - **一句话核心机制**：在基于拖船轨迹的水平距离代理（km，光滑 $\ell_1$ 阈值 $\beta_{\mathrm{hub}} = 0.5\text{ km}$）空间中，将主混合预测、原型核锚点、跨频条纹核锚点、双支路批内连续排序对比（`RnC`）及由 $\rho_{\mathrm{sup}}$ 调制的标签分布 KL/期望监督组合成 7 项完整目标函数，配合“训练态留一子采样 + 轮末 EMA 同步、评估态只读单样本无状态推理”双态协议；四项增量机制支持独立布尔开关 $\boldsymbol{\zeta} = (\mathbf{1}_{\mathrm{URK}}, \mathbf{1}_{\mathrm{CIPK}}, \mathbf{1}_{\mathrm{GHLD}}, \mathbf{1}_{\mathrm{SC\text{-}BRN}}) \in \{0,1\}^4$（但存在结构与训练交互），全置零时在架构、参数量、前向算子、3 项损失与支持集刷新上代数退化为基准锚点 `CPK-Base`，并在同种子合成 `RBD` 小批单测中通过数值容差校验（绝对容差 $10^{-6}$、含默认相对容差 $10^{-5}$）。
+> - **一句话核心机制**：在基于拖船轨迹的水平距离代理（km，光滑 $\ell_1$ 阈值 $\beta_{\mathrm{hub}} = 0.5\text{ km}$）空间中，将主混合预测、原型核锚点、跨频条纹核锚点、双支路批内连续排序对比（`RnC`）及由 $\rho_{\mathrm{sup}}$ 调制的标签分布 KL/期望监督组合成 7 项完整目标函数，配合“训练态自匹配屏蔽与批外子采样 + 轮末 EMA 同步、评估态只读单样本无状态推理”双态协议；四项增量机制支持独立布尔开关 $\boldsymbol{\zeta} = (\mathbf{1}_{\mathrm{URK}}, \mathbf{1}_{\mathrm{CIPK}}, \mathbf{1}_{\mathrm{GHLD}}, \mathbf{1}_{\mathrm{SC\text{-}BRN}}) \in \{0,1\}^4$（但存在结构与训练交互），全置零时在架构、参数量、前向算子、3 项损失与支持集刷新上代数退化为基准锚点 `CPK-Base`，并在同种子合成 `RBD` 小批单测中通过数值容差校验（绝对容差 $10^{-6}$、含默认相对容差 $10^{-5}$）。
 > - **关键参数与验证数值速查**：
 >   - 7 项联合损失权重：`1.0`（主预测）/ `0.25`（融合原型核 NW 锚点）/ `0.15`（主干批内 `RnC`，$\tau = 0.20$）/ `0.04`（独立跨频条纹核 NW 锚点）/ `0.05`（条纹批内 `RnC`，$\tau = 0.20$）/ $0.12\,\rho_{\mathrm{sup}}$（单高斯软标签 KL 散度）/ $0.10\,\rho_{\mathrm{sup}}$（`GHLD` 期望误差）。
 >   - 全 16 组合闭式参数恒等式：$N_{\mathrm{param}} = N_{\mathrm{base}} + 70\,\mathbf{1}_{\mathrm{URK}} + 35{,}558\,\mathbf{1}_{\mathrm{CIPK}} + 8{,}454\,\mathbf{1}_{\mathrm{GHLD}} + 3{,}168\,\mathbf{1}_{\mathrm{CIPK}}\mathbf{1}_{\mathrm{GHLD}}$，其中 `SCM` $N_{\mathrm{base}} = 120{,}834$、`RBD` $N_{\mathrm{base}} = 120{,}594$，全部 16 种组合恒满足 **`SCM - RBD = 240`**；完整 `CPK-Net` 为 **`168,084`（`SCM`）/ `167,844`（`RBD`）**，比内部强参数化对照（双流 Conformer + LD，`174,627` / `174,387`）少 `6,543`（`-3.75%`）。
->   - 退化校验与零泄漏核验：`(0,0,0,0)` 与 `CPK-Base` 在同种子合成 `RBD` 小批（`4` 训练 / `3` 查询样本）的前向预测、损失、轮末状态与评估输出上通过绝对容差 $10^{-6}$（含默认相对容差 $10^{-5}$）校验，双路参数差另由独立断言核验；专题 06–08 累计 `522` 个检查点（含 `252` 个 Full 与 `270` 个消融变体）探针确认测试查询窗与有效支持槽的原始源航段标识重叠数为 **`0`**，同一输入批上探针重建输出与模型直接前向的最大绝对差异为 **`0.00e+00`**；专题 09 逐槽因子导出显示支持集注意力逆参与比有效支持度 $N_{\mathrm{eff}} = 56.5\text{–}93.0 / 480$。
+>   - 退化校验与零泄漏核验：`(0,0,0,0)` 与 `CPK-Base` 在同种子合成 `RBD` 小批（`4` 训练 / `3` 查询样本）的前向预测、损失、轮末状态与评估输出上通过绝对容差 $10^{-6}$（含默认相对容差 $10^{-5}$）校验，双路参数差另由独立断言核验。校验范围见 §3。
 > - **审稿边界红线**：
 >   1. **完整目标接管约束**：模型自定义完整训练目标后，外部训练循环不得再额外叠加常规回归损失，确保千米尺度与七项权重配比唯一；
 >   2. **训练/验证目标与选模透明性**：验证态（评估态）下批内 `RnC` 项（编号 ③ 与 ⑤）自动置零以消除批大小与批内样本排布对验证损失的依赖；训练流程**完成配置的全部训练轮数，按验证集 RMSE 保存最优检查点**（不启用早停提前终止），且最稀疏档（`61–81` 训练窗）选模仍使用 `140` 或 `160` 个验证窗；
@@ -16,10 +18,10 @@
 flowchart TD
     Sw["四独立布尔开关向量 (1_URK, 1_CIPK, 1_GHLD, 1_SC-BRN) in {0,1}^4 (含结构与训练交互)"] --> Mode{"运行模式"}
     Mode -- "训练态 (Training)" --> Tr1["1. 仅用训练子集拟合 (mu_r, sigma_r) 与 rho_sup; 查询侧施加保相特征幅值增广"]
-    Tr1 --> Tr2["2. 若 1_URK=1 则在训练态无梯度+统计隔离下提取无增广原型; 批外有效历史非空时按 max(1, round(0.75 K)) 子采样 + 异标识存在时施加 LOO 掩码"]
+    Tr1 --> Tr2["2. 若 1_URK=1 则在训练态无梯度+统计隔离下提取无增广原型; 批外有效历史非空时按 max(1, round(0.75 K)) 子采样 + 异标识存在时施加自匹配屏蔽"]
     Tr2 --> Tr3["3. 千米空间计算 7 项联合损失 (B>=3 激活双路 RnC); 校验标签一致后轮末同步 (首次有效槽直接初始化, 后续 EMA 0.50 或 0.30)"]
     Mode -- "评估态 (Evaluation)" --> Ev1["1. 关闭增广; SC-BRN 与径向/对比度缓冲只读; 若 1_CIPK=1 激活幂律对比度校准"]
-    Ev1 --> Ev2["2. 全量已同步有效支持记忆库只读查询 (无子采样、无 LOO 掩码); 单样本置换不变性输出 r_hat"]
+    Ev1 --> Ev2["2. 全量已同步有效支持记忆库只读查询 (无子采样、无自匹配屏蔽); 单样本置换不变性输出 r_hat"]
     Sw -- "全关 (0, 0, 0, 0)" --> Deg["代数退化为 CPK-Base (120,834 SCM / 120,594 RBD, 3 项核心损失, EMA=0.30; 同种子合成 RBD 单测通过绝对容差 1e-6 与默认相对容差 1e-5 校验)"]
 ```
 
@@ -72,7 +74,7 @@ $$
 | 编号 | 损失项 | 权重常量 | 激活条件 | 训练态 vs 评估态行为 | 几何与优化职责 |
 | :---: | :--- | :---: | :--- | :--- | :--- |
 | **①** | $\mathcal{L}_{\mathrm{main}}$ | `1.00` | 始终激活 | 训练态与评估态均计算 | 驱动最终输出 $\hat{r}$ 拟合水平距离代理标签 $r$，协同更新主干、核逆温度、残差头与门控层 |
-| **②** | $\mathcal{L}_{\mathrm{nw}}$ | `0.25` | 始终激活 | 训练态与评估态均计算 | 直接监督纯核加权插值 $\hat{r}_{\mathrm{nw}}$，防止局部残差头或 `GHLD` 架空支持集核度量结构 |
+| **②** | $\mathcal{L}_{\mathrm{nw}}$ | `0.25` | 始终激活 | 训练态与评估态均计算 | 直接监督核加权插值 $\hat{r}_{\mathrm{nw}}$，意在避免残差头或 `GHLD` 取代原型匹配，实际作用待[架构消融](../experiments/ablation/architecture/README.md)检验 |
 | **③** | $\mathcal{L}_{\mathrm{RnC}}(\mathbf{Z})$ | `0.15` | 训练态且 $B \ge 3$ | **评估态自动跳过** | 无需设定物理核带宽的批内排序监督，鼓励 $\mathbb{S}^{63}$ 上标签距离较近的样本获得较高相似度 |
 | **④** | $\mathcal{L}_{\mathrm{cf,nw}}$ | `0.04` | $\mathbf{1}_{\mathrm{CIPK}} = 1$ | 训练态与评估态均计算 | 独立监督纯跨频条纹核预测 $\hat{r}_{\mathrm{cf,nw}}$，迫使 $\mathbf{s} \in \mathbb{S}^{47}$ 自身具备独立测距判别力 |
 | **⑤** | $\mathcal{L}_{\mathrm{RnC}}(\mathbf{S})$ | `0.05` | $\mathbf{1}_{\mathrm{CIPK}} = 1$、训练态且 $B \ge 3$ | **评估态自动跳过** | 约束跨频条纹嵌入 $\mathbf{s} \in \mathbb{S}^{47}$ 的距离序平滑性，抑制跨频分支发生模式折叠 |
@@ -86,8 +88,8 @@ $$
 | 算子 / 状态维度 | 训练态（Training Mode） | 评估态（Evaluation Mode） | 零泄漏与数学一致性保障 |
 | :--- | :--- | :--- | :--- |
 | **输入归一化与特征契约** | 直接消费禁用加载器逐样本实/虚独立标量标准化的原始复张量（`SCM` $P=231$ / `RBD` $M=21$） | 严格一致 | 保持归一化互谱、相对幅值与学习后的特征幅值尺度以及跨阵元相位结构 |
-| **保相特征幅值增广** | 仅对查询流施加无标签保相频带倾斜 + 对数包络混合（增益限幅 $[0.35, 2.85]$） | **完全关闭**（恒等映射） | 保持各非零复特征元素的相位不变 |
-| **支持集记忆库构造与掩码** | 仅用当前抽稀训练子集样本标识初始化；批外历史有效槽非空时按 $\max\bigl(1, \operatorname{round}(0.75 K)\bigr)$ 无放回随机子采样并与批内实时嵌入拼接（空集不采样）；**仅当至少存在一个异标识候选槽位时**施加同标识 LOO 自匹配 $-\infty$ 掩码（单标识退化时保留回退） | 全量**已同步有效**训练原型只读查询；无随机子采样、无 LOO 掩码 | 强制训练查询学习非平凡跨样本核插值，规避训练自匹配捷径与测试窗跨段入库 |
+| **保相特征幅值增广** | 对训练前向施加无标签保相频带倾斜 + 对数包络混合（增益限幅 $[0.35, 2.85]$） | **完全关闭**（恒等映射） | 保持各非零复特征元素的相位不变 |
+| **支持集记忆库构造与掩码** | 仅用当前抽稀训练子集样本标识初始化；批外历史有效槽非空时按 $\max\bigl(1, \operatorname{round}(0.75 K)\bigr)$ 无放回随机子采样并与批内实时嵌入拼接（空集不采样）；**仅当至少存在一个异标识候选槽位时**施加同标识自匹配 $-\infty$ 屏蔽（单标识退化时保留回退） | 全量**已同步有效**训练原型只读查询；无随机子采样、无自匹配屏蔽 | 强制训练查询学习非平凡跨样本核插值，规避训练自匹配捷径与测试窗跨段入库 |
 | **支持集原型刷新协议** | 强制逐样本校核批内标签与登记表一致（相对容差 $10^{-4}$、绝对容差 $10^{-5}$）；批内仅累加无梯度原型（`URK` 开启时为无增广干净嵌入），**每轮末尾一次性同步**：**首个有效观测槽直接初始化而不做 EMA 混合**（方向/跨频槽重新 $\ell_2$ 归一化，径向槽写入标量均值），后续轮次执行 EMA（历史保留权重 $\alpha_{\mathrm{ema}} = 0.50$［`URK` 开启］或 $0.30$［`URK` 关闭］）并重新 $\ell_2$ 归一化 | **绝对只读**，严禁写入任何支持原型或待刷新累加器 | 批内优化步间支持字典静止稳定，且验证/测试样本永不污染支持记忆库 |
 | **批重归一化与干净前向统计隔离** | $B \ge 2$ 时启用 200 步线性预热截断重归一化（$B < 2$ 时使用滑动统计并立即返回、不更新统计与步数）；若 `URK` 开启，干净支持前向在**保持训练态且无梯度上下文**中执行：`SC-BRN` 置位统计冻结标志，标准批归一化暂态更新后按快照恢复（此时若启用 `CIPK`，其训练态 `Dropout` 仍处于激活状态） | 严格采用全局滑动统计 $(\mu_{\mathrm{run}}, \sigma_{\mathrm{run}}^2)$，无批间耦合 | 保证评估期满足**单样本置换不变性**：任意测试样本的预测结果仅取决于自身输入与冻结模型状态，与测试批大小及排布次序严格无关 |
 | **幂律对比度校准（`CIPK`）** | 仅在增广查询通路上以动量 $0.05$ 跟踪批内样本通道变异系数 $v_{\mathrm{cur},i}$ 的均值至滑动基准 $v_{\mathrm{run}}$，保持 $\tilde{\mathbf{h}}_i = \mathbf{h}_i$ | 冻结 $v_{\mathrm{run}}$，由 $v_{\mathrm{cur},i}$ 与相干阻尼 $\eta_i$ 确定校准指数 $g_{\mathrm{cal},i}$ 并施加非线性幂律对比度调节 $\tilde{\mathbf{h}}_i = \mu_{h,i}\bigl((\mathbf{h}_i + 10^{-6})/(\mu_{h,i} + 10^{-6})\bigr)^{g_{\mathrm{cal},i}}$ | 调节相对对比度，单样本逐窗无跨窗耦合 |
@@ -140,55 +142,80 @@ $$
 
 ---
 
-## 3. 白盒机理验证与适用边界（专题 06–09 全闭环）
+### 2.4 开关与损失的联动
 
-### 3.1 `bs=16` vs `bs=64` 矩阵对称消融总览
+四项开关各自改变多个环节，留一法得到的是整项机制的联合影响。
 
-表 3-1 汇总专题 06 与专题 08 累计 `270` 个 LOO 消融运行槽位及 `Full` / `CPK-Base` 对照运行槽（注：`mean ± SD` 均反映 SwellEx-96 `S5` 单一海试事件固定划分上的 3 种子波动，各象限、密度与种子构成**运行槽位**而非独立海试重复；$\Delta_{\mathrm{vs\,Full}} = \mathrm{MAE}(\text{变体}) - \mathrm{MAE}(\text{Full})$，正值表示剔除后恶化即该机制有益；$\Delta_{\mathrm{vs\,Base}} = \mathrm{MAE}(\text{变体}) - \mathrm{MAE}(\text{CPK-Base})$，负值表示优于退化基座；单位 `m`）：
+| 机制 | 结构变化 | 同时改变的训练环节 |
+| --- | --- | --- |
+| `URK` | 增加径向幅值匹配和残差输入 | 原型改由无增广前向更新，EMA 旧值权重由 `0.30` 改为 `0.50` |
+| `CIPK` | 引入早期跨频特征和乘积核，评估时校准池化特征 | 增加核回归与 `RnC` 两项辅助损失，权重 `0.04` 和 `0.05`；启用 `GHLD` 时，跨频特征也送入其读出头 |
+| `GHLD` | 增加标签分布读出和置信度门控 | 增加 KL 与 SmoothL1 两项损失，权重 `0.12` 和 `0.10`，再乘 $\rho_{\mathrm{sup}}$ |
+| `SC-BRN` | 批归一化替换为批重归一化 | 前 200 步线性预热 |
 
-| 汇总域 | 密度 | 架构 / 消融变体 | `bs=16` MAE | $\Delta_{\mathrm{vs\,Full}}$（`16`） | $\Delta_{\mathrm{vs\,Base}}$（`16`） | `bs=64` MAE | $\Delta_{\mathrm{vs\,Full}}$（`64`） | 跨批量变化 $\Delta\mathrm{LOO}_{16-64}$ |
-| :---: | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`SCM Q1–Q4`** | `100%` | **`CPK-Net`（Full）** | **`80.17 ± 0.66`** | `+0.00 ± 0.00` | **`-4.36 ± 2.91`** | **`82.76 ± 1.88`** | `+0.00 ± 0.00` | `+0.00` |
-| `SCM Q1–Q4` | `100%` | `w/o URK` | `81.12 ± 0.11` | `+0.94 ± 0.63` | `-3.41 ± 2.56` | `82.52 ± 1.46` | `-0.24 ± 2.79` | `+1.18` |
-| `SCM Q1–Q4` | `100%` | `w/o CIPK` | `82.47 ± 4.65` | `+2.30 ± 4.47` | `-2.05 ± 3.95` | `93.03 ± 1.73` | **`+10.27 ± 0.49`** | `-7.97` |
-| `SCM Q1–Q4` | `100%` | `w/o GHLD` | **`77.36 ± 1.39`** | **`-2.82 ± 0.81`** | `-7.17 ± 3.71` | `88.32 ± 2.58` | **`+5.56 ± 0.83`** | **`-8.37`** |
-| `SCM Q1–Q4` | `100%` | `w/o SC-BRN` | `82.92 ± 2.05` | **`+2.75 ± 2.01`** | `-1.60 ± 1.98` | `83.50 ± 2.65` | `+0.74 ± 0.80` | `+2.02` |
-| `SCM Q1–Q4` | `100%` | `CPK-Base (0,0,0,0)` | `84.53 ± 2.46` | `+4.36 ± 2.91` | `+0.00 ± 0.00` | `89.81 ± 4.92` | `+7.06 ± 3.23` | `-2.70` |
-| **`SCM Q1–Q4`** | `25%` | **`CPK-Net`（Full）** | **`86.72 ± 2.52`** | `+0.00 ± 0.00` | **`-3.66 ± 3.45`** | `92.09 ± 2.68` | `+0.00 ± 0.00` | `+0.00` |
-| `SCM Q1–Q4` | `25%` | `w/o SC-BRN` | `89.49 ± 3.26` | **`+2.77 ± 2.72`** | `-0.88 ± 2.69` | `92.89 ± 3.00` | `+0.79 ± 2.46` | `+1.98` |
-| `SCM Q1–Q4` | `25%` | `CPK-Base (0,0,0,0)` | `90.38 ± 5.36` | `+3.66 ± 3.45` | `+0.00 ± 0.00` | `92.46 ± 5.42` | `+0.36 ± 3.38` | `+3.30` |
-| **`SCM Q1–Q4`** | `12.5%` | **`CPK-Net`（Full）** | **`92.05 ± 2.88`** | `+0.00 ± 0.00` | **`-4.60 ± 1.88`** | `93.05 ± 6.40` | `+0.00 ± 0.00` | `+0.00` |
-| `SCM Q1–Q4` | `12.5%` | `w/o URK` | **`89.05 ± 4.12`** | **`-3.00 ± 1.41`** | `-7.60 ± 0.64` | **`90.44 ± 5.76`** | **`-2.61 ± 1.34`** | `-0.39` |
-| `SCM Q1–Q4` | `12.5%` | `w/o CIPK` | `93.42 ± 5.55` | `+1.37 ± 2.95` | `-3.23 ± 2.40` | `97.07 ± 7.73` | **`+4.02 ± 2.06`** | `-2.65` |
-| `SCM Q1–Q4` | `12.5%` | `w/o GHLD` | `92.28 ± 4.74` | `+0.22 ± 3.69` | `-4.38 ± 3.49` | `95.47 ± 4.22` | `+2.43 ± 7.86` | `-2.20` |
-| `SCM Q1–Q4` | `12.5%` | `w/o SC-BRN` | `94.99 ± 2.25` | **`+2.93 ± 1.16`** | `-1.67 ± 2.58` | `95.27 ± 7.33` | `+2.22 ± 2.94` | `+0.72` |
-| `SCM Q1–Q4` | `12.5%` | `CPK-Base (0,0,0,0)` | `96.65 ± 4.69` | `+4.60 ± 1.88` | `+0.00 ± 0.00` | `91.72 ± 8.78` | `-1.33 ± 4.73` | `+5.93` |
-| **`All Q1–Q5`** | `100%` | **`CPK-Net`（Full）** | **`83.22 ± 1.12`** | `+0.00 ± 0.00` | **`-3.33 ± 2.05`** | `85.99 ± 2.17` | `+0.00 ± 0.00` | `+0.00` |
-| `All Q1–Q5` | `100%` | `w/o URK` | `83.97 ± 0.45` | `+0.75 ± 0.72` | `-2.58 ± 2.57` | `86.02 ± 1.69` | `+0.03 ± 2.26` | `+0.72` |
-| `All Q1–Q5` | `100%` | `w/o CIPK` | `84.75 ± 3.74` | `+1.53 ± 2.79` | `-1.79 ± 1.29` | `94.76 ± 1.53` | **`+8.76 ± 0.91`** | `-7.23` |
-| `All Q1–Q5` | `100%` | `w/o GHLD` | **`80.44 ± 2.06`** | **`-2.78 ± 1.67`** | `-6.11 ± 3.61` | `91.31 ± 2.55` | **`+5.32 ± 0.44`** | **`-8.09`** |
-| `All Q1–Q5` | `100%` | `w/o SC-BRN` | `85.60 ± 2.69` | `+2.38 ± 1.68` | `-0.95 ± 1.03` | `86.69 ± 2.53` | `+0.70 ± 0.54` | `+1.68` |
-| `All Q1–Q5` | `100%` | `CPK-Base (0,0,0,0)` | `86.55 ± 2.74` | `+3.33 ± 2.05` | `+0.00 ± 0.00` | `91.53 ± 4.72` | `+5.53 ± 2.56` | `-2.20` |
-| **`All Q1–Q5`** | `12.5%` | **`CPK-Net`（Full）** | **`95.99 ± 3.35`** | `+0.00 ± 0.00` | **`-2.43 ± 3.02`** | `97.24 ± 6.66` | `+0.00 ± 0.00` | `+0.00` |
-| `All Q1–Q5` | `12.5%` | `w/o URK` | **`94.05 ± 3.77`** | `-1.94 ± 1.14` | `-4.38 ± 1.93` | `94.66 ± 5.26` | `-2.58 ± 1.41` | `+0.64` |
-| `All Q1–Q5` | `12.5%` | `w/o CIPK` | `96.78 ± 5.29` | `+0.79 ± 3.29` | `-1.64 ± 0.66` | `98.77 ± 7.54` | `+1.53 ± 2.46` | `-0.74` |
-| `All Q1–Q5` | `12.5%` | `w/o GHLD` | `96.60 ± 5.04` | `+0.61 ± 2.96` | `-1.83 ± 5.56` | `98.89 ± 3.43` | `+1.65 ± 6.60` | `-1.05` |
-| `All Q1–Q5` | `12.5%` | `w/o SC-BRN` | `98.76 ± 3.33` | **`+2.78 ± 0.64`** | `+0.34 ± 3.63` | `99.05 ± 7.49` | `+1.81 ± 1.97` | `+0.96` |
-| `All Q1–Q5` | `12.5%` | `CPK-Base (0,0,0,0)` | `98.42 ± 5.42` | `+2.43 ± 3.02` | `+0.00 ± 0.00` | `94.41 ± 9.14` | `-2.83 ± 5.93` | `+5.26` |
+基座内部也有一处联动。关闭局部残差后，核估计成为最终输出，单独的核回归损失随之取消，核估计改由主损失以权重 `1` 监督。用固定权重读取核估计，与关闭残差后重新训练，检验的是不同问题。
 
-### 3.2 四机制协同分工、零泄漏审计与相对外部基线的帕累托效率
+### 2.5 默认训练配置
 
-综合专题 03–09 全项目累计 `2,120` 个去重运行槽位（其中专题 06–09 新增 `876` 槽；专题 06–08 阶段 `522` 个 `CPK` 族检查点完成白盒探针审计，包含 **`252` 个 Full 与 `270` 个消融变体**），四大机制与联合目标在 SwellEx-96 `S5` 跨 CPA 航段泛化协议下的实证表现与适用边界如下：
+神经网络 CLI 的默认值为 AdamW、学习率 $3\times10^{-4}$、权重衰减 $10^{-4}$、100 轮、批量 16、梯度范数上限 5.0。每轮先更新参数，再同步原型，最后验证，按验证 RMSE 保存最佳检查点。
 
-1. **相对外部基线与内部高容量基线的帕累托优势（及其内部消融边界）**：在统一 `bs=16` 协议下，`168.1k` 参数的完整 `CPK-Net` 于 `SCM Q1–Q4` 四档密度（最稀疏 `12.5%` 训练窗为 `61–81` 窗，选模仍使用 `140` 或 `160` 个验证窗）取得 **`80.17 ± 0.66` / `80.55 ± 1.82` / `86.72 ± 2.52` / `92.05 ± 2.88 m`**（退化幅度 `+11.88 ± 2.55 m`，退化斜率 `+4.18 ± 0.97 m/halving`），在全部 4 档密度上均值一致优于同批量 `CPK-Base`（配对差 `-4.36 / -5.98 / -3.66 / -4.60 m`）；相对参数略多的内部高容量对照（双流 Conformer + LD，`174.6k`，退化 `+28.82 ± 3.05 m`，`12.5%` 退至 `109.02 m`）在稀疏端优势达 `-16.97 m`；相对容量大 `9.7×–180×` 的**四类神经适应基线**（专题 09：`MTCL-Net` 单域适应版 `12.35M–12.61M`、`Niu-FNN` 适应版 `10.47M–30.34M`、`LD-TL` 从头适应版 `30.03M–30.05M`、`ACA-Net` 4 阵元紧凑适应版 `1.63M`），在 `SCM Q1–Q4` 全四档 `3` 种子（合计 **`12/12` 同种子配对全胜**）中取得 **`24.41–122.67 m`** 的净误差优势；同时亦优于确定性方法 `GRNN` 与两种物理匹配场处理器（`Bartlett MFP` / `LFDMFP`，均按确定性单次结果报告而不做种子配对）。需严谨界定的是：**上述容量–精度帕累托优势是相对外部领域基线与内部高容量对照成立的，并不对全部内部 `CPK-Net` 消融变体成立**——例如在 `100%, bs=16` 下 `w/o GHLD` 参数更少（`156,462` vs `168,084`）且 `SCM Q1–Q4` MAE 更低（`77.36 m` vs `80.17 m`）；在 `12.5%, bs=16` 下 `w/o URK` 参数更少（`168,014` vs `168,084`）且 MAE 更低（`89.05 m` vs `92.05 m`）。
-2. **四机制边界透明映射**：
-   - **`CIPK`** 为宽带多快拍（`Q3 / Q4`）的主要增益引擎（`f64 s9 SCM` 纯条纹核 MAE 低至 **`59.27 ± 6.90 m`**，`Q4 @ 100%` 为 `52.93 m`，`Q3 @ 12.5%` 为 `54.34 m`），而在 `Q3 @ 100%, bs=16` 剥离差值仅 `+0.42 ± 3.80 m`，且在 22 频点窄带单快拍极稀疏 `Q5 @ 12.5%` 存在局部过参数化；
-   - **`SC-BRN`** 在已执行对称消融的三档密度（**`100% / 25% / 12.5%`**，**未覆盖 `50%`**）的 `bs=16` `SCM Q1–Q4` 宏平均上一致有益（`+2.75 / +2.77 / +2.93 m`），并在 `Q4 @ 25%` 呈现 `-8.47 ± 4.12 m` 的负值交互趋势（`3/3` 种子同向，双侧 $p = 0.071$）；但在单象限层面 **`Q3 @ 100%, bs=16` 剔除 `SC-BRN` 后均值反而降低 `0.41 m`**，故不宣称全密度无条件稳健；
-   - **`GHLD`** 在大批量满样本（`bs=64 @ 100%` `+5.56 m`）下使联合训练学得的原型分支表现更优（`81.80 m` vs `w/o GHLD` `88.32 m`，同一检查点加入输出融合反而增 `+0.96 m` 至 `82.76 m`），在 `12.5%` 通过 $\rho_{\mathrm{sup}} = 0$ 隔离欠训分布头输出与主干梯度，而在 `bs=16 @ 100%` 下较无 `GHLD` 重训高 `+2.82 m`；
-   - **`URK`** 在正向窄带 `Q1 @ 100%` 呈现局部均值有益趋势（`+1.95 / +3.69 m`），但在 `SCM Q1–Q4, bs=64, 100%` 宏平均上剥离差值为 `-0.24 ± 2.79 m`，且在跨 CPA 特征径向偏移且原型极稀疏的 `Q4 @ 12.5%` `[2, 3] km` 区间引发二次径向惩罚过约束（剔除后 `SCM Q1–Q4 @ 12.5%` 达 `89.05 m [bs=16]` / `90.44 m [bs=64]`）。
-3. **零泄漏审计口径、凸包代数界与逐窗实测反例**：
-   - **探针核验范围（`522 = 252 Full + 270 消融`，专题 06–08）**：源航段重叠审计逐一比对测试查询窗与有效支持槽的**原始源航段标识**，全部 `522` 个检查点重叠数均为 **`0`**（原始采样区间隔离、数据生成拟合分区与验证选模隔离分别由对应上游契约保障）；同一输入批上探针重建输出与模型直接前向的最大绝对差异恒为 **`0.00e+00`**（验证同批重建一致性，不等价于预测误差为零或跨任意批大小逐位相等）。在对应 `Full` 分组上观测到支持集注意力随抽稀自适应聚焦的统计规律（有效支持比稳定于 `16.7%–21.7%`，归一化熵 $H_{\mathrm{norm}}$ 从 `0.7435–0.7648` 锐化至 `0.6482–0.6786`，前 5 权重之和升至 `0.4367–0.5422`；专题 09 对 `Q4 @ 100%` 单个检查点 5 个查询的逐槽因子可视化显示有效支持度 $N_{\mathrm{eff}} = (\sum_j w_j^2)^{-1} \in [56.5, 93.0]$，占 480 支持槽的 `11.8%–19.4%`）。
-   - **代数边界与逐窗越界实测账本**：在代数上，仅**纯 NW 读出 $\hat{r}_{\mathrm{nw}}$** 严格保证落于支持标签区间 $[r_{\min}, r_{\max}]$；**原型支路 $\hat{r}_{\mathrm{proto}}$** 因含 $\pm 0.60\sigma_r$ 有界残差，保守界为 $[r_{\min} - 0.60\sigma_r,\; r_{\max} + 0.60\sigma_r]$；启用 **`GHLD`** 后最终输出为 $\hat{r}_{\mathrm{proto}}$ 与 $\hat{r}_{\mathrm{ld}} \in [\mu_r - 2.2\sigma_r,\; \mu_r + 2.2\sigma_r]$ 的凸组合，保守界须同时涵盖两支路区间。在专题 08 导出的 **`54` 份逐窗 CSV 文件（合计 `40,300` 条记录**，相同测试时窗可跨检查点重复）中：纯 NW 读出全部 **`0 / 40,300`** 越界；`22` 个 **Full 检查点（`16,300` 条记录）**的最终预测 **`0 / 16,300`** 越界；但在消融检查点 **`Q1 @ 12.5%, bs=16`（种子 `2026`，`w/o SC-BRN`）**中存在 **`3` 条最终预测越界反例**，低于支持标签下界 `0.9071333408 km` 达 **`2.525–4.298 m`**（样本索引 `3`、`4`、`13` 分别为 `0.9028350115 km`、`0.9040983915 km`、`0.9046084881 km`；另注：逐窗表中测试标签相对支持区间的越界距离字段比较的是*测试标签*而非*模型预测*与支持区间，故在这三条反例中该字段仍为 `0`）。因此，本文分别报告纯 NW 代数界、Full 导出子集的零越界实测以及上述 `3` 条消融反例，不作“全部预测窗绝对零越界”或“彻底杜绝稀疏离群”的概括。
+批量大小同时影响批归一化、批内支持集、包络混合和 `RnC`，历史结果的方向也随批量改变。比较变体时必须固定批量。正式实验采用的取值以任务书为准。
+
+### 2.6 三维无参声场相干与能量描述符 $\mathbf{c}_{\mathrm{ind}}$（三项扩展机制共用）
+
+$\mathbf{c}_{\mathrm{ind}}$ 由[双流前端](01-base-architecture.md)的输出计算，供 `URK`、`CIPK` 和 `GHLD` 共用。`CPK-Base` 的预测和损失都不使用它。它是无参观测描述符，不是物理不变量，未经跨海区或跨季节验证。关闭其中任一机制时，描述符仍供其余机制使用，因此不属于任何单项机制的消融对象。
+
+从滞后流 $\mathbf{X}_{\mathrm{lag}}$（训练查询通路取经保相频谱包络增广后的张量，评估及无增广原型通路取原始张量）中提取第 `0` 复通道——即未压缩的线性空间滞后互谱 $L_{b,l,f} = L^{(r)}_{b,l,f} + \mathrm{j}\,L^{(i)}_{b,l,f}$——在严格阻断梯度回传的条件下，计算三维无参观测描述符 $\mathbf{c}_{\mathrm{ind},b} = [c_{\mathrm{eng},b},\, c_{\mathrm{spat},b},\, c_{\mathrm{freq},b}]^\top \in \mathbb{R}^3$：
+
+1. **有界宽带对数总功率 $c_{\mathrm{eng},b} \in (-1, 1)$**：
+   $$\bar{P}_b = \frac{1}{M F}\sum_{l=0}^{M-1}\sum_{f=0}^{F-1} \bigl|L_{b,l,f}\bigr|^2, \qquad c_{\mathrm{eng},b} = \tanh\!\Bigl(0.25\,\ln\bigl(\bar{P}_b + 10^{-6}\bigr)\Bigr).$$
+   采用 $\tanh(0.25\ln(\cdot))$ 将跨越数个数量级的对数能量平稳压至 $(-1,1)$，既捕捉归一化滞后互谱的相对幅值与谱包络起伏，又避免极端功率离群点引发下游 Sigmoid 门控饱和。
+
+2. **跨阵元空间滞后相对相干度 $c_{\mathrm{spat},b} \in [0, 1]$**：
+   当 $M > 1$ 时，定义平滑滞后幅值 $A_{b,l,f} = \sqrt{|L_{b,l,f}|^2 + 10^{-12}}$，度量全部非零索引滞后相对零滞后自功率均值的平均幅值比：
+   $$c_{\mathrm{spat},b} = \frac{1}{(M-1)F}\sum_{l=1}^{M-1}\sum_{f=0}^{F-1}\operatorname{clip}\!\left(\frac{A_{b,l,f}}{A_{b,0,f} + 10^{-8}},\; 0,\; 1\right).$$
+   当 $M \le 1$ 时置 $0$。在空间不相关环境白噪声近似下，噪声贡献集中于零滞后 $l=0$ 自功率项，而相干波场在 $l \ge 1$ 仍保留较高非零滞后幅值，因此 $c_{\mathrm{spat}}$ 刻画阵列接收场经定义的非零滞后与零滞后幅值比。
+
+3. **相邻频点共轭相位相干度 $c_{\mathrm{freq},b} \in [0, 1]$**：
+   当 $F > 1$ 时，沿不含零滞后的非对角滞后子集 $\mathcal{L} = \{1,\dots,M-1\}$（若 $M=1$ 则取 $\mathcal{L}=\{0\}$）计算相邻频点空间滞后矢量的归一化 Hermitian 内积模长均值：
+   $$P_{b,f} = \sum_{l \in \mathcal{L}} |L_{b,l,f}|^2, \qquad \mathrm{coh}_{b,f} = \sum_{l \in \mathcal{L}} L_{b,l,f}\,L_{b,l,f-1}^*,$$
+   $$c_{\mathrm{freq},b} = \frac{1}{F-1}\sum_{f=1}^{F-1}\operatorname{clip}\!\left(\frac{\sqrt{|\mathrm{coh}_{b,f}|^2 + 10^{-12}}}{\sqrt{P_{b,f}\,P_{b,f-1} + 10^{-12}} + 10^{-8}},\; 0,\; 1\right).$$
+   当 $F \le 1$ 时置 $0$。剔除 $l=0$ 消除了非负自功率对角线带来的虚假正相关偏置，使 $c_{\mathrm{freq}}$ 反映相邻频点间非对角滞后矢量的复相干连续性。
+
+**关键性质与数值保护边界说明**：
+- **与 `PP-SEA` 增广的交互**：对滞后流施加逐频正实增益 $g_{\mathrm{lag},b}(f) > 0$ 时，若忽略数值保护常数（$10^{-12}, 10^{-8}$），$c_{\mathrm{spat}}$ 中同频增益在分子与分母相消，$c_{\mathrm{freq}}$ 中相邻频点增益的乘积 $g_{\mathrm{lag},b}(f)\,g_{\mathrm{lag},b}(f-1)$ 同样在分子与分母相消；仅有 $c_{\mathrm{eng}}$ 随谱增益变化（因此不应将 $c_{\mathrm{freq}}$ 解释为对增广谱斜率的主动感知，证明见定理 2.4）。
+- **数值保护下限退化边界**：当输入滞后张量全为零且存在多个空间滞后（$M > 1$）或多个频点（$F > 1$）时，分子与分母中的数值保护常数将给出 $\sqrt{10^{-12}} / \bigl(\sqrt{10^{-12}} + 10^{-8}\bigr) = 10^{-6}/(10^{-6}+10^{-8}) \approx 0.9901$，从而使 $c_{\mathrm{spat}} \approx 0.9901$ 或 $c_{\mathrm{freq}} \approx 0.9901$。因此，较高的 $c_{\mathrm{spat}}$ 或 $c_{\mathrm{freq}}$ 数值不能脱离信号幅值孤立解释，必须结合能量描述符 $c_{\mathrm{eng}}$ 与具体输入条件共同判读。
+
+**定理 2.4（无参描述符 $\mathbf{c}_{\mathrm{ind}}$ 对逐频正实增益的相消与响应性质）**：考察从增广后滞后流 $\mathbf{X}_{\mathrm{lag}}^{\mathrm{aug}}$ 第 `0` 复通道 $L'_{b,l,f} = g_{\mathrm{lag},b}(f)\,L_{b,l,f}$ 提取的三维无参描述符 $\mathbf{c}_{\mathrm{ind}} = [c_{\mathrm{eng}}, c_{\mathrm{spat}}, c_{\mathrm{freq}}]^\top$（忽略数值保护常数 $10^{-12}$ 与 $10^{-8}$）：
+1. **$c_{\mathrm{spat}}$ 同频增益相消**：因 $g_{\mathrm{lag},b}(f) > 0$ 与滞后阶数 $l$ 无关，分子与分母同频增益严格相消：
+   $$\frac{\bigl|g_{\mathrm{lag},b}(f)\,L_{b,l,f}\bigr|}{\bigl|g_{\mathrm{lag},b}(f)\,L_{b,0,f}\bigr|} = \frac{|L_{b,l,f}|}{|L_{b,0,f}|}, \qquad l = 1, \dots, M-1.$$
+2. **$c_{\mathrm{freq}}$ 相邻频点增益乘积同样相消**：在 $c_{\mathrm{freq}}$ 的定义中，相邻频点跨非零滞后的 Hermitian 内积模长与分母功率几何平均同时乘以正实因子 $g_{\mathrm{lag},b}(f)\,g_{\mathrm{lag},b}(f-1)$，从而精确相消：
+   $$\frac{\Bigl|\sum_{l\in\mathcal{L}} \bigl(g_{\mathrm{lag},b}(f)\,L_{b,l,f}\bigr)\bigl(g_{\mathrm{lag},b}(f-1)\,L_{b,l,f-1}\bigr)^*\Bigr|}{\sqrt{\Bigl(\sum_{l\in\mathcal{L}} g_{\mathrm{lag},b}(f)^2|L_{b,l,f}|^2\Bigr)\Bigl(\sum_{l\in\mathcal{L}} g_{\mathrm{lag},b}(f-1)^2|L_{b,l,f-1}|^2\Bigr)}} = \frac{\bigl|\sum_{l\in\mathcal{L}} L_{b,l,f}\,L_{b,l,f-1}^*\bigr|}{\sqrt{P_{b,f}\,P_{b,f-1}}}.$$
+   因此，在忽略数值保护项时，$c_{\mathrm{spat}}$ 与 $c_{\mathrm{freq}}$ 均对 `PP-SEA` 的逐频正实增益近似不变；**不应将 $c_{\mathrm{freq}}$ 解释为对增广谱斜率的主动感知**。
+3. **$c_{\mathrm{eng}}$ 随谱增益变化**：由于 $\bar{P}'_b = \frac{1}{MF}\sum_{l,f} g_{\mathrm{lag},b}(f)^2 |L_{b,l,f}|^2$ 直接受逐频增益加权，$c_{\mathrm{eng}}$ 会随 `PP-SEA` 谱增益发生改变，从而仅通过能量维度向消费 $\mathbf{c}_{\mathrm{ind}}$ 的下游门控引入增广扰动。
+4. **数值保护下限退化提醒**：当输入滞后张量全为零且存在多个空间滞后（$M>1$）或多个频点（$F>1$）时，数值保护项将产生 $\sqrt{10^{-12}} / (\sqrt{10^{-12}} + 10^{-8}) \approx 0.9901$，使 $c_{\mathrm{spat}} \approx 0.9901$ 或 $c_{\mathrm{freq}} \approx 0.9901$。因此，较高的 $c_{\mathrm{spat}}$ 或 $c_{\mathrm{freq}}$ 数值必须结合信号幅值（$c_{\mathrm{eng}}$）与输入条件共同解读。
+
+在 `CPK-Net` 中，$\mathbf{c}_{\mathrm{ind}}$ 作为零参数观测先验，驱动三项扩展机制的四处门控（见下表）。
+
+| 下游扩展机制 | 门控表达式 | 物理调控语义 |
+| :--- | :--- | :--- |
+| **`URK`**（径向幅值核惩罚） | $\gamma_{\mathrm{rad}}(\mathbf{c}_{\mathrm{ind}}) = 2\,\sigma(\mathbf{w}_{\mathrm{rad}}^\top \mathbf{c}_{\mathrm{ind}} + b_{\mathrm{rad}}) \in (0,2)$ | 根据功率与相干质量自适应调节径向对数幅值核的二次惩罚强度（初值 $\approx 0.365$） |
+| **`CIPK`**（评估期对比度校准阻尼） | $\eta(\mathbf{c}_{\mathrm{ind}}) = 1 - 0.4\,\sigma\bigl([0.5, 2.5, 3.0]\,\mathbf{c}_{\mathrm{ind}} - 2.2\bigr) \in (0.6, 1)$ | 当空间与频域相干度均很高时适度阻尼幂律对比度拉伸，防止高信噪比样本过校准 |
+| **`CIPK`**（跨频干涉乘积核权重） | $\psi(\mathbf{c}_{\mathrm{ind}}) = \sigma(\mathbf{w}_{\psi}^\top \mathbf{c}_{\mathrm{ind}} + b_{\psi}) \in (0,1)$ | 动态调制跨频干涉原型对数似然在总核注意力中的叠加比例（初值 $\approx 0.378$） |
+| **`GHLD`**（混合标签分布置信门控） | $w_{\mathrm{ld}} = 0.70\,\rho_{\mathrm{sup}}(N_{\mathrm{tr}})\,\sigma\bigl(\mathbf{w}_{\mathrm{gate}}^\top [s_{\max},\, 1-H_{\mathrm{norm}},\, \mathbf{c}_{\mathrm{ind}}^\top]^\top + b_{\mathrm{gate}}\bigr)$ | 联合原型最大余弦相似度、核注意力锐度与信号相干质量动态分配高斯桶读出权重 |
+
+既有方法（如 Niu et al., 2017）没有输入级的相干度门控，这是本描述符与它们的差别。
+
+---
+
+## 3. 历史证据与适用边界
+
+> 以下结论来自 SWellEx-96 `S5` 单一事件、固定划分和固定验证集（`140` 或 `160` 窗）的历史协议，每组 3 个随机种子。数值以所链报告为准，不能直接当作新协议下的结论。
+
+1. **四机制的留一法结果随条件改变**。概要见[总纲](00-overview.md) §5.2，批量 16 与 64 的完整对照见[专题 08 报告](../report/08-jasa-supplemental-mechanisms-report.md) §4。
+2. **退化校验的范围有限**。四项全关与 `audio_ProtoKernelNet` 的等价性，只在小型合成 `RBD` 批次上比较了前向、损失、轮末原型和评估输出，且训练前向时记忆库为空。`SCM` 只核对了参数量。训练第二轮起加入批外原型后的等价性尚未检验。
+3. **隔离审计**。历史探针确认测试窗与支持原型的源航段没有重叠。原始采样区间和验证集的隔离由数据契约保障。见[专题 08 报告](../report/08-jasa-supplemental-mechanisms-report.md) §5。
+4. **输出范围**。纯核估计严格位于支持标签区间，最终输出不保证如此，反例见[分册 01](01-base-architecture.md) §5.3。
 
 ---
 
@@ -198,23 +225,23 @@ $$
 
 | 对比维度 | Zha et al. (2023) Rank-N-Contrast (`RnC`) | Zhao et al. (2026) `MTCL-Net` 距离对比 | 本工作 `CPK-Net` 联合目标与双态退化体系 |
 | :--- | :--- | :--- | :--- |
-| **训练阶段与相似度选择** | 默认采用两阶段解耦（第一阶段 `RnC` 表征学习、第二阶段冻结编码器线性微调，Sec. 3, p. 3），同时在消融中亦评测了单阶段联合正则训练（`regularization` 对照）与余弦相似度度量（NeurIPS 2023 正式版与本地 `arXiv:2210.01189v2` PDF 为 `Table 6(b)/(c), p. 9` 及 `App. G.3 Table 10, p. 21`；arXiv HTML 自动编号为 `Table 5(b)/(c)` 与 `Table 9`） | 原文面向仿真源域与多任务迁移，在仿真源域中采用距离/深度二维矩形近邻阈值（$\Delta r = 30\text{ m}, \Delta d = 25\text{ m}$）与回归任务联合训练；专题 09 统一协议单域测距适应版为单域仅测距变体（`12.35M–12.61M` 参数，距离邻域 `80 m`） | **单阶段端到端 7 项千米空间联合优化**：将单位球面余弦 `RnC` 同步嵌入**双支路流形（$\mathbb{S}^{63} \times \mathbb{S}^{47}$）**，并与**持久化支持集核匹配、有界局部残差及门控标签分布监督**联合求解 |
+| **训练阶段与相似度选择** | 默认采用两阶段解耦（第一阶段 `RnC` 表征学习、第二阶段冻结编码器线性微调，Sec. 3, p. 3），同时在消融中亦评测了单阶段联合正则训练（`regularization` 对照）与余弦相似度度量（NeurIPS 2023 正式版与所核验的 `arXiv:2210.01189v2` PDF 为 `Table 6(b)/(c), p. 9` 及 `App. G.3 Table 10, p. 21`；arXiv HTML 自动编号为 `Table 5(b)/(c)` 与 `Table 9`） | 原文面向仿真源域与多任务迁移，在仿真源域中采用距离/深度二维矩形近邻阈值（$\Delta r = 30\text{ m}, \Delta d = 25\text{ m}$）与回归任务联合训练；专题 09 统一协议单域测距适应版为单域仅测距变体（`12.35M–12.61M` 参数，距离邻域 `80 m`） | **单阶段端到端 7 项千米空间联合优化**：将单位球面余弦 `RnC` 同步嵌入**双支路流形（$\mathbb{S}^{63} \times \mathbb{S}^{47}$）**，并与**持久化支持集核匹配、有界局部残差及门控标签分布监督**联合求解 |
 | **特征度量与核结构** | 通用单流形实值嵌入对比，不构建持久化支持集核插值记忆库 | 双域 ResNet18 配硬阈值对比，无显式支持集核插值 | 紧凑复残差主干（`168k` 参数，较单域适应版小 `74×`）+ **双流形（$\mathbb{S}^{63} \times \mathbb{S}^{47}$）对数空间乘积核** + 轮末同步支持集记忆库 |
 | **样本量自适应退化与归因** | 固定目标函数与网络结构，无稀疏样本自动降级机制 | 固定参数化回归头 | **四开关独立组合与退化代数**（`(0,0,0,0)` 代数退化为 `CPK-Base`，同种子合成 `RBD` 小批单测通过绝对容差 $10^{-6}$ / 默认相对容差 $10^{-5}$ 校验）与 $\rho_{\mathrm{sup}}$ 稀疏静默隔离机制 |
 
 ### 4.2 规范参考文献
 
-1. **Zha, K., Cao, P., Son, J., Yang, Y., & Katabi, D.** (2023). Rank-N-Contrast: Learning continuous representations for regression. *Advances in Neural Information Processing Systems (NeurIPS)*, 36, `arXiv:2210.01189v2`. 本地原文：[Rank-N-Contrast Learning Continuous Representations for Regression.pdf](<../papers_reference/architecture_papers/Rank-N-Contrast Learning Continuous Representations for Regression.pdf>)（参见 Section 3, Eqs. (1)–(3), pp. 3–4；NeurIPS 2023 正式版与本地 PDF 之 `Table 6(b)/(c), p. 9` 与 `App. G.3 Table 10, p. 21`［arXiv HTML 自动编号对应 `Table 5(b)/(c)` 与 `Table 9`］）。
-2. **Zhao, J., Qin, Z., Ma, B., Lan, W., Liu, B., & Pang, S.** (2026). MTCL-Net: A multi-task contrastive learning network for underwater acoustic source ranging. *Remote Sensing*, 18(9), 1343. DOI: 10.3390/rs18091343. 本地原文：[MTCL-Net A multi-task contrastive learning network for underwater acoustic source ranging.pdf](<../papers_reference/architecture_papers/MTCL-Net A multi-task contrastive learning network for underwater acoustic source ranging.pdf>)（注：原文在仿真源域采用距离 `30 m` 与深度 `25 m` 矩形近邻约束；本地专题 09 对照为同事件单域仅测距适应版）。
-3. **Niu, H., Reeves, E., & Gerstoft, P.** (2017). Source localization in an ocean waveguide using supervised machine learning. *The Journal of the Acoustical Society of America*, 142(3), 1176–1188. 本地原文：[Source localization in an ocean waveguide using supervised machine learning.pdf](<../papers_reference/architecture_papers/Source localization in an ocean waveguide using supervised machine learning.pdf>)。
-4. **Geng, X.** (2016). Label distribution learning. *IEEE Transactions on Knowledge and Data Engineering*, 28(7), 1734–1748 (`arXiv:1408.6027v2`). 本地预印本：[Label Distribution Learning.pdf](<../papers_reference/architecture_papers/Label Distribution Learning.pdf>)。
-5. **Ge, F.-X., Bai, Y., Li, M., Zhu, G., & Yin, J.** (2022). Label distribution-guided transfer learning for underwater source localization. *The Journal of the Acoustical Society of America*, 151(6), 4140–4149. 本地原文：[Label distribution-guided transfer learning for underwater source localization.pdf](<../papers_reference/architecture_papers/Label distribution-guided transfer learning for underwater source localization.pdf>)。
-6. **Ioffe, S.** (2017). Batch renormalization: Towards reducing minibatch dependence in batch-normalized models. *Advances in Neural Information Processing Systems (NeurIPS)*, 30, `arXiv:1702.03275v2`. 本地原文：[Batch Renormalization Towards Reducing Minibatch Dependence in Batch-Normalized Models.pdf](<../papers_reference/architecture_papers/Batch Renormalization Towards Reducing Minibatch Dependence in Batch-Normalized Models.pdf>)。
-7. **Trabelsi, C., Bilaniuk, O., Zhang, Y., Serdyuk, D., Subramanian, S., Santos, J. F., Mehri, S., Rostamzadeh, N., Bengio, Y., & Pal, C. J.** (2018). Deep complex networks. *International Conference on Learning Representations (ICLR)*, `arXiv:1705.09792`. 本地原文：[Deep Complex Networks.pdf](<../papers_reference/architecture_papers/Deep Complex Networks.pdf>)。
-8. **Snell, J., Swersky, K., & Zemel, R.** (2017). Prototypical networks for few-shot learning. *Advances in Neural Information Processing Systems (NeurIPS)*, 30, `arXiv:1703.05175`. 本地原文：[Prototypical Networks for Few-shot Learning.pdf](<../papers_reference/architecture_papers/Prototypical Networks for Few-shot Learning.pdf>)。
-9. **Vinyals, O., Blundell, C., Lillicrap, T., Kavukcuoglu, K., & Wierstra, D.** (2016). Matching networks for one shot learning. *Advances in Neural Information Processing Systems (NeurIPS)*, 29, `arXiv:1606.04080`. 本地原文：[Matching Networks for One Shot Learning.pdf](<../papers_reference/architecture_papers/Matching Networks for One Shot Learning.pdf>)。
+1. **Zha, K., Cao, P., Son, J., Yang, Y., & Katabi, D.** (2023). Rank-N-Contrast: Learning continuous representations for regression. *Advances in Neural Information Processing Systems (NeurIPS)*, 36, `arXiv:2210.01189v2`. 原文（Zotero）：[Rank-N-Contrast Learning Continuous Representations for Regression](zotero://select/library/items/KKRI5W8Y)（参见 Section 3, Eqs. (1)–(3), pp. 3–4；NeurIPS 2023 正式版与本地 PDF 之 `Table 6(b)/(c), p. 9` 与 `App. G.3 Table 10, p. 21`［arXiv HTML 自动编号对应 `Table 5(b)/(c)` 与 `Table 9`］）。
+2. **Zhao, J., Qin, Z., Ma, B., Lan, W., Liu, B., & Pang, S.** (2026). MTCL-Net: A multi-task contrastive learning network for underwater acoustic source ranging. *Remote Sensing*, 18(9), 1343. DOI: 10.3390/rs18091343. 原文（Zotero）：[MTCL-Net A multi-task contrastive learning network for underwater acoustic source ranging](zotero://select/library/items/3L83PWT3)（注：原文在仿真源域采用距离 `30 m` 与深度 `25 m` 矩形近邻约束；本地专题 09 对照为同事件单域仅测距适应版）。
+3. **Niu, H., Reeves, E., & Gerstoft, P.** (2017). Source localization in an ocean waveguide using supervised machine learning. *The Journal of the Acoustical Society of America*, 142(3), 1176–1188. 原文（Zotero）：[Source localization in an ocean waveguide using supervised machine learning](zotero://select/library/items/8NBKKAEL)。
+4. **Geng, X.** (2016). Label distribution learning. *IEEE Transactions on Knowledge and Data Engineering*, 28(7), 1734–1748 (`arXiv:1408.6027v2`). 预印本（Zotero）：[Label Distribution Learning](zotero://select/library/items/FSQABNLF)。
+5. **Ge, F.-X., Bai, Y., Li, M., Zhu, G., & Yin, J.** (2022). Label distribution-guided transfer learning for underwater source localization. *The Journal of the Acoustical Society of America*, 151(6), 4140–4149. 原文（Zotero）：[Label distribution-guided transfer learning for underwater source localization](zotero://select/library/items/DKJD5TP3)。
+6. **Ioffe, S.** (2017). Batch renormalization: Towards reducing minibatch dependence in batch-normalized models. *Advances in Neural Information Processing Systems (NeurIPS)*, 30, `arXiv:1702.03275v2`. 原文（Zotero）：[Batch Renormalization Towards Reducing Minibatch Dependence in Batch-Normalized Models](zotero://select/library/items/AQGHTG9A)。
+7. **Trabelsi, C., Bilaniuk, O., Zhang, Y., Serdyuk, D., Subramanian, S., Santos, J. F., Mehri, S., Rostamzadeh, N., Bengio, Y., & Pal, C. J.** (2018). Deep complex networks. *International Conference on Learning Representations (ICLR)*, `arXiv:1705.09792`. 原文（Zotero）：[Deep Complex Networks](zotero://select/library/items/4DF7SUHZ)。
+8. **Snell, J., Swersky, K., & Zemel, R.** (2017). Prototypical networks for few-shot learning. *Advances in Neural Information Processing Systems (NeurIPS)*, 30, `arXiv:1703.05175`. 原文（Zotero）：[Prototypical Networks for Few-shot Learning](zotero://select/library/items/LENBIZPP)。
+9. **Vinyals, O., Blundell, C., Lillicrap, T., Kavukcuoglu, K., & Wierstra, D.** (2016). Matching networks for one shot learning. *Advances in Neural Information Processing Systems (NeurIPS)*, 29, `arXiv:1606.04080`. 原文（Zotero）：[Matching Networks for One Shot Learning](zotero://select/library/items/BHGNDHRQ)。
 10. **Nadaraya, E. A.** (1964). On estimating regression. *Theory of Probability & Its Applications*, 9(1), 141–142；**Watson, G. S.** (1964). Smooth regression analysis. *Sankhyā: The Indian Journal of Statistics, Series A*, 26(4), 359–372。
 
 ---
 
-实现源码、变量名与审计账本映射见 [工程实现与审计溯源总表](traceability.md)。
+实现源码、变量名与审计账本映射见 [源码与数据溯源表](traceability.md)。

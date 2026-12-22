@@ -1,4 +1,4 @@
-# 07. 机制 ③ `GHLD`：样本量与核置信度双门控混合标签分布读出
+# 05. 扩展机制 `GHLD`：混合标签分布读出
 
 > **论文写作速查卡（期刊 / 学位论文双通用）**
 > - **中英规范术语**：样本量与核置信度双门控混合标签分布读出（*Gated Hybrid Label-Distribution Readout*, **`GHLD`**）；确定性训练样本量先验（*deterministic training sample-size prior*, $\rho_{\mathrm{sup}}(N_{\mathrm{tr}})$）；直通梯度缩放（*straight-through gradient scaling*）；单高斯软标签分布期望读出（*single-Gaussian soft label-distribution expectation readout*）。
@@ -152,13 +152,13 @@ $$
    $$
    s_{\max, i} = \operatorname{clip}\!\left(\max_{j \in \mathcal{S}_{\mathrm{eff}}(i)} \langle \mathbf{z}_i,\, \mathbf{z}_j^{\mathrm{sup}} \rangle,\; -1,\; 1\right)
    $$
-   其中训练态的有效支持集合 $\mathcal{S}_{\mathrm{eff}}(i)$ 在至少存在一个异标识候选槽位时排除同标识自匹配槽位（留一法 LOO 掩码），评估态则覆盖全部已同步有效支持原型。
+   其中训练态的有效支持集合 $\mathcal{S}_{\mathrm{eff}}(i)$ 在至少存在一个异标识候选槽位时排除同标识自匹配槽位（留一法 自匹配屏蔽），评估态则覆盖全部已同步有效支持原型。
 2. **核注意力归一化确定性 $1 - H_{\mathrm{norm}, i} \in [0, 1]$**：记融合原型核经 Softmax 归一化后的注意力权重为 $w_{ij}$，有效支持槽位数 $m_{\mathrm{eff}, i} = \max(|\mathcal{S}_{\mathrm{eff}}(i)|, 2)$，则归一化香农熵为
    $$
    H_{\mathrm{norm}, i} = \operatorname{clip}\!\left(\frac{-\sum_{j \in \mathcal{S}_{\mathrm{eff}}(i)} w_{ij}\ln(w_{ij} + 10^{-8})}{\ln m_{\mathrm{eff}, i}},\; 0,\; 1\right)
    $$
    注意力越聚焦于少数近邻原型，$H_{\mathrm{norm}, i}$ 越小，确定性 $1 - H_{\mathrm{norm}, i}$ 越高。
-3. **3 维无参数相干与能量描述符 $\mathbf{c}_{\mathrm{ind}, i} = [c_{\mathrm{eng}, i}, c_{\mathrm{spat}, i}, c_{\mathrm{freq}, i}]^\top \in \mathbb{R}^3$**：由空间滞后流首通道直接计算的对数能量、相邻空间滞后幅值比与相邻频点复相干度描述符，提供声学特征幅值与相干结构上下文。
+3. **3 维无参数相干与能量描述符 $\mathbf{c}_{\mathrm{ind}, i} = [c_{\mathrm{eng}, i}, c_{\mathrm{spat}, i}, c_{\mathrm{freq}, i}]^\top \in \mathbb{R}^3$**：定义见[分册 07 §2.6](07-net-objective-and-switches.md)，由空间滞后流首通道直接计算的对数能量、相邻空间滞后幅值比与相邻频点复相干度描述符，提供声学特征幅值与相干结构上下文。
 
 阻断 $\mathbf{g}_i$ 的反向梯度可防止门控层通过梯度反向操纵相似度或注意力熵。经线性门控（参数 $\mathbf{w}_{\mathrm{gate}} \in \mathbb{R}^5$ 零初始化，偏置 $b_{\mathrm{gate}}$ 初始化为 $-0.5$）输出标量混合权重 $w_{\mathrm{ld}, i}$ 并执行最终凸组合：
 
@@ -230,7 +230,7 @@ $$
 
 ### 3.3 `25%` 临界过渡区与 `12.5%` 极稀疏静默保护
 
-1. **`25%` 半开启过渡区与 `SC-BRN` 的协同观测**：在 `Q4 @ 25%`（$N_{\mathrm{tr}} = 121$，$\rho_{\mathrm{sup}} = 0.2040$，$w_{\mathrm{ld}} \approx 0.052$）下，若批大小为 `bs=64`（仅 `2 steps/epoch`），伴随分布头误差高达 `262.16 m`（产生 $\Delta_{\mathrm{blend}} = -8.23\text{ m}$ 拖累）；切换至 `bs=16`（`8 steps/epoch`）并联合 `SC-BRN` 后，$\hat{r}_{\mathrm{ld}}$ MAE 降至 **`85.55 m`**（拖累缩至 `-0.65 m`）。按恒等式 $\mathrm{MAE}(\hat{r}, r) = \mathrm{MAE}(\hat{r}_{\mathrm{proto}}, r) - \Delta_{\mathrm{blend}}$ 作算术拆分，融合拖累差值（`-2.43 m`）占 `Q4 @ 25%` 交互项 $I_{\mathrm{MAE}} = -8.47 \pm 4.12\text{ m}$（3/3 种子同向，双侧 $p = 0.071$）的 **`28.7%`**（未舍入单元均值比为 `28.78%`，详见 [08. 机制 ④ `SC-BRN`](08-module-batch-renorm.md)）。
+1. **`25%` 半开启过渡区与 `SC-BRN` 的协同观测**：在 `Q4 @ 25%`（$N_{\mathrm{tr}} = 121$，$\rho_{\mathrm{sup}} = 0.2040$，$w_{\mathrm{ld}} \approx 0.052$）下，若批大小为 `bs=64`（仅 `2 steps/epoch`），伴随分布头误差高达 `262.16 m`（产生 $\Delta_{\mathrm{blend}} = -8.23\text{ m}$ 拖累）；切换至 `bs=16`（`8 steps/epoch`）并联合 `SC-BRN` 后，$\hat{r}_{\mathrm{ld}}$ MAE 降至 **`85.55 m`**（拖累缩至 `-0.65 m`）。按恒等式 $\mathrm{MAE}(\hat{r}, r) = \mathrm{MAE}(\hat{r}_{\mathrm{proto}}, r) - \Delta_{\mathrm{blend}}$ 作算术拆分，融合拖累差值（`-2.43 m`）占 `Q4 @ 25%` 交互项 $I_{\mathrm{MAE}} = -8.47 \pm 4.12\text{ m}$（3/3 种子同向，双侧 $p = 0.071$）的 **`28.7%`**（未舍入单元均值比为 `28.78%`，详见 [06. 扩展机制 `SC-BRN`](06-scbrn-batch-renorm.md)）。
 2. **`12.5%` 极稀疏静默保护与 $\rho_{\mathrm{sup}} = 0$ 执行细节**：在全部 `Q1–Q5 @ 12.5%`（最稀疏档训练窗 $N_{\mathrm{tr}} \in \{61, 71, 81\} \le 85$）上，$\rho_{\mathrm{sup}} = 0.0000$ 使当步融合权重 $w_{\mathrm{ld}}$、经由直通路径回传至主干的梯度系数以及分布辅助损失系数均归零。内部探针显示，此时被隔离的潜伏分布头若强行输出，其 MAE 将高达 **`320.0–334.8 m`**，`GHLD` 的对数零点静默机制有效阻断了该误差进入最终输出与主干梯度。需严谨说明的是：**$\rho_{\mathrm{sup}} = 0$ 仅将当步的融合权重与辅助损失系数乘零，但 `GHLD` 分布子网的前向计算（含训练态 `Dropout(0.15)`）仍在每步照常执行，且损失计算仍会先对 KL 散度求值再乘以 `0`**。因此，`12.5%` 消融中 Full 与 `w/o GHLD` 重训之间观测到的差值（`bs=16` 下 `+0.22 ± 3.69 m`、`bs=64` 下 `+2.43 ± 7.86 m`）**不能唯一归因于初始化阶段的随机数消耗**，亦不能仅依据 $\rho_{\mathrm{sup}} = 0$ 的数学公式宣称两者的训练优化轨迹逐位一致（实际同时涉及初始化随机状态偏移、每步 `Dropout` 随机数消耗及浮点执行细节差异）。
 3. **跨窗对照中的 $\rho_{\mathrm{sup}}$ 匹配说明**：专题 08 §5.5 的同航段跨窗对照中，仅 `100%` 与 `12.5%` 两端精确满足 $\Delta\rho_{\mathrm{sup}} = 0.0$（中间 `50% / 25%` 同航段对照因 `s9` 窗口切分改变训练窗数而存在 $\Delta\rho_{\mathrm{sup}} \neq 0$）；在端点 $\rho_{\mathrm{sup}}$ 恒定甚至为零的条件下，`f64 SCM` 长窗多快拍（`9 s`）相对短窗（`1 s`）的 `-20.54` 至 `-51.52 m` 误差降低依然成立，伴随输入频域相干度提升 $\Delta c_{\mathrm{freq}} = +0.1479$（满样本下门控 Sigmoid 值变化 `+0.0163`），排除了仅由 $\rho_{\mathrm{sup}}$ 阈值差异导致的单因素解释（不过 `s9` 同时改变验证隔离带、训练窗数、更新步数与频点子集）。
 
@@ -242,7 +242,7 @@ $$
 
 `GHLD` 汲取了通用标签分布学习（LDL）将单值监督转化为概率单纯形平滑分布的思想，但在训练范式、锚点空间、监督动力学与读出结构上与既有文献存在严格本质区分（表 4-1）：
 
-| 对比维度 | Geng (2016) 通用 LDL 框架 | Ge et al. (2022) 水声测距 LD-TL 框架 | 本工作 `CPK-Net` 机制 ③（`GHLD`） |
+| 对比维度 | Geng (2016) 通用 LDL 框架 | Ge et al. (2022) 水声测距 LD-TL 框架 | 本工作 `CPK-Net` 扩展机制 `GHLD` |
 | :--- | :--- | :--- | :--- |
 | **任务与训练范式** | 监督标签分布学习（最大熵模型 / BP 神经网络，单阶段） | 两阶段迁移学习：海量 `KRAKEN` 简正波仿真源域预训练 + 少量实测微调（Sec. II.A, Fig. 1） | **单阶段目标海试从头训练**，不依赖物理仿真预训练库或源–目标域迁移 |
 | **标签 / 锚点空间定义** | 离散预定义标签集合 $\{y_1, \dots, y_c\}$ | 数据集真实离散 GPS 距离观测点作为 $J=165$ 个分类类别（Sec. III.A, p. 4143） | 仅由训练集拟合的**标准化连续距离空间 $[-2.2, +2.2]$ 上 $K=64$ 个固定虚拟锚点**（标签为基于拖船轨迹的水平距离代理），与测试集轨迹坐标解耦 |
@@ -253,11 +253,11 @@ $$
 
 ### 4.2 规范参考文献
 
-1. **Geng, X.** (2016). Label distribution learning. *IEEE Transactions on Knowledge and Data Engineering*, 28(7), 1734–1748 (preprint `arXiv:1408.6027v2`, pp. 1–14). 本地预印本：[Label Distribution Learning.pdf](<../papers_reference/architecture_papers/Label Distribution Learning.pdf>)（参见 Section 1, pp. 1–3；Section 3, Eqs. (1)–(3), p. 4；Section 4.2–4.3, Eqs. (5)–(7), pp. 4–6；Section 5.1, Fig. 3, pp. 6–7）。
-2. **Ge, F.-X., Bai, Y., Li, M., Zhu, G., & Yin, J.** (2022). Label distribution-guided transfer learning for underwater source localization. *The Journal of the Acoustical Society of America*, 151(6), 4140–4149. DOI: `10.1121/10.0011741`. 本地原文：[Label distribution-guided transfer learning for underwater source localization.pdf](<../papers_reference/architecture_papers/Label distribution-guided transfer learning for underwater source localization.pdf>)（参见 Section I–II.C, Fig. 1, Eqs. (4)–(13), pp. 4140–4143；Section III.A–B, Table II, pp. 4143–4146）。
-3. **Snell, J., Swersky, K., & Zemel, R.** (2017). Prototypical networks for few-shot learning. *Advances in Neural Information Processing Systems (NeurIPS)*, 30, `arXiv:1703.05175`. 本地原文：[Prototypical Networks for Few-shot Learning.pdf](<../papers_reference/architecture_papers/Prototypical Networks for Few-shot Learning.pdf>)。
-4. **Vinyals, O., Blundell, C., Lillicrap, T., Kavukcuoglu, K., & Wierstra, D.** (2016). Matching networks for one shot learning. *Advances in Neural Information Processing Systems (NeurIPS)*, 29, `arXiv:1606.04080`. 本地原文：[Matching Networks for One Shot Learning.pdf](<../papers_reference/architecture_papers/Matching Networks for One Shot Learning.pdf>)。
+1. **Geng, X.** (2016). Label distribution learning. *IEEE Transactions on Knowledge and Data Engineering*, 28(7), 1734–1748 (preprint `arXiv:1408.6027v2`, pp. 1–14). 预印本（Zotero）：[Label Distribution Learning](zotero://select/library/items/FSQABNLF)（参见 Section 1, pp. 1–3；Section 3, Eqs. (1)–(3), p. 4；Section 4.2–4.3, Eqs. (5)–(7), pp. 4–6；Section 5.1, Fig. 3, pp. 6–7）。
+2. **Ge, F.-X., Bai, Y., Li, M., Zhu, G., & Yin, J.** (2022). Label distribution-guided transfer learning for underwater source localization. *The Journal of the Acoustical Society of America*, 151(6), 4140–4149. DOI: `10.1121/10.0011741`. 原文（Zotero）：[Label distribution-guided transfer learning for underwater source localization](zotero://select/library/items/DKJD5TP3)（参见 Section I–II.C, Fig. 1, Eqs. (4)–(13), pp. 4140–4143；Section III.A–B, Table II, pp. 4143–4146）。
+3. **Snell, J., Swersky, K., & Zemel, R.** (2017). Prototypical networks for few-shot learning. *Advances in Neural Information Processing Systems (NeurIPS)*, 30, `arXiv:1703.05175`. 原文（Zotero）：[Prototypical Networks for Few-shot Learning](zotero://select/library/items/LENBIZPP)。
+4. **Vinyals, O., Blundell, C., Lillicrap, T., Kavukcuoglu, K., & Wierstra, D.** (2016). Matching networks for one shot learning. *Advances in Neural Information Processing Systems (NeurIPS)*, 29, `arXiv:1606.04080`. 原文（Zotero）：[Matching Networks for One Shot Learning](zotero://select/library/items/BHGNDHRQ)。
 
 ---
 
-实现源码、变量名与审计账本映射见 [工程实现与审计溯源总表](traceability.md)。
+实现源码、变量名与审计账本映射见 [源码与数据溯源表](traceability.md)。

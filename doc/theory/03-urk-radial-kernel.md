@@ -1,6 +1,6 @@
-# 05. 机制 ① `URK`：无增广原型同步与径向幅值核
+# 03. 扩展机制 `URK`：无增广原型同步与径向幅值核
 
-> ### 论文写作速查卡（机制 ①）
+> ### 论文写作速查卡（扩展机制 `URK`）
 > - **规范中英术语**：**`URK`**（*Unaugmented-Prototype Radial-Norm Kernel*，**无增广原型同步与径向幅值惩罚**）；隶属总体架构 **`CPK-Net`**（*Complex Prototype-Kernel Network*，复值原型核网络），以 **`CPK-Base`** 为退化锚点。
 > - **一句话核心机制**：在训练期以**统计隔离双前向**避免将当前步谱增广输入直接写入支持集原型（轮末指数滑动平均保留率 $\alpha_{\mathrm{ema}} = 0.50$），并在单位超球面方向核之外补齐**相干条件门控的查询条件化截断平方径向惩罚**与**有界局部径向残差通道**，以微弱参数开销保留超球面投影舍弃的跨样本学习特征幅值尺度。
 > - **参数增量与核心实证数值**：
@@ -32,7 +32,7 @@ flowchart TD
     Mem --> Kernel
     EClean -. "训练批内实时支持集采用干净径向基准" .-> Kernel
 
-    Kernel --> Softmax["存在异 ID 时 LOO 屏蔽 + Softmax 核权重 w_ij"]
+    Kernel --> Softmax["存在异 ID 时 自匹配屏蔽 + Softmax 核权重 w_ij"]
     Softmax --> Ctx["上下文聚合: r_tilde_nw, z_ctx, e_ctx = sum_j w_ij e_j^sup"]
     Ctx --> DeltaE["截断局部径向残差 Delta_e = clip(e_i - e_ctx, -2.5, 2.5)"]
     QFeat --> ResHead["有界局部残差头 (129 维输入 -> 0.60 * tanh) -> 原型分支 r_tilde_proto"]
@@ -63,7 +63,7 @@ flowchart TD
 
 1. **增广输入直接冲刷记忆库几何**：若直接将经过大幅度包络扰动的查询特征写入支持集记忆库，不仅会在轮末指数滑动平均（EMA）中引入方向抖动，更会直接把随机的 $[0.35, 2.85]$ 增益波动混入支持集径向基准坐标 $e_j^{\mathrm{sup}}$，淹没编码器学得的与距离相关的温和特征幅值差异；
 2. **朴素双前向引发归一化统计冲突**：若为获取无增广原型而简单地对未增广原始流增加一次常规前向，则会触发两类统计冲突：
-   - 若在训练态下不做隔离地执行两次前向，骨干网络中 24 个复值批归一化/批重归一化层（48 个实值通道实例）的滑动均值、滑动方差及步数计数器会在每个优化步被更新两次，使机制 ④ `SC-BRN` 的 200 步线性预热周期被人为腰斩，并使 `CIPK` 的跨通道变异系数滑动均值 $v_{\mathrm{run}}$ 被无增广统计二次刷写；
+   - 若在训练态下不做隔离地执行两次前向，骨干网络中 24 个复值批归一化/批重归一化层（48 个实值通道实例）的滑动均值、滑动方差及步数计数器会在每个优化步被更新两次，使扩展机制 `SC-BRN` 的 200 步线性预热周期被人为腰斩，并使 `CIPK` 的跨通道变异系数滑动均值 $v_{\mathrm{run}}$ 被无增广统计二次刷写；
    - 若为避免更新缓冲区而临时将骨干切换至评估态来提取干净原型，则在训练早期（尤其是前 200 步滑动统计尚未收敛时）干净通路会强制采用尚未收敛的全局滑动统计归一化，而同一步的查询通路仍采用当前小批统计 $(\boldsymbol{\mu}_B, \boldsymbol{\sigma}_B)$ 归一化，人为制造支持原型与查询特征之间的尺度错位。
 
 `URK` 通过**训练态批统计一致 + 统计隔离保护**的双前向设计，配以**查询条件化的截断平方径向惩罚**与**有界局部径向残差通道**，以 `+70` 个可训练参数的轻量开销应对上述矛盾。
@@ -80,7 +80,7 @@ flowchart TD
    该通路在**保持网络处于训练态的无梯度上下文**中执行，使批统计计算模式与同一步查询通路保持一致；具体统计隔离策略按归一化层类型区分：
    - 对 `SC-BRN` 层，开启运行统计冻结标志以阻止其更新滑动均值、滑动方差与预热步数计数器（同时注明：`SC-BRN` 在 $B < 2$ 的单样本回退分支下本身也不更新步数跟踪计数）；
    - 对标准批归一化层（例如关闭 `SC-BRN` 时），在进入前保存其运行均值、运行方差与跟踪步数快照，前向过程中允许其按训练态暂时更新，离开该通路时再无条件恢复至进入前快照；
-   - 因骨干保持训练态，机制 ② `CIPK` 内部的训练期 `Dropout` 在此通路中仍会执行并消耗随机数；
+   - 因骨干保持训练态，扩展机制 `CIPK` 内部的训练期 `Dropout` 在此通路中仍会执行并消耗随机数；
    - 此通路严禁更新 `CIPK` 的跨通道变异系数滑动均值 $v_{\mathrm{run}}$，仅允许更新 `URK` 自身的径向基准统计 $(\mu_u, \sigma_u)$。
 
    在无梯度模式下输入 $(\mathbf{X}_{\mathrm{dep}}^{\mathrm{raw}}, \mathbf{X}_{\mathrm{lag}}^{\mathrm{raw}})$ 计算无增广表征：
@@ -102,7 +102,7 @@ flowchart TD
   $$
 
   当启用 `URK` 时，由于无增广原型的单轮随机方差低于增广特征，旧原型保留系数由退化基座 `CPK-Base` 的 $\alpha_{\mathrm{ema}} = 0.30$ 提升至 **$\alpha_{\mathrm{ema}} = 0.50$**，进一步平抑支持集原型轨迹的跨轮抖动。评估期记忆库严格只读，仅读取全部已同步有效训练槽，不读取同批测试样本信息、不更新任何统计量，满足单样本置换不变性与评估批切分无关性。
-- **训练批内支持–查询非对称径向设计**：在每个训练步的混合支持集（当前批 $B$ 个实时样本与批外有效历史记忆库非空时按 $\max(1, \operatorname{round}(0.75\,K))$ 无放回子采样的冻结原型拼接，存在异 ID 候选时施加留一法自匹配屏蔽）中，当前批样本作为支持原型时，方向嵌入与跨频嵌入采用带梯度的查询通路表征 $(\mathbf{z}_j, \mathbf{s}_j)$ 以保持批内情景端到端可微性，但**支持侧径向坐标显式替换为无增广干净基准 $e_j^{\mathrm{clean}}$**，而**查询侧径向坐标保留增广后的 $e_i^{\mathrm{aug}}$**。这种非对称设计避免增广增益直接污染支持侧径向基准，同时在查询侧保留合法包络幅值扰动。
+- **训练批内支持–查询非对称径向设计**：在每个训练步的混合支持集（当前批 $B$ 个实时样本与批外有效历史记忆库非空时按 $\max(1, \operatorname{round}(0.75\,K))$ 无放回子采样的冻结原型拼接，存在异 ID 候选时施加自匹配屏蔽）中，当前批样本作为支持原型时，方向嵌入与跨频嵌入采用带梯度的查询通路表征 $(\mathbf{z}_j, \mathbf{s}_j)$ 以保持批内情景端到端可微性，但**支持侧径向坐标显式替换为无增广干净基准 $e_j^{\mathrm{clean}}$**，而**查询侧径向坐标保留增广后的 $e_i^{\mathrm{aug}}$**。这种非对称设计避免增广增益直接污染支持侧径向基准，同时在查询侧保留合法包络幅值扰动。
 
 ### 2.2 无校准对数均方根幅值 $u_i$ 与干净统计标准化坐标 $e_i$
 
@@ -130,7 +130,7 @@ $$
 
 ### 2.3 相干条件径向门控与查询条件化截断平方惩罚
 
-依托前端滞后流 $\mathbf{X}_{\mathrm{lag}}$ 提取的无梯度三维相干描述符 $\mathbf{c}_{\mathrm{ind},i} = [c_{\mathrm{eng},i}, c_{\mathrm{spat},i}, c_{\mathrm{freq},i}]^\top \in \mathbb{R}^3$（分别表示有界宽带对数总能量、跨阵元空间滞后相对幅值比与相邻频点相位相干度），`URK` 通过单层线性门控输出非负、有界的查询条件化径向惩罚系数：
+依托前端滞后流 $\mathbf{X}_{\mathrm{lag}}$ 提取的无梯度三维相干描述符（定义见[分册 07 §2.6](07-net-objective-and-switches.md)） $\mathbf{c}_{\mathrm{ind},i} = [c_{\mathrm{eng},i}, c_{\mathrm{spat},i}, c_{\mathrm{freq},i}]^\top \in \mathbb{R}^3$（分别表示有界宽带对数总能量、跨阵元空间滞后相对幅值比与相邻频点相位相干度），`URK` 通过单层线性门控输出非负、有界的查询条件化径向惩罚系数：
 
 $$
 \gamma_{\mathrm{rad}}(\mathbf{c}_{\mathrm{ind},i}) = 2\,\sigma\!\left(\mathbf{w}_{\mathrm{rad}}^\top \mathbf{c}_{\mathrm{ind},i} + b_{\mathrm{rad}}\right) \in (0, 2)
@@ -144,7 +144,7 @@ $$
 \ell_{ij}^{\mathrm{rad}} = -\gamma_{\mathrm{rad}}(\mathbf{c}_{\mathrm{ind},i})\,\min\!\left(\left(e_i - e_j^{\mathrm{sup}}\right)^2,\; 4.0\right)
 $$
 
-将其叠加到主干方向对数得分 $\gamma_{\mathrm{dir}}\langle\mathbf{z}_i, \mathbf{z}_j^{\mathrm{sup}}\rangle$（以及可选机制 ② 跨频干涉项）后经 softmax 归一化，得到核注意力权重：
+将其叠加到主干方向对数得分 $\gamma_{\mathrm{dir}}\langle\mathbf{z}_i, \mathbf{z}_j^{\mathrm{sup}}\rangle$（以及可选扩展机制 `CIPK` 的跨频干涉项）后经 softmax 归一化，得到核注意力权重：
 
 $$
 w_{ij} \propto K_{\mathrm{dir}}(i, j)\cdot K_{\mathrm{rad}}(i, j)\cdot K_{\mathrm{cf}}(i, j)^{\mathbf{1}_{\mathrm{CIPK}}\psi(\mathbf{c}_{\mathrm{ind},i})}
@@ -174,7 +174,7 @@ $$
 \hat{\tilde{r}}_{\mathrm{proto},i} = \hat{\tilde{r}}_{\mathrm{nw},i} + 0.60\,\tanh\!\left(f_{\mathrm{res}}\!\left([\tilde{\mathbf{h}}_i,\; \mathbf{z}_i - \mathbf{z}_{\mathrm{ctx},i},\; \Delta e_i]\right)\right)
 $$
 
-该通道为局部残差 MLP 提供了关于查询与支持上下文相对幅值差异的显式标量特征；$0.60\sigma_r$ 的双曲正切上界将原型分支 $\hat{r}_{\mathrm{proto},i}$ 的残差幅值严格限制在 $[r_{\min} - 0.60\sigma_r,\, r_{\max} + 0.60\sigma_r]$（启用 `GHLD` 后，最终预测还需与 $\hat{r}_{\mathrm{ld}} \in [\mu_r - 2.2\sigma_r,\, \mu_r + 2.2\sigma_r]$ 做凸组合，见 [分册 04 §3.3](04-base-prototype-memory-rnc.md)）。
+该通道为局部残差 MLP 提供了关于查询与支持上下文相对幅值差异的显式标量特征；$0.60\sigma_r$ 的双曲正切上界将原型分支 $\hat{r}_{\mathrm{proto},i}$ 的残差幅值严格限制在 $[r_{\min} - 0.60\sigma_r,\, r_{\max} + 0.60\sigma_r]$（启用 `GHLD` 后，最终预测还需与 $\hat{r}_{\mathrm{ld}} \in [\mu_r - 2.2\sigma_r,\, \mu_r + 2.2\sigma_r]$ 做凸组合，见 [分册 01 §5.3](01-base-architecture.md)）。
 
 **参数增量精确核算**：启用 `URK` 仅新增两处极轻量级参数——查询条件化径向门控线性层（$3 \times 1 + 1 = 4$）以及局部残差头输入维度由 $128 \to 129$ 引起的首层层归一化增量（$+2$）与首层全连接增量（$1 \times 64 = +64$），**总参数增量精确为 `+70`**（仅占完整 `CPK-Net` `168,084` 参数的 $0.042\%$）。
 
@@ -226,7 +226,7 @@ $$
 综合上述闭环实证，可明确 `URK` 的适用边界与三种理论改进方向：
 - **适用边界**：`URK` 仅增加 `+70` 个参数，在学习特征径向分布较对齐的局部工况（如 `Q1 @ 100%`）呈现均值改善趋势，但在 `100%` 满密度下并不具备跨批量一致的宏平均增益（`SCM Q1–Q4, bs=64` 为 `-0.24 ± 2.79 m`），且在**跨 CPA 航段存在显著学习特征径向偏移并叠加极稀疏支持集（$N_{\mathrm{tr}} < 100$）**时存在近邻惩罚饱和与过约束风险。
 - **未来理论改进方向**：
-  1. **样本量自适应径向门控退火**：借鉴机制 ③ `GHLD` 的支持集密度先验 $\rho_{\mathrm{sup}} \in [0, 1]$，将径向惩罚系数修正为 $\tilde{\gamma}_{\mathrm{rad}} = \rho_{\mathrm{sup}}^{\kappa}\,\gamma_{\mathrm{rad}}(\mathbf{c}_{\mathrm{ind}})$（$\kappa > 0$），在极稀疏支持集下自动收缩径向惩罚、避免排斥稀缺真近邻；
+  1. **样本量自适应径向门控退火**：借鉴扩展机制 `GHLD` 的支持集密度先验 $\rho_{\mathrm{sup}} \in [0, 1]$，将径向惩罚系数修正为 $\tilde{\gamma}_{\mathrm{rad}} = \rho_{\mathrm{sup}}^{\kappa}\,\gamma_{\mathrm{rad}}(\mathbf{c}_{\mathrm{ind}})$（$\kappa > 0$），在极稀疏支持集下自动收缩径向惩罚、避免排斥稀缺真近邻；
   2. **航段级无监督去均值对齐**：在支持连续观测流的部署场景下，对测试航段（或滑动时间窗）的特征对数均方根幅值 $u_i$ 执行在线分位数或均值对齐，抑制跨航段常数偏移；
   3. **重尾鲁棒径向惩罚替换**：用对大偏移呈现对数渐近增长的 Cauchy/Student-$t$ 惩罚 $-\gamma_{\mathrm{rad}}\ln\bigl(1 + (e_i - e_j^{\mathrm{sup}})^2 / \nu\bigr)$ 替代截断平方惩罚，柔化跨 CPA 偏移区间的权重压制斜率。
 
@@ -234,7 +234,7 @@ $$
 
 ## 4. 与既有文献的本质差异对照与规范参考文献
 
-| 对比维度 | 经典非参数度量学习（Vinyals et al., 2016; Snell et al., 2017） | 连续回归对比表征（Zha et al., 2023; Zhao et al., 2026） | 本文机制 ① **`URK`** |
+| 对比维度 | 经典非参数度量学习（Vinyals et al., 2016; Snell et al., 2017） | 连续回归对比表征（Zha et al., 2023; Zhao et al., 2026） | 本文扩展机制 **`URK`** |
 | :--- | :--- | :--- | :--- |
 | **嵌入空间与匹配因子** | 纯欧氏空间或单一单位超球面余弦空间（方向与幅值混叠或完全舍弃幅值） | Zha et al. 主用负欧氏距离；Zhao et al. 使用欧氏度量配合二维矩形近邻阈值 | 在 $\mathbb{S}^{63} \times [-4, 4]$ 上将方向余弦项与**查询条件化截断平方径向惩罚**组合成未归一化匹配因子，在不施加距离单调性约束的前提下引入学习特征幅值维度 |
 | **增广下的原型同步机制** | 情景式小样本分类直接以前向样本作为支持集，无跨轮增广–无增广分离与归一化统计保护 | 无持久化支持集原型记忆库，仅在批内或双视图上计算对比损失 | **训练态无梯度统计隔离双前向**：避免将当前步谱增广输入直接写入记忆库（共享主干权重与查询侧统计仍受增广塑形）；BRN 冻结统计、标准 BN 暂更新后恢复，首次有效槽直接写入轮内均值，后续轮末以 $\alpha_{\mathrm{ema}} = 0.50$ 同步 |
@@ -243,14 +243,14 @@ $$
 
 ### 规范参考文献
 
-1. **Snell, J., Swersky, K., & Zemel, R. (2017).** Prototypical networks for few-shot learning. *Advances in Neural Information Processing Systems (NeurIPS)*, `arXiv:1703.05175v2`. 本地 PDF：[Prototypical Networks for Few-shot Learning.pdf](../papers_reference/architecture_papers/Prototypical%20Networks%20for%20Few-shot%20Learning.pdf)（重点核对 Section 2.2, Eq. (1)–(2), p. 2；Section 2.3 正则 Bregman 散度与指数族密度对应分析, Eq. (3)–(6), p. 3；Section 2.4, Eq. (7)–(8), p. 4）.
-2. **Vinyals, O., Blundell, C., Lillicrap, T., Kavukcuoglu, K., & Wierstra, D. (2016).** Matching networks for one shot learning. *Advances in Neural Information Processing Systems (NeurIPS)*, `arXiv:1606.04080v2`. 本地 PDF：[Matching Networks for One Shot Learning.pdf](../papers_reference/architecture_papers/Matching%20Networks%20for%20One%20Shot%20Learning.pdf)（重点核对 Section 2.1, Eq. (1), p. 3；Section 2.1.1–2.2 情景支持–查询训练原则, Eq. (2), pp. 3–4；Section 5 支持集扩展讨论, p. 8）.
-3. **Ioffe, S. (2017).** Batch renormalization: Towards reducing minibatch dependence in batch-normalized models. *Advances in Neural Information Processing Systems (NeurIPS)*, `arXiv:1702.03275v2`. 本地 PDF：[Batch Renormalization Towards Reducing Minibatch Dependence in Batch-Normalized Models.pdf](../papers_reference/architecture_papers/Batch%20Renormalization%20Towards%20Reducing%20Minibatch%20Dependence%20in%20Batch-Normalized%20Models.pdf)（重点核对 Section 2–3 训练–推理统计失配与预热调度机理, Algorithm 1, pp. 2–4；说明双前向统计隔离对保持 200 步预热节奏的必要性）.
-4. **Zha, K., Cao, P., Son, J., Yang, Y., & Katabi, D. (2023).** Rank-N-Contrast: Learning continuous representations for regression. *Advances in Neural Information Processing Systems (NeurIPS 2023)*, `arXiv:2210.01189v2`. 本地 PDF：[Rank-N-Contrast Learning Continuous Representations for Regression.pdf](../papers_reference/architecture_papers/Rank-N-Contrast%20Learning%20Continuous%20Representations%20for%20Regression.pdf)（重点核对 Section 3, Eq. (1)–(3), pp. 3–4；Section 4, Definition 1 & Theorems 1–3, pp. 4–5）.
-5. **Zhao, J., Qin, Z., Ma, B., Lan, W., Liu, B., & Pang, S. (2026).** MTCL-Net: A multi-task contrastive learning network for underwater acoustic source ranging. *Remote Sensing*, 18(9), 1343. DOI: `10.3390/rs18091343`. 本地 PDF：[MTCL-Net A multi-task contrastive learning network for underwater acoustic source ranging.pdf](../papers_reference/architecture_papers/MTCL-Net%20A%20multi-task%20contrastive%20learning%20network%20for%20underwater%20acoustic%20source%20ranging.pdf)（重点核对 Section 3.2.2 距离边界单侧相邻样本支持缺失分析, p. 13）.
-6. **Nadaraya, E. A. (1964).** On estimating regression. *Theory of Probability and Its Applications*, 9(1), 141–142.（未附本地 PDF）.
-7. **Watson, G. S. (1964).** Smooth regression analysis. *Sankhyā: The Indian Journal of Statistics, Series A*, 26(4), 359–372.（未附本地 PDF）.
+1. **Snell, J., Swersky, K., & Zemel, R. (2017).** Prototypical networks for few-shot learning. *Advances in Neural Information Processing Systems (NeurIPS)*, `arXiv:1703.05175v2`. Zotero：[Prototypical Networks for Few-shot Learning](zotero://select/library/items/LENBIZPP)（重点核对 Section 2.2, Eq. (1)–(2), p. 2；Section 2.3 正则 Bregman 散度与指数族密度对应分析, Eq. (3)–(6), p. 3；Section 2.4, Eq. (7)–(8), p. 4）.
+2. **Vinyals, O., Blundell, C., Lillicrap, T., Kavukcuoglu, K., & Wierstra, D. (2016).** Matching networks for one shot learning. *Advances in Neural Information Processing Systems (NeurIPS)*, `arXiv:1606.04080v2`. Zotero：[Matching Networks for One Shot Learning](zotero://select/library/items/BHGNDHRQ)（重点核对 Section 2.1, Eq. (1), p. 3；Section 2.1.1–2.2 情景支持–查询训练原则, Eq. (2), pp. 3–4；Section 5 支持集扩展讨论, p. 8）.
+3. **Ioffe, S. (2017).** Batch renormalization: Towards reducing minibatch dependence in batch-normalized models. *Advances in Neural Information Processing Systems (NeurIPS)*, `arXiv:1702.03275v2`. Zotero：[Batch Renormalization Towards Reducing Minibatch Dependence in Batch-Normalized Models](zotero://select/library/items/AQGHTG9A)（重点核对 Section 2–3 训练–推理统计失配与预热调度机理, Algorithm 1, pp. 2–4；说明双前向统计隔离对保持 200 步预热节奏的必要性）.
+4. **Zha, K., Cao, P., Son, J., Yang, Y., & Katabi, D. (2023).** Rank-N-Contrast: Learning continuous representations for regression. *Advances in Neural Information Processing Systems (NeurIPS 2023)*, `arXiv:2210.01189v2`. Zotero：[Rank-N-Contrast Learning Continuous Representations for Regression](zotero://select/library/items/KKRI5W8Y)（重点核对 Section 3, Eq. (1)–(3), pp. 3–4；Section 4, Definition 1 & Theorems 1–3, pp. 4–5）.
+5. **Zhao, J., Qin, Z., Ma, B., Lan, W., Liu, B., & Pang, S. (2026).** MTCL-Net: A multi-task contrastive learning network for underwater acoustic source ranging. *Remote Sensing*, 18(9), 1343. DOI: `10.3390/rs18091343`. Zotero：[MTCL-Net A multi-task contrastive learning network for underwater acoustic source ranging](zotero://select/library/items/3L83PWT3)（重点核对 Section 3.2.2 距离边界单侧相邻样本支持缺失分析, p. 13）.
+6. **Nadaraya, E. A. (1964).** On estimating regression. *Theory of Probability and Its Applications*, 9(1), 141–142.（Zotero 未收录 PDF）.
+7. **Watson, G. S. (1964).** Smooth regression analysis. *Sankhyā: The Indian Journal of Statistics, Series A*, 26(4), 359–372.
 
 ---
 
-实现源码、变量名与审计账本映射见 [工程实现与审计溯源总表](traceability.md)。
+实现源码、变量名与审计账本映射见 [源码与数据溯源表](traceability.md)。
