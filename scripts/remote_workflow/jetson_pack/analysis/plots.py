@@ -4,7 +4,7 @@ Reads audited deliverables from ``summary_dir`` (default
 ``output/data/topic11-jetson-edge-summary/``) and optional raw artifacts from
 ``raw_dir`` (default ``<summary-dir>/raw``), plus the three read-only
 historical Q3 12.5% MAE reference tables specified in
-``doc/topic11/archive/task-spec.md §4.3``:
+``archive/topic11/archive/task-spec.md §4.3``:
 - ``output/data/topic08-supplemental-summary/main_matrix_completed.csv``
 - ``output/data/topic09-field-baselines-summary/main_matrix_completed.csv``
 - ``output/data/topic10-complete-sparse-summary/aggregated_metrics.csv``
@@ -42,7 +42,7 @@ Engineering & scientific-integrity invariants:
 from __future__ import annotations
 
 if __name__ == "__main__":
-    raise SystemExit("E_ARCHIVE_ONLY: historical Topic 11 CLI retired. See doc/topic11/README.md.")
+    raise SystemExit("E_ARCHIVE_ONLY: historical Topic 11 CLI retired. See archive/topic11/README.md.")
 
 import csv
 from decimal import Decimal, localcontext
@@ -745,7 +745,7 @@ def load_q3_sparse_historical_mae(
 ) -> dict[str, dict[str, Any]]:
     """Load verified historical Q3 12.5% MAE for all 10 methods (unique 1-row match).
 
-    Strictly implements the exact source table in ``doc/topic11/archive/task-spec.md §4.3``:
+    Strictly implements the exact source table in ``archive/topic11/archive/task-spec.md §4.3``:
     - Topic 08 ``main_matrix_completed.csv``:
         ``scope=Q3, batch_size=16, variant=wo_bc_backbone`` -> ``mae_12p5pct_m`` (CPK-Base)
         ``scope=Q3, batch_size=16, variant=complex_FreqConformer_LD`` -> ``mae_12p5pct_m``

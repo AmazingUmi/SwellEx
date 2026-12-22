@@ -5,7 +5,7 @@ torch / psutil).  ``TorchCudaGpuPulseAdapter`` imports ``torch`` lazily inside
 its methods only when executing a real CUDA 256 MiB calibration pulse; offline
 tests use ``SimulatedGpuPulseAdapter`` with zero GPU dependencies.
 
-Design contract (see ``doc/topic11/tasks/remediation.md`` section A.2 and
+Design contract (see ``archive/topic11/tasks/remediation.md`` section A.2 and
 section 3.3 "memory sampling"):
 
 * ``ProcessMemorySampler`` runs *outside* the measured process (thread of a

@@ -6,7 +6,7 @@
 
 21 通道垂直阵列的 Q3 首窗需积累 **9 s** 声压，距离对应的窗中心已落后窗末 **4.5 s**。两者描述同一观测窗。声压到齐后才开始计整窗处理，到主机取得距离为止。窗中心到出值的滞后还要计入这段计算。声学积累与进程启动能否重叠未测。
 
-[第一轮 R1](../topic11/reports/v01/E-02.md) 的 15 W Q3 四条主路径各跑三轮，每轮 700 窗，均小于 1,000 ms。另有各三轮、每轮 60 窗的独立 1 Hz 回放，计唤醒后处理，不计下次唤醒前的睡眠。扩至双档、两密度和六后端，Q3 共 24 组完整回放零超时，23 组时延均值的样本 CV 低于 10%。唯一例外为 15 W 稀疏 CPU4（17.266%）。其中 16 组有按秒唤醒记录，另 8 组没有。零超时不能保证海上硬实时。
+[第一轮 R1](../../archive/topic11/reports/v01/E-02.md) 的 15 W Q3 四条主路径各跑三轮，每轮 700 窗，均小于 1,000 ms。另有各三轮、每轮 60 窗的独立 1 Hz 回放，计唤醒后处理，不计下次唤醒前的睡眠。扩至双档、两密度和六后端，Q3 共 24 组完整回放零超时，23 组时延均值的样本 CV 低于 10%。唯一例外为 15 W 稀疏 CPU4（17.266%）。其中 16 组有按秒唤醒记录，另 8 组没有。零超时不能保证海上硬实时。
 
 ### 表 1　15 W Q3 部署主表
 
@@ -23,13 +23,13 @@ REVIEW RENDER — R1 strict: FAIL (NOT approved for publication)
 
 全量（full）和稀疏（sparse）分别使用 100% 和 12.5% 的拟合密度。各列按资产和路径并列，来自不同批次。Flags 横线表示没有代理、抽样或时延 CV 超限标记。
 
-- **精度与体积**　MAE 是 [H-02](../topic11/reports/v03/H-02.md) 和 [H-03](../topic11/reports/v03/H-03.md) 新验的单权重板端预测对真值的平均绝对误差，每路 700 窗。载荷取 [E-03](../topic11/reports/v01/E-03.md) 修订推理张量字节除以 2²⁰，含推理缓冲和有效原型。
-- **进程内存**　[I-02](../topic11/reports/v01/I-02.md) 启动 RSS 取三轮启动至就绪采样峰的最大值，稳态 RSS 取三轮中位数的中位数。原生 GPU 只作参照，没有独立 RSS 或 1 Hz 功率。
-- **时延与功率**　[E-02](../topic11/reports/v01/E-02.md) 整窗均值、合并 P99（R7 线性插值）、最大值和超时取每组 2,100 窗，CV 取三轮均值。[E-04](../topic11/reports/v01/E-04.md) 总功率来自独立 1 Hz 回放。
+- **精度与体积**　MAE 是 [H-02](../../archive/topic11/reports/v03/H-02.md) 和 [H-03](../../archive/topic11/reports/v03/H-03.md) 新验的单权重板端预测对真值的平均绝对误差，每路 700 窗。载荷取 [E-03](../../archive/topic11/reports/v01/E-03.md) 修订推理张量字节除以 2²⁰，含推理缓冲和有效原型。
+- **进程内存**　[I-02](../../archive/topic11/reports/v01/I-02.md) 启动 RSS 取三轮启动至就绪采样峰的最大值，稳态 RSS 取三轮中位数的中位数。原生 GPU 只作参照，没有独立 RSS 或 1 Hz 功率。
+- **时延与功率**　[E-02](../../archive/topic11/reports/v01/E-02.md) 整窗均值、合并 P99（R7 线性插值）、最大值和超时取每组 2,100 窗，CV 取三轮均值。[E-04](../../archive/topic11/reports/v01/E-04.md) 总功率来自独立 1 Hz 回放。
 
 ## 2　首次输出与稳态
 
-[正式补测](../topic11/reports/v02/I-01.md)在 15 W 下为每条路径启动三个独立进程，CPU1 读检查点，TRT 装载单个引擎。未清页缓存，不能称为冷磁盘启动。表 2 各列独立取三轮中位数，单位 ms。就绪和首输出从父进程发起时算起，包含导入与加载，不能把各列直接相加。
+[正式补测](../../archive/topic11/reports/v02/I-01.md)在 15 W 下为每条路径启动三个独立进程，CPU1 读检查点，TRT 装载单个引擎。未清页缓存，不能称为冷磁盘启动。表 2 各列独立取三轮中位数，单位 ms。就绪和首输出从父进程发起时算起，包含导入与加载，不能把各列直接相加。
 
 **表 2　首次启动、计算和观察等待**
 
@@ -42,7 +42,7 @@ REVIEW RENDER — R1 strict: FAIL (NOT approved for publication)
 
 首窗从空缓冲计算窗口 300。随后重新预热至少 2 s、重置并预填，更新 301–349。活动段包含事件间开销，观察收尾只等待和记录，未增加推理。12 次启动反复使用同一组 50 窗，[600 对预测](../../output/data/topic11-plan-b/v01/I-03/windows.csv)与同路径 V4 完全一致，只验证回连。完整回放时限仍以 R1 为据。
 
-**内存分层。** 稳态 RSS 为 CPU1 约 421–423 MiB、TRT 约 655–657 MiB。20 ms 外采的峰值是下界。按表 2 行序，全程 VmHWM 三轮最高分别为 424.25、660.22、420.63、661.42 MiB。末次 PSS 按共享比例分摊，CPU1 为 413.24–414.17 MiB，TRT 为 642.53–649.00 MiB。两种 TRT 路径的 PyTorch 分配峰均为 118,784 B，保留峰 2 MiB，上下文请求为全量 488,960 B、稀疏 487,936 B。共享页总量和 TRT 实际驻留量未知。以上各层不能相加，也不能从系统可用内存变化推算整机净占用。[分层原表与采样限制](../topic11/reports/v01/I-03.md)
+**内存分层。** 稳态 RSS 为 CPU1 约 421–423 MiB、TRT 约 655–657 MiB。20 ms 外采的峰值是下界。按表 2 行序，全程 VmHWM 三轮最高分别为 424.25、660.22、420.63、661.42 MiB。末次 PSS 按共享比例分摊，CPU1 为 413.24–414.17 MiB，TRT 为 642.53–649.00 MiB。两种 TRT 路径的 PyTorch 分配峰均为 118,784 B，保留峰 2 MiB，上下文请求为全量 488,960 B、稀疏 487,936 B。共享页总量和 TRT 实际驻留量未知。以上各层不能相加，也不能从系统可用内存变化推算整机净占用。[分层原表与采样限制](../../archive/topic11/reports/v01/I-03.md)
 
 ## 3　密度和保真
 
@@ -50,13 +50,13 @@ REVIEW RENDER — R1 strict: FAIL (NOT approved for publication)
 
 **保真衡量迁移偏差。** H v03 六路各验 700 个唯一窗口。两密度 CPU1 和原生 GPU FP32 对冻结历史 CSV 的绝对 ΔMAE 均小于 0.007 m，逐窗最大差小于 0.137 m，满足 0.05 和 0.50 m 门槛。TRT 对同权重板端 GPU 的 ΔMAE 为全量 −0.223 m、稀疏 +0.185 m，均满足绝对值不超过 0.50 m 的聚合标准。最大逐窗差仍达 1.467 和 2.041 m。引擎可见多种张量格式，无法证明全图 FP16。
 
-[历史严格复核](../topic11/reports/v01/E-01.md)中 FP32 为 80/92，稀疏 ACA 和全量迁移 MTCL 在 Q1、Q3 各三路失败。另一参考下通过不改原判。24 条加速仅对板端 GPU 判聚合偏差，24 条探针另列。R1 CPU 保真测的是四线程，本次新验不追认历史 CPU1。旧跨实现 ULP 受符号映射缺陷影响，缺原数组，未回填。
+[历史严格复核](../../archive/topic11/reports/v01/E-01.md)中 FP32 为 80/92，稀疏 ACA 和全量迁移 MTCL 在 Q1、Q3 各三路失败。另一参考下通过不改原判。24 条加速仅对板端 GPU 判聚合偏差，24 条探针另列。R1 CPU 保真测的是四线程，本次新验不追认历史 CPU1。旧跨实现 ULP 受符号映射缺陷影响，缺原数组，未回填。
 
 ## 4　哪些外部方法能在同一后端比较？
 
 原生 GPU 上，稀疏 CPK-Net、CPK-Base、GRNN 和 Bartlett 的历史 MAE 分别为 79.38、90.74、81.81 和 306.60 m，整窗均值分别为 68.82、42.87、6.29 和 48.91 ms。CPK-Net 在这四点中误差最低，GRNN 更新最快。常驻 GPU、TRT FP32、TRT 加速各另有一组 CPK-Base 对照，共六组外部点。历史多种子误差与单份部署时延只能并列描述。
 
-[图一放行依据](../topic11/reports/v01/J-01.md)从 54 组中单列全量 CPK 六组。剩余 48 组含 30 组代理、2 组抽样和 5 组 CV 超限，部分重叠。ACA 五路均出现超时。CPU1 缺本路径历史保真，CPU4 缺重复性合格的稀疏 CPK 对照。保留各自前端，不能跨后端排序。
+[图一放行依据](../../archive/topic11/reports/v01/J-01.md)从 54 组中单列全量 CPK 六组。剩余 48 组含 30 组代理、2 组抽样和 5 组 CV 超限，部分重叠。ACA 五路均出现超时。CPU1 缺本路径历史保真，CPU4 缺重复性合格的稀疏 CPK 对照。保留各自前端，不能跨后端排序。
 
 ![图一，Q3 历史精度与资源](../../output/figure/topic11-plan-b/v01/J-02/tradeoff.png)
 
@@ -66,7 +66,7 @@ REVIEW RENDER — R1 strict: FAIL (NOT approved for publication)
 
 **满载和每秒更新给出不同答案。** R1 取 60 s 满载的后 45 s，逐轮用同期功率乘平均整窗时长得到每窗能耗，增量先扣空闲。15 W 全量 CPU1 与 TRT 满载总功率分别为 5.72、6.03 W，单窗总能耗为 241.75、88.39 mJ，增量为 33.76、16.21 mJ。稀疏两路总能耗分别为 240.33、87.86 mJ，增量为 33.23、16.11 mJ。TRT 满载功率较高，处理时间更短。
 
-全矩阵 46 对从 15 W 转到 10 W 时，满载增量能耗均下降，含空闲的总能耗却有 35 对上升。92 组满载功率 CV 全部合格，增量能耗有 11 组 CV 超限。档位、时段与基线均有差异。独立 1 Hz 回放中，15 W 四条主路径都约 4.92 W，扣空闲后的三轮平均差均略负，不能分辨正增量。15 W CPU1 两种密度第三轮均以有效第二次尝试和新基线计。[试次 6676](../topic11/archive/records/C-08-report-p2-v2.4.md)仅用于诊断，满载和回放功率采样周期仍未选定。VDD_IN 只覆盖模组输入，不支持普遍节能或整机续航结论。
+全矩阵 46 对从 15 W 转到 10 W 时，满载增量能耗均下降，含空闲的总能耗却有 35 对上升。92 组满载功率 CV 全部合格，增量能耗有 11 组 CV 超限。档位、时段与基线均有差异。独立 1 Hz 回放中，15 W 四条主路径都约 4.92 W，扣空闲后的三轮平均差均略负，不能分辨正增量。15 W CPU1 两种密度第三轮均以有效第二次尝试和新基线计。[试次 6676](../../archive/topic11/archive/records/C-08-report-p2-v2.4.md)仅用于诊断，满载和回放功率采样周期仍未选定。VDD_IN 只覆盖模组输入，不支持普遍节能或整机续航结论。
 
 ![图二，双档整窗分解和回放功率](../../output/figure/topic11-plan-b/v01/J-02/replay.png)
 
@@ -74,13 +74,13 @@ REVIEW RENDER — R1 strict: FAIL (NOT approved for publication)
 
 ## 6　原失败与适用范围
 
-- [第一轮](11-jetson-edge-deployment-report.md)整包仍为 FAIL，全矩阵 12 组 CPU4 时延 CV 超限和 12 条历史 FP32 失败均保留。30 份旧进程高水位受双加载等影响，不作独立峰值。[历史对账](../topic11/archive/records/B-02-report-r1-diagnosis.md)
-- [H-01 v01](../topic11/reports/v01/H-01.md) 在 V3 回传中断后失败。[I-01 v01](../topic11/reports/v01/I-01.md) 第 11 键系统可用内存下降 34.2890625 MiB，超过当时的 32 MiB 上限。仅前 10 键原生有效，第 12 键未启动。
-- [v03 重新冻结](../topic11/reports/v03/G-04.md)只将正式 V5 和 I 的系统可用内存降幅改为记录项。新号重测 12 键均一次完成，未拼接旧数据。9,502 次 RSS 读取中最大常规间隔 32.961 ms，估计少一次采样机会，未超 40 ms。第 8 键系统换入一页，交换占用未增加，无内存耗尽记录。
+- [第一轮](11-jetson-edge-deployment-report.md)整包仍为 FAIL，全矩阵 12 组 CPU4 时延 CV 超限和 12 条历史 FP32 失败均保留。30 份旧进程高水位受双加载等影响，不作独立峰值。[历史对账](../../archive/topic11/archive/records/B-02-report-r1-diagnosis.md)
+- [H-01 v01](../../archive/topic11/reports/v01/H-01.md) 在 V3 回传中断后失败。[I-01 v01](../../archive/topic11/reports/v01/I-01.md) 第 11 键系统可用内存下降 34.2890625 MiB，超过当时的 32 MiB 上限。仅前 10 键原生有效，第 12 键未启动。
+- [v03 重新冻结](../../archive/topic11/reports/v03/G-04.md)只将正式 V5 和 I 的系统可用内存降幅改为记录项。新号重测 12 键均一次完成，未拼接旧数据。9,502 次 RSS 读取中最大常规间隔 32.961 ms，估计少一次采样机会，未超 40 ms。第 8 键系统换入一页，交换占用未增加，无内存耗尽记录。
 
 ## 证据入口
 
-[主张与反例](../../output/data/topic11-plan-b/v01/J-01/claims.csv) · [原表](../../output/data/topic11-plan-b/v01/J-02/table.md) · [图元](../../output/data/topic11-plan-b/v01/J-02/figure-data.csv) · [独立核图](../topic11/reports/v01/J-03.md) · [段落映射](../../output/data/topic11-plan-b/v01/J-04/report-map.csv) · [本报告签收](../../output/data/topic11-plan-b/v01/J-04/receipt.json)
+[主张与反例](../../output/data/topic11-plan-b/v01/J-01/claims.csv) · [原表](../../output/data/topic11-plan-b/v01/J-02/table.md) · [图元](../../output/data/topic11-plan-b/v01/J-02/figure-data.csv) · [独立核图](../../archive/topic11/reports/v01/J-03.md) · [段落映射](../../output/data/topic11-plan-b/v01/J-04/report-map.csv) · [本报告签收](../../output/data/topic11-plan-b/v01/J-04/receipt.json)
 
 两图均为 300 DPI 科研审阅件，位于原工作区 `output/figure/topic11-plan-b/v01/J-02/`。建议按 1420 px 宽阅读，窄屏可点开[图一原件](../../output/figure/topic11-plan-b/v01/J-02/tradeoff.png)和[图二原件](../../output/figure/topic11-plan-b/v01/J-02/replay.png)。SHA-256 如下。
 

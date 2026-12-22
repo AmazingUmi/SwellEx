@@ -30,13 +30,13 @@ Strict guarantees:
 
 The historical dual-mode audit remains importable for evidence review.
 Use the original batch's sources when reproducing historical results.
-The old command line is retired. See doc/topic11/tasks/J-05.md for
+The old command line is retired. See archive/topic11/tasks/J-05.md for
 the active acceptance rules and analysis scope.
 """
 from __future__ import annotations
 
 if __name__ == "__main__":
-    raise SystemExit("E_ARCHIVE_ONLY: historical Topic 11 CLI retired. See doc/topic11/README.md.")
+    raise SystemExit("E_ARCHIVE_ONLY: historical Topic 11 CLI retired. See archive/topic11/README.md.")
 
 from collections import Counter, defaultdict
 import csv

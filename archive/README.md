@@ -8,6 +8,7 @@
 
 | 路径 | 内容说明 | Git 状态 |
 |---|---|---|
+| [`topic11/`](topic11/README.md) | Jetson 部署历史任务书、阶段报告、验收与证据索引。现行[论文实验设计](../doc/experiments/README.md#平台部署)和[正式报告](../doc/report/README.md)留在文档区。 | 跟踪 |
 | `source/scripts/{data_processing,network_training,remote_workflow}/{joint_feature_pack,data_scale_pack,MoE_data_scale,MoE_learn}/` | 四个已退役实验包的完整代码（含各自单元测试、TOML 预设与矩阵计划） | 跟踪 |
 | `source/scripts/network_training/base_pack/elm/` | ELM 特征神经网络包（`main.py`、`network/…`） | 跟踪 |
 | `source/scripts/network_training/base_pack/{rbd,scm}/network/models/real_cnn.py` | 仅幅度输入的 `real_CNN`（在 base/joint 保留运行中均弱于 `complex_CNN`） | 跟踪 |

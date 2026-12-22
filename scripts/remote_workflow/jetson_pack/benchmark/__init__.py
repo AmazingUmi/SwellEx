@@ -51,7 +51,7 @@ PROTECTED_OUTPUT_DIRS: tuple[str, ...] = (
     "topic10-complete-sparse-summary",
 )
 
-# Hardware power mode hard-check contracts from doc/topic11/archive/task-spec-detailed.md §3.3
+# Hardware power mode hard-check contracts from archive/topic11/archive/task-spec-detailed.md §3.3
 POWER_MODE_CONTRACTS: dict[str, dict[str, Any]] = {
     "15W": {
         "mode_name": "15W",
@@ -269,7 +269,7 @@ def build_expected_keys(
 ) -> list[tuple[str, int, str, str, str]]:
     """Build exact canonical expected keys (power_mode, round, kind, backend, config_id).
 
-    Matches doc/topic11/archive/task-spec-detailed.md §3.1:
+    Matches archive/topic11/archive/task-spec-detailed.md §3.1:
       - Per mode x round: 111 latency + 46 power = 157 keys
       - Per mode (3 rounds): 333 latency + 138 power = 471 keys
       - Dual modes (15W + 10W): 666 latency + 276 power = 942 keys

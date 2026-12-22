@@ -1,0 +1,30 @@
+previous_id,phase_id,current_path,task
+B00,D-01,archive/topic11/tasks/D-01.md,登记方案 B 边界
+B01,D-02,archive/topic11/tasks/D-02.md,核对批次与证据来源
+B02,E-01,archive/topic11/tasks/E-01.md,区分预测保真参照与前端证据
+B03,E-02,archive/topic11/tasks/E-02.md,核对逐窗时限、轮间重复性和实际唤醒
+B04,E-03,archive/topic11/tasks/E-03.md,核对静态体积与历史运行内存的适用范围
+B05,E-04,archive/topic11/tasks/E-04.md,界定历史功率与能耗可用范围
+B06,E-05,archive/topic11/tasks/E-05.md,匹配历史测距精度与同档比较对象
+B07,F-01,archive/topic11/tasks/F-01.md,追踪迁移后调用链
+B08,F-02,archive/topic11/tasks/F-02.md,确定测量方法与预算
+B09A,F-03,archive/topic11/tasks/F-03.md,收窄计划与调度
+B09B,F-04,archive/topic11/tasks/F-04.md,板端验证与执行
+B09C,F-05,archive/topic11/tasks/F-05.md,独立审计与负例
+B09D,F-06,archive/topic11/tasks/F-06.md,新快照工程验收
+B10A,G-01,archive/topic11/tasks/G-01.md,必要参数独立确认
+B10B,G-02,archive/topic11/tasks/G-02.md,确认数据独立判读
+B11A,G-03,archive/topic11/tasks/G-03.md,定稿键表与冻结范围
+B11B,G-04,archive/topic11/tasks/G-04.md,准备门禁与封存
+B12A,H-01,archive/topic11/tasks/H-01.md,一次完整验证 V1–V7
+B12B,H-02,archive/topic11/tasks/H-02.md,CPU1 保真复核
+B12C,H-03,archive/topic11/tasks/H-03.md,GPU 与 TensorRT 复核
+B12D,H-04,archive/topic11/tasks/H-04.md,核验凭据与允许键
+B13,I-01,archive/topic11/tasks/I-01.md,单档正式采集与封存
+B14A,I-02,archive/topic11/tasks/I-02.md,逐次重建启动与 RSS
+B14B,I-03,archive/topic11/tasks/I-03.md,独立查验身份与资源
+B15,J-01,archive/topic11/tasks/J-01.md,合并主张与底表
+B16,J-02,archive/topic11/tasks/J-02.md,制作部署主表和两幅审阅图
+B17,J-03,archive/topic11/tasks/J-03.md,独立核对主表与两幅图
+B18,J-04,archive/topic11/tasks/J-04.md,汇编方案 B 补充报告
+B19,J-05,archive/topic11/tasks/J-05.md,工程收口与独立签收

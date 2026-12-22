@@ -973,7 +973,7 @@ def build_parser(*, offline_fixture: bool = False) -> argparse.ArgumentParser:
                '  run --plan "$PLAN_JSON" --mode 15W --verification "$VERIFICATION_JSON"\n'
                '  status --plan "$PLAN_JSON" --mode 15W --run "$RUN_ID"\n'
                '  fetch --plan "$PLAN_JSON" --mode 15W --run "$RUN_ID"\n'
-               'After a disconnect, check status first. See doc/topic11/tasks/I-01.md for recovery.\n'
+               'After a disconnect, check status first. See archive/topic11/tasks/I-01.md for recovery.\n'
                'Exit codes: 0 success, 1 incomplete or failed, 2 usage error.',
         formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="edge_command", metavar="{verification,run,status,fetch}", required=True,
